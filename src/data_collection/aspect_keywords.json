@@ -1,0 +1,26 @@
+{
+  "EARNINGS": [
+    "doanh thu", "lợi nhuận", "lãi ròng", "lãi sau thuế", "lỗ ròng", "báo lỗ",
+    "cổ tức", "chia cổ tức", "bctc", "báo cáo tài chính", "kết quả kinh doanh",
+    "kqkd", "biên lợi nhuận", "eps", "tăng trưởng", "sụt giảm", "vượt kế hoạch",
+    "vỡ kế hoạch", "doanh số", "lợi nhuận trước thuế", "lợi nhuận sau thuế"
+  ],
+  "MACRO_POLICY": [
+    "lãi suất", "tỷ giá", "tín dụng", "room tín dụng", "chính sách vĩ mô",
+    "ngân hàng nhà nước", "nhnn", "fed", "lạm phát", "cpi", "gdp", "trái phiếu",
+    "chính phủ", "đầu tư công", "thuế", "giảm thuế", "hạ lãi suất", "tăng lãi suất",
+    "tín phiếu", "thanh khoản hệ thống", "tỷ giá usd"
+  ],
+  "CORP_GOV": [
+    "nhân sự cấp cao", "từ nhiệm", "bổ nhiệm", "miễn nhiệm", "chủ tịch", "tổng giám đốc",
+    "phát hành thêm", "tăng vốn", "esop", "m&a", "thâu tóm", "sáp nhập", "thoái vốn",
+    "pháp lý", "khởi tố", "bắt tạm giam", "xử phạt", "thanh tra", "vi phạm",
+    "đại hội cổ đông", "đhcđ", "hủy niêm yết", "cảnh báo", "kiểm soát đặc biệt"
+  ],
+  "MARKET_SECTOR": [
+    "giá nguyên vật liệu", "cung cầu", "khối ngoại", "mua ròng", "bán ròng",
+    "tự doanh", "giá thép", "giá dầu", "giá quặng", "tồn kho", "xuất khẩu",
+    "nhập khẩu", "thị phần", "sức mua", "bất động sản", "đóng băng", "sốt đất",
+    "nợ xấu", "nim", "dư nợ", "tiền gửi", "thanh khoản thị trường", "nâng hạng"
+  ]
+}
