@@ -42,6 +42,13 @@ def load_and_merge_data():
         .reset_index(drop=True)
     )
     daily_market["news_count"] = daily_market["news_count"].fillna(0).astype(int)
+
+    # Khử xu hướng tăng dần theo năm của lượng bài cào bằng News Volume Shock (MA5 / MA60)
+    news_ma5 = daily_market["news_count"].rolling(5, min_periods=1).mean()
+    news_ma60 = daily_market["news_count"].rolling(60, min_periods=10).mean()
+    daily_market["news_ma5"] = news_ma5
+    daily_market["news_shock"] = (news_ma5 / news_ma60.clip(lower=1e-6)).fillna(1.0)
+    daily_market["vol_ma5"] = daily_market["mean_sigma_30"].rolling(5, min_periods=1).mean()
     return panel_df, daily_market
 
 
@@ -61,8 +68,8 @@ def compute_correlation_summary(panel_df: pd.DataFrame, daily_market: pd.DataFra
             "spearman_p": round(float(sp), 6),
         })
 
-    _add_row("Market (VN-Index)", daily_market["news_count"], daily_market["vni_sigma_gk"])
-    _add_row("Market (30-Stock Mean)", daily_market["news_count"], daily_market["mean_sigma_30"])
+    _add_row("Market (VN-Index vs Raw News)", daily_market["news_count"], daily_market["vni_sigma_gk"])
+    _add_row("Market (30-Stock Vol MA5 vs News Shock)", daily_market["news_shock"], daily_market["vol_ma5"])
     _add_row("All 30 Stocks (Panel)", panel_df["news_count"], panel_df["sigma_gk"])
 
     for sector, grp in panel_df.groupby("sector", sort=True):
@@ -72,28 +79,30 @@ def compute_correlation_summary(panel_df: pd.DataFrame, daily_market: pd.DataFra
 
 
 def plot_market_news_vs_volatility(daily_market: pd.DataFrame, corr_df: pd.DataFrame):
-    """Biểu đồ 1: Đồng biến giữa khối lượng tin tức và các đợt tăng vọt biến động thị trường."""
+    """Biểu đồ 1: Đồng biến giữa Cú sốc khối lượng tin tức (News Shock) và Đỉnh biến động thị trường."""
     df = daily_market.copy()
-    df["news_ma5"] = df["news_count"].rolling(5, min_periods=1).mean()
-    df["vol_ma5"] = df["mean_sigma_30"].rolling(5, min_periods=1).mean()
 
     spike_thresh = df["vol_ma5"].quantile(0.95)
     spikes = df[df["vol_ma5"] >= spike_thresh]
 
-    spearman_r = corr_df.loc[corr_df["scope"] == "Market (30-Stock Mean)", "spearman_r"].iloc[0]
+    row_shock = corr_df.loc[corr_df["scope"] == "Market (30-Stock Vol MA5 vs News Shock)"].iloc[0]
+    spearman_r, spearman_p = row_shock["spearman_r"], row_shock["spearman_p"]
 
     fig, ax1 = plt.subplots(figsize=(14, 5.5))
 
-    ax1.bar(
+    ax1.fill_between(
         df["trading_date"],
-        df["news_ma5"],
-        width=2.0,
+        df["news_shock"],
+        1.0,
+        where=(df["news_shock"] >= 1.0),
         color="#60a5fa",
-        alpha=0.55,
-        label="Khối lượng tin tức (TB trượt 5 phiên)",
+        alpha=0.45,
+        label="News Volume Shock (MA5 / MA60 > 1)",
     )
+    ax1.plot(df["trading_date"], df["news_shock"], color="#2563eb", linewidth=0.9, alpha=0.8)
+    ax1.axhline(1.0, color="#1d4ed8", linestyle=":", linewidth=0.9, alpha=0.7)
     ax1.set_xlabel("Ngày giao dịch (2020 - 2025)")
-    ax1.set_ylabel("Số bài báo / phiên (MA5)", color="#1d4ed8")
+    ax1.set_ylabel("Cú sốc tin tức (News MA5 / MA60)", color="#1d4ed8")
     ax1.tick_params(axis="y", labelcolor="#1d4ed8")
 
     ax2 = ax1.twinx()
@@ -116,7 +125,8 @@ def plot_market_news_vs_volatility(daily_market: pd.DataFrame, corr_df: pd.DataF
     ax2.tick_params(axis="y", labelcolor="#b91c1c")
 
     plt.title(
-        f"Sự đồng biến giữa Khối lượng Tin tức và Biến động Thị trường (Spearman r = {spearman_r:.3f})",
+        f"Đồng biến giữa Cú sốc Khối lượng Tin tức và Biến động Thị trường "
+        f"(Spearman r = {spearman_r:.3f}, p = {spearman_p:.4f})",
         fontsize=12.5,
     )
     ax1.grid(True, linestyle="--", alpha=0.35)

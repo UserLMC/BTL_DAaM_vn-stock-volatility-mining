@@ -28,11 +28,12 @@ def build_static_graph(sectors: list[str]) -> tuple[np.ndarray, np.ndarray]:
     return a_bin, row_normalize(a_bin).astype(np.float32)
 
 
-def compute_diebold_yilmaz_var1(window_data: np.ndarray, horizon: int = FEVD_HORIZON) -> np.ndarray:
+def compute_diebold_yilmaz_var1(
+    window_data: np.ndarray, horizon: int = FEVD_HORIZON
+) -> tuple[np.ndarray, bool]:
     """
     Tính ma trận lan truyền Diebold-Yilmaz (2012) từ mô hình VAR(1) trên K nhóm ngành.
-    Kết quả trả về ma trận KxK đã chuẩn hóa hàng:
-        theta[i, j] = tỷ trọng phương sai sai số dự báo của ngành i do cú sốc từ ngành j gây ra.
+    Trả về (ma trận KxK chuẩn hóa hàng, cờ was_stabilized nếu hệ VAR cần ổn định hóa nghiệm).
     """
     w, k = window_data.shape
     y = window_data[1:]        # (W-1, K)
@@ -45,6 +46,14 @@ def compute_diebold_yilmaz_var1(window_data: np.ndarray, horizon: int = FEVD_HOR
     coef = np.linalg.solve(x_design.T @ x_design + ridge, x_design.T @ y)
 
     b_mat = coef[1:].T  # Ma trận hệ số tự hồi quy (K, K)
+
+    # Kiểm tra điều kiện dừng của VAR(1): bán kính phổ rho(B) < 1
+    max_eig = float(np.max(np.abs(np.linalg.eigvals(b_mat))))
+    was_stabilized = False
+    if max_eig >= 0.99:
+        b_mat = b_mat * (0.98 / max_eig)
+        was_stabilized = True
+
     resid = y - x_design @ coef
     sigma = (resid.T @ resid) / max(w - 2, 1) + 1e-8 * np.eye(k)
 
@@ -63,7 +72,7 @@ def compute_diebold_yilmaz_var1(window_data: np.ndarray, horizon: int = FEVD_HOR
     den = np.maximum(den, 1e-12)
     theta = (num / diag_sigma[None, :]) / den[:, None]
 
-    return row_normalize(np.maximum(theta, 0.0)).astype(np.float32)
+    return row_normalize(np.maximum(theta, 0.0)).astype(np.float32), was_stabilized
 
 
 def main():
@@ -81,30 +90,44 @@ def main():
     # 1. Đồ thị tĩnh theo phân ngành ICB
     a_static_bin, a_static = build_static_graph(sectors)
 
-    # 2. Chuỗi biến động trung bình của 6 nhóm ngành theo từng ngày giao dịch
+    # 2. Chuỗi biến động trung bình 6 ngành và biến động từng mã cổ phiếu (30 mã)
     sector_pivot = (
         market_df.groupby(["trading_date", "sector"])["sigma_gk"]
         .mean()
         .unstack("sector")[sector_names]
         .sort_index()
     )
+    stock_pivot = (
+        market_df.pivot(index="trading_date", columns="ticker", values="sigma_gk")[tickers]
+        .sort_index()
+    )
+
     all_dates = sector_pivot.index.tolist()
     valid_dates = all_dates[WINDOW_SIZE:]
     sector_values = sector_pivot.to_numpy(dtype=np.float64)
+    stock_values = stock_pivot.to_numpy(dtype=np.float64)
 
     T, N, K = len(valid_dates), len(tickers), len(sector_names)
     sector_spillover = np.zeros((T, K, K), dtype=np.float32)
     a_dynamic = np.zeros((T, N, N), dtype=np.float32)
     eye_n = np.eye(N, dtype=np.float32)
+    n_stabilized = 0
 
     # 3. Tính ma trận lan truyền động trên cửa sổ trượt W = 60 phiên (dùng [t-W : t], chống look-ahead)
     for t_out, t_raw in enumerate(range(WINDOW_SIZE, len(all_dates))):
-        win = sector_values[t_raw - WINDOW_SIZE : t_raw]
-        theta_sec = compute_diebold_yilmaz_var1(win, horizon=FEVD_HORIZON)
+        sec_win = sector_values[t_raw - WINDOW_SIZE : t_raw]
+        theta_sec, stabilized = compute_diebold_yilmaz_var1(sec_win, horizon=FEVD_HORIZON)
         sector_spillover[t_out] = theta_sec
+        if stabilized:
+            n_stabilized += 1
 
-        # Ánh xạ trọng số lan truyền liên ngành (6x6) sang 30 cổ phiếu (30x30) + Self-loop + Row-norm
-        a_stock = theta_sec[np.ix_(sec_idx, sec_idx)]
+        # Tương quan biến động trượt giữa từng cặp cổ phiếu (30x30) để phân biệt trọng số trong cùng ngành
+        stk_win = stock_values[t_raw - WINDOW_SIZE : t_raw]
+        corr_mat = np.corrcoef(stk_win.T)
+        corr_pos = np.clip(np.nan_to_num(corr_mat, nan=0.0), 0.0, 1.0).astype(np.float32)
+
+        # Kết hợp: Lan truyền có hướng liên ngành (Diebold-Yilmaz) x Tương quan trượt cổ phiếu + Self-loop
+        a_stock = theta_sec[np.ix_(sec_idx, sec_idx)] * corr_pos
         a_dynamic[t_out] = row_normalize(a_stock + eye_n)
 
     # 4. Kiểm tra tự động: Row-normalized & không có NaN/Inf
@@ -139,6 +162,7 @@ def main():
     print(f"Shape sector_spillover: {tuple(payload['sector_spillover'].shape)}")
     print(f"Khoảng ngày           : {valid_dates[0]} -> {valid_dates[-1]}")
     print(f"Total Spillover Index : {total_spillover_index:.2f}% (trung bình 2020-2025)")
+    print(f"Độ ổn định VAR(1)     : {T - n_stabilized}/{T} cửa sổ ổn định tự nhiên ({n_stabilized} cửa sổ chuẩn hóa)")
     print(f"Kiểm tra chuẩn hóa hàng: max|sum-1| = {np.abs(a_dynamic.sum(axis=-1) - 1.0).max():.2e}")
     print(f"NaN / Inf             : 0 / 0")
 
