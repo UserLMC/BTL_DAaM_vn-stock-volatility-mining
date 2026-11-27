@@ -1,7 +1,7 @@
 ticker,sector,n_obs,imputed_days,zero_vol_days,mean_sigma_gk,adf_ret_stat,adf_ret_p,ret_stationary,adf_vol_stat,adf_vol_p,vol_stationary,arch_lm_stat,arch_lm_p,has_arch_effect
 CMG,Công nghệ,1465,0,5,0.019899,-27.843,0.0,True,-5.2733,6e-06,True,134.3553,0.0,True
 CTG,Ngân hàng,1465,0,1,0.01586,-16.3169,0.0,True,-6.0547,0.0,True,138.3203,0.0,True
-CTR,Công nghệ,1465,6,9,0.021372,-35.3719,0.0,True,-3.9015,0.002024,True,136.2838,0.0,True
+CTR,Công nghệ,1465,6,9,0.021378,-35.3719,0.0,True,-3.892,0.002095,True,136.2838,0.0,True
 DGW,Bán lẻ,1465,0,3,0.022462,-34.2252,0.0,True,-5.7262,1e-06,True,172.813,0.0,True
 DIG,Bất động sản,1465,0,7,0.025873,-9.1903,0.0,True,-5.2068,9e-06,True,306.7092,0.0,True
 DXG,Bất động sản,1465,0,3,0.025323,-35.3865,0.0,True,-3.728,0.003736,True,67.3975,0.0,True
@@ -25,7 +25,7 @@ SSI,Chứng khoán,1465,0,1,0.019419,-36.9857,0.0,True,-6.0711,0.0,True,165.502,
 STB,Ngân hàng,1465,0,1,0.01846,-28.1957,0.0,True,-5.7657,1e-06,True,159.859,0.0,True
 TCB,Ngân hàng,1465,0,1,0.015017,-6.133,0.0,True,-6.8455,0.0,True,110.5729,0.0,True
 VCI,Chứng khoán,1465,0,2,0.021865,-36.7776,0.0,True,-4.6446,0.000107,True,160.6473,0.0,True
-VGI,Công nghệ,1465,1,2,0.026524,-27.2017,0.0,True,-6.1419,0.0,True,73.7356,0.0,True
+VGI,Công nghệ,1465,1,1,0.026534,-27.2017,0.0,True,-6.1337,0.0,True,73.7356,0.0,True
 VHM,Bất động sản,1465,0,2,0.016866,-33.5803,0.0,True,-4.4741,0.000219,True,133.7157,0.0,True
 VND,Chứng khoán,1465,6,8,0.022787,-20.8608,0.0,True,-5.4125,3e-06,True,174.9041,0.0,True
 VPB,Ngân hàng,1465,0,1,0.017246,-7.5851,0.0,True,-4.7106,8e-05,True,105.9185,0.0,True

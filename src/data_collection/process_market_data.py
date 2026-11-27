@@ -33,6 +33,10 @@ def align_and_compute_metrics(df: pd.DataFrame, calendar_dates: pd.Series, ticke
     # 1. Tỷ suất sinh lời logarit r_{i,t}
     merged["log_return"] = np.log(merged["close"] / merged["close"].shift(1))
 
+    # Đảm bảo tính nhất quán OHLC (high >= max(O, C) và low <= min(O, C)) trước khi tính Garman-Klass
+    merged["high"] = merged[["open", "high", "low", "close"]].max(axis=1)
+    merged["low"] = merged[["open", "high", "low", "close"]].min(axis=1)
+
     # 2. Biến động Garman-Klass sigma_{GK,i,t}
     hl_log = np.log(merged["high"] / merged["low"])
     co_log = np.log(merged["close"] / merged["open"])

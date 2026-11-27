@@ -181,6 +181,7 @@ def fetch_ohlcv(
         fallback_order.remove(preferred_source)
         fallback_order.insert(0, preferred_source)
 
+    errors = []
     for source_name in fallback_order:
         try:
             if source_name == "dnse":
@@ -196,30 +197,13 @@ def fetch_ohlcv(
                     if source_name == "cafef":
                         print(f"  [WARN] {symbol} phải dùng nguồn dự phòng CafeF (cần kiểm tra lại độ đầy đủ).")
                     return clean_df, source_name
-        except Exception:
-            errors = []
-            for source_name in fallback_order:
-                try:
-                    if source_name == "dnse":
-                        raw_df = _fetch_from_dnse(symbol, start_ts, end_ts, is_index)
-                    elif source_name == "vndirect":
-                        raw_df = _fetch_from_vndirect(symbol, start_ts, end_ts)
-                    else:
-                        raw_df = _fetch_from_cafef(symbol)
+            errors.append(f"{source_name}: empty")
+        except Exception as e:
+            errors.append(f"{source_name}: {type(e).__name__}({e})")
+            continue
 
-                    if not raw_df.empty:
-                        clean_df = _normalize_ohlcv_df(raw_df, start_date, end_date, is_index)
-                        if not clean_df.empty:
-                            if source_name == "cafef":
-                                print(f"  [WARN] {symbol} phải dùng nguồn dự phòng CafeF (cần kiểm tra lại độ đầy đủ).")
-                            return clean_df, source_name
-                    errors.append(f"{source_name}: empty")
-                except Exception as e:
-                    errors.append(f"{source_name}: {type(e).__name__}({e})")
-                    continue
-
-            print(f"  [!] Lỗi tải {symbol} trên mọi nguồn -> {' | '.join(errors)}")
-            return pd.DataFrame(), "none"
+    print(f"  [!] Lỗi tải {symbol} trên mọi nguồn -> {' | '.join(errors)}")
+    return pd.DataFrame(), "none"
 
 def extract_trading_calendar(
     start_date: str, end_date: str, raw_dir: str, processed_dir: str
