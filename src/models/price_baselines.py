@@ -15,10 +15,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 
 import numpy as np
-import torch
-from torch import nn
 
-from src.evaluation.naive_random_walk import ROOT, load_market
 from src.evaluation.protocol import score_predictions, split_by_date, validation_rank_key
 
 
@@ -60,30 +57,45 @@ def garch(market, periods):
     return predictions
 
 
-def xgboost_price(market, periods):
-    """Cây boosting gộp 30 mã, độ sâu 3 và 150 vòng cố định trước khi chấm."""
+def fit_booster(x, y, train):
     import xgboost as xgb
 
-    x = market["X_raw"].numpy()
-    y = market["y"].numpy()
-    train = periods["train"]
     features = x.shape[-1]
-    training = xgb.DMatrix(x[train].reshape(-1, features), label=y[train].ravel(), nthread=1)
+    training = xgb.DMatrix(x[train].reshape(-1, features), label=y.ravel(), nthread=1)
     params = dict(objective="reg:squarederror", max_depth=3, eta=0.05, tree_method="hist",
-                  seed=SEED, nthread=1, base_score=float(y[train].mean()))
+                  seed=SEED, nthread=1, base_score=float(y.mean()))
     model = xgb.train(params, training, num_boost_round=150)
-    return model.predict(xgb.DMatrix(x.reshape(-1, features), nthread=1)).reshape(y.shape)
+    return model.predict(xgb.DMatrix(x.reshape(-1, features), nthread=1)).reshape(x.shape[:2])
 
 
-class VolatilityGRU(nn.Module):
-    def __init__(self, n_features):
-        super().__init__()
-        self.encoder = nn.GRU(n_features, 16, batch_first=True)
-        self.output = nn.Sequential(nn.Linear(16, 1), nn.Softplus())
+def xgboost_price(market, periods):
+    x, y = market["X_raw"].numpy(), market["y"].numpy()
+    train = periods["train"]
+    if sys.platform != "darwin" or platform.machine() != "x86_64":
+        return fit_booster(x, y[train], train)
 
-    def forward(self, sequence):
-        _, hidden = self.encoder(sequence)
-        return self.output(hidden[-1]).squeeze(-1)
+    # Worker macOS Intel chỉ nhận mảng NumPy và không import PyTorch.
+    import torch
+    with TemporaryDirectory() as folder:
+        folder = Path(folder)
+        np.savez(folder / "inputs.npz", x=x, y=y[train], start=train.start, stop=train.stop)
+        env = os.environ.copy()
+        runtime = Path(torch.__file__).parent / "lib/libiomp5.dylib"
+        if runtime.exists() and not Path("/usr/local/opt/libomp/lib/libomp.dylib").exists():
+            (folder / "libomp.dylib").symlink_to(runtime)
+            env["DYLD_LIBRARY_PATH"] = os.pathsep.join(filter(None, (
+                str(folder), env.get("DYLD_LIBRARY_PATH"))))
+        subprocess.run([sys.executable, "-m", "src.models.price_baselines",
+                        "--xgb-worker", str(folder)], env=env, check=True,
+                       cwd=Path(__file__).resolve().parents[2])
+        return np.load(folder / "predictions.npy")
+
+
+def booster_worker(folder):
+    with np.load(folder / "inputs.npz") as inputs:
+        train = slice(int(inputs["start"]), int(inputs["stop"]))
+        predictions = fit_booster(inputs["x"], inputs["y"], train)
+    np.save(folder / "predictions.npy", predictions)
 
 
 def score(market, split, period, values):
@@ -96,6 +108,19 @@ def score(market, split, period, values):
 
 def gru(market, periods):
     """GRU gộp 30 mã, 10 phiên, chọn epoch theo QLIKE rồi RMSE Validation."""
+    import torch
+    from torch import nn
+
+    class VolatilityGRU(nn.Module):
+        def __init__(self, n_features):
+            super().__init__()
+            self.encoder = nn.GRU(n_features, 16, batch_first=True)
+            self.output = nn.Sequential(nn.Linear(16, 1), nn.Softplus())
+
+        def forward(self, sequence):
+            _, hidden = self.encoder(sequence)
+            return self.output(hidden[-1]).squeeze(-1)
+
     torch.manual_seed(SEED)
     torch.set_num_threads(1)
     train, val = periods["train"], periods["validation"]
@@ -157,6 +182,8 @@ def evaluate_model(name, fit, market, periods):
 
 
 def main():
+    from src.evaluation.naive_random_walk import ROOT, load_market
+
     market = load_market()
     periods = split_by_date(market["dates"])
     rows = []
@@ -177,26 +204,8 @@ def main():
     path.replace(output)
 
 
-def run():
-    # Trên Mac Intel, wheel XGBoost tìm libomp; wheel PyTorch đi kèm
-    # runtime OpenMP dưới tên libiomp5. Chỉ dùng nó nếu thiếu libomp.
-    if sys.platform == "darwin" and platform.machine() == "x86_64":
-        try:
-            import xgboost  # noqa: F401
-        except ValueError as exc:
-            runtime = Path(torch.__file__).parent / "lib/libiomp5.dylib"
-            if "Library not loaded: @rpath/libomp.dylib" not in str(exc) or not runtime.is_file():
-                raise
-            with TemporaryDirectory() as directory:
-                (Path(directory) / "libomp.dylib").symlink_to(runtime)
-                env = os.environ.copy()
-                env["DYLD_LIBRARY_PATH"] = os.pathsep.join(filter(None, (
-                    directory, env.get("DYLD_LIBRARY_PATH"))))
-                subprocess.run([sys.executable, "-c", "from src.models.price_baselines import main; main()"],
-                               cwd=ROOT, env=env, check=True)
-            return
-    main()
-
-
 if __name__ == "__main__":
-    run()
+    if len(sys.argv) == 3 and sys.argv[1] == "--xgb-worker":
+        booster_worker(Path(sys.argv[2]))
+    else:
+        main()
