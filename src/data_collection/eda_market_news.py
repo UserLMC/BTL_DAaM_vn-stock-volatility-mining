@@ -1,11 +1,16 @@
+"""Phân tích tương quan EDA giữa tần suất tin tức (TV1) và các đợt tăng vọt biến động thị trường (Tuần 1 - TV2).
+
+Chạy từ thư mục gốc dự án:
+    python -m src.data_collection.eda_market_news
+"""
+
 import os
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
 from scipy.stats import pearsonr, spearmanr
 
-PROCESSED_DIR = "data/processed"
-FIGURES_DIR = "reports/figures"
+from src.settings import PROCESSED_DIR, FIGURES_DIR
 
 
 def load_and_merge_data():
@@ -200,14 +205,14 @@ def main():
 
     panel_df, daily_market = load_and_merge_data()
     corr_df = compute_correlation_summary(panel_df, daily_market)
-    corr_df.to_csv(f"{PROCESSED_DIR}/week1_news_vol_corr.csv", index=False)
+    corr_df.to_csv(f"{PROCESSED_DIR}/news_vol_corr.csv", index=False)
 
     plot_market_news_vs_volatility(daily_market, corr_df)
     plot_sector_and_regime(panel_df, corr_df)
 
     print("--- TỔNG HỢP TƯƠNG QUAN TIN TỨC & BIẾN ĐỘNG (TUẦN 1 - TV2) ---")
     print(corr_df.to_string(index=False))
-    print(f"\nĐã lưu bảng tương quan: {PROCESSED_DIR}/week1_news_vol_corr.csv")
+    print(f"\nĐã lưu bảng tương quan: {PROCESSED_DIR}/news_vol_corr.csv")
     print(f"Đã lưu 2 biểu đồ EDA tại: {FIGURES_DIR}/")
 
 

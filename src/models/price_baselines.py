@@ -30,7 +30,8 @@ def har_rv(market, periods):
     raw = market["X_raw"].numpy()[:, :, cols].astype(np.float64)
     x = np.concatenate((np.ones((*y.shape, 1)), raw), axis=-1)
     train = periods["train"]
-    coefficients = [np.linalg.lstsq(x[train, j], y[train, j], rcond=None)[0]
+    observed = market["observed"].numpy()[train]
+    coefficients = [np.linalg.lstsq(x[train, j][observed[:, j]], y[train, j][observed[:, j]], rcond=None)[0]
                     for j in range(y.shape[1])]
     return np.einsum("tnf,nf->tn", x, coefficients)
 
@@ -43,7 +44,7 @@ def garch(market, periods):
     train = periods["train"]
     predictions = np.full_like(returns, np.nan)
     for j, ticker in enumerate(market["tickers"]):
-        series = returns[train, j]
+        series = returns[train, j][market["observed"].numpy()[train, j]]
         result = arch_model(series, mean="Constant", p=1, q=1, rescale=False).fit(
             disp="off", options={"maxiter": 500})
         if result.convergence_flag:
@@ -57,13 +58,13 @@ def garch(market, periods):
     return predictions
 
 
-def fit_booster(x, y, train):
+def fit_booster(x, y, train, mask):
     import xgboost as xgb
 
     features = x.shape[-1]
-    training = xgb.DMatrix(x[train].reshape(-1, features), label=y.ravel(), nthread=1)
+    training = xgb.DMatrix(x[train][mask], label=y[mask], nthread=1)
     params = dict(objective="reg:squarederror", max_depth=3, eta=0.05, tree_method="hist",
-                  seed=SEED, nthread=1, base_score=float(y.mean()))
+                  seed=SEED, nthread=1, base_score=float(y[mask].mean()))
     model = xgb.train(params, training, num_boost_round=150)
     return model.predict(xgb.DMatrix(x.reshape(-1, features), nthread=1)).reshape(x.shape[:2])
 
@@ -71,14 +72,15 @@ def fit_booster(x, y, train):
 def xgboost_price(market, periods):
     x, y = market["X_raw"].numpy(), market["y"].numpy()
     train = periods["train"]
+    mask = market["observed"].numpy()[train]
     if sys.platform != "darwin" or platform.machine() != "x86_64":
-        return fit_booster(x, y[train], train)
+        return fit_booster(x, y[train], train, mask)
 
     # Worker macOS Intel chỉ nhận mảng NumPy và không import PyTorch.
     import torch
     with TemporaryDirectory() as folder:
         folder = Path(folder)
-        np.savez(folder / "inputs.npz", x=x, y=y[train], start=train.start, stop=train.stop)
+        np.savez(folder / "inputs.npz", x=x, y=y[train], mask=mask, start=train.start, stop=train.stop)
         env = os.environ.copy()
         runtime = Path(torch.__file__).parent / "lib/libiomp5.dylib"
         if runtime.exists() and not Path("/usr/local/opt/libomp/lib/libomp.dylib").exists():
@@ -94,7 +96,7 @@ def xgboost_price(market, periods):
 def booster_worker(folder):
     with np.load(folder / "inputs.npz") as inputs:
         train = slice(int(inputs["start"]), int(inputs["stop"]))
-        predictions = fit_booster(inputs["x"], inputs["y"], train)
+        predictions = fit_booster(inputs["x"], inputs["y"], train, inputs["mask"])
     np.save(folder / "predictions.npy", predictions)
 
 
@@ -130,7 +132,8 @@ def gru(market, periods):
     length = 10
     # windows[k, j] kết thúc ở dòng k + length - 1 của X (đã trễ một phiên).
     windows = x.unfold(0, length, 1).permute(0, 1, 3, 2)
-    scale = target[train].mean()
+    mask = market["observed"][train].reshape(-1)
+    scale = target[train].reshape(-1)[mask].mean()
     net = VolatilityGRU(x.shape[-1])
     optimizer = torch.optim.Adam(net.parameters(), lr=0.002)
 
@@ -143,8 +146,8 @@ def gru(market, periods):
         with torch.no_grad():
             return (net(block) * scale).reshape(-1, x.shape[1]).numpy()
 
-    training = samples(train)
-    labels = target[train].reshape(-1) / scale
+    training = samples(train)[mask]
+    labels = target[train].reshape(-1)[mask] / scale
     validation = samples(val)
     best_key = (float("inf"), float("inf"))
     best_epoch, best_weights = 0, None
@@ -182,7 +185,8 @@ def evaluate_model(name, fit, market, periods):
 
 
 def main():
-    from src.evaluation.naive_random_walk import ROOT, load_market
+    from src.evaluation.naive_random_walk import load_market
+    from src.settings import REPORTS
 
     market = load_market()
     periods = split_by_date(market["dates"])
@@ -190,7 +194,7 @@ def main():
     for name, fit in [("HAR-RV", har_rv), ("GARCH(1,1)", garch),
                       ("XGBoost", xgboost_price), ("GRU", gru)]:
         rows.extend(evaluate_model(name, fit, market, periods))
-    output = ROOT / "reports/baseline_metrics.csv"
+    output = REPORTS / "baseline_metrics.csv"
     with NamedTemporaryFile(mode="w", dir=output.parent, delete=False,
                             newline="", encoding="utf-8") as stream:
         path = Path(stream.name)

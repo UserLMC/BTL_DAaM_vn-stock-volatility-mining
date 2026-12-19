@@ -1,0 +1,21 @@
+[data]
+reference = "data/reference"
+calendar = "data/tv2_calendar/trading_calendar.csv"
+dnse = "data/raw"
+news = "data/processed/news_cleaned.parquet"
+study = "data/reference/study_tickers.csv"
+selection_start = "2019-01-01"
+selection_end = "2019-12-31"
+min_coverage = 0.8
+min_active = 0.9
+
+[graph]
+window = 60
+windows = [30, 60, 90]
+horizon = 5
+top_k = [3, 5, 10]
+gamma = [0.0, 0.25, 0.5, 0.75, 1.0]
+
+[evaluation]
+train_pct = 70
+validation_pct = 15

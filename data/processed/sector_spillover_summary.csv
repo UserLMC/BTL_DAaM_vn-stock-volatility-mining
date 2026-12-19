@@ -1,0 +1,7 @@
+sector,own_variance_pct,from_others_pct,to_others_pct,net_spillover_pct,role
+Thép & Vật liệu,38.99,61.01,65.41,4.41,Net Transmitter
+Ngân hàng,39.72,60.28,63.43,3.14,Net Transmitter
+Công nghệ,45.15,54.85,55.18,0.33,Net Transmitter
+Chứng khoán,39.38,60.62,59.74,-0.87,Net Receiver
+Bán lẻ,41.37,58.63,56.42,-2.21,Net Receiver
+Bất động sản,42.21,57.79,52.99,-4.79,Net Receiver

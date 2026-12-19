@@ -1,17 +1,17 @@
 """Từ thư mục gốc: python -m src.evaluation.naive_random_walk"""
 
 import csv
-from pathlib import Path
+from src.settings import ROOT, REPORTS, TENSORS_DIR
 
 import torch
 
 from .protocol import score_predictions, split_by_date
 
-ROOT = Path(__file__).resolve().parents[2]
+
 
 
 def load_market():
-    return torch.load(ROOT / "data/tensors/market_tensors.pt",
+    return torch.load(TENSORS_DIR / "market_tensors.pt",
                       map_location="cpu", weights_only=True)
 
 
@@ -36,7 +36,7 @@ def evaluate(market):
 
 def main():
     results = evaluate(load_market())
-    path = ROOT / "reports/week1_naive_metrics.csv"
+    path = REPORTS / "week1_naive_metrics.csv"
     with path.open("w", newline="", encoding="utf-8") as stream:
         writer = csv.DictWriter(stream, fieldnames=results[0], lineterminator="\n")
         writer.writeheader()

@@ -1,0 +1,125 @@
+{
+  "phiên trong lịch": 1499,
+  "mã": 30,
+  "dòng giá cổ phiếu": 44940,
+  "dòng VN-Index": 1498,
+  "tin sạch": 17584,
+  "tin đã căn phiên": 14515,
+  "nhóm ngày–mã có tin": 9361,
+  "cohort": "study",
+  "settings": {
+    "data": {
+      "reference": "data/reference",
+      "calendar": "data/tv2_calendar/trading_calendar.csv",
+      "dnse": "data/raw",
+      "news": "data/processed/news_cleaned.parquet",
+      "study": "data/reference/study_tickers.csv",
+      "selection_start": "2019-01-01",
+      "selection_end": "2019-12-31",
+      "min_coverage": 0.8,
+      "min_active": 0.9
+    },
+    "graph": {
+      "window": 60,
+      "windows": [
+        30,
+        60,
+        90
+      ],
+      "horizon": 5,
+      "top_k": [
+        3,
+        5,
+        10
+      ],
+      "gamma": [
+        0.0,
+        0.25,
+        0.5,
+        0.75,
+        1.0
+      ]
+    },
+    "evaluation": {
+      "train_pct": 70,
+      "validation_pct": 15
+    }
+  },
+  "splits": {
+    "warmup": {
+      "first": "2020-04-06",
+      "last": "2020-05-19",
+      "start": 0,
+      "stop": 30,
+      "sessions": 30,
+      "observations": 900
+    },
+    "train": {
+      "first": "2020-05-20",
+      "last": "2024-04-24",
+      "start": 30,
+      "stop": 1015,
+      "sessions": 985,
+      "observations": 29538
+    },
+    "validation": {
+      "first": "2024-04-25",
+      "last": "2025-02-28",
+      "start": 1015,
+      "stop": 1226,
+      "sessions": 211,
+      "observations": 6330
+    },
+    "test": {
+      "first": "2025-03-03",
+      "last": "2025-12-31",
+      "start": 1226,
+      "stop": 1438,
+      "sessions": 212,
+      "observations": 6360
+    }
+  },
+  "graph": {
+    "val_qlike": 0.544977966914439,
+    "val_rmse": 0.009746834613578713,
+    "val_mae": 0.007735,
+    "no_graph_val_qlike": 0.5466033932203709,
+    "dense_val_qlike": 0.5488704783715909,
+    "window_size": 30,
+    "top_k": 3,
+    "gamma": 1.0,
+    "fevd_horizon": 5
+  },
+  "tickers": [
+    "CMG",
+    "CTG",
+    "CTR",
+    "DGW",
+    "DIG",
+    "DXG",
+    "ELC",
+    "FPT",
+    "FRT",
+    "HCM",
+    "HPG",
+    "HSG",
+    "KSB",
+    "MBB",
+    "MSN",
+    "MWG",
+    "NKG",
+    "NVL",
+    "PDR",
+    "PLC",
+    "PNJ",
+    "SHS",
+    "SSI",
+    "STB",
+    "TCB",
+    "VCI",
+    "VGI",
+    "VHM",
+    "VND",
+    "VPB"
+  ]
+}

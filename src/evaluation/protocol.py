@@ -1,35 +1,28 @@
 """Quy ước TV3 trong reports/evaluation_protocol.md. Chỉ cần thư viện chuẩn."""
 
+from datetime import date
 from math import fsum, isfinite, log, sqrt
+
+from src.settings import EVAL, WARMUP
 
 
 EPS_VOL = 1e-6
-# Mốc ngày mục tiêu bao gồm cả hai đầu trên trục market_tensors["dates"].
-PERIODS = (
-    ("warmup", "2020-04-06", "2020-05-21", 30),
-    ("train", "2020-05-25", "2024-05-10", 962),
-    ("validation", "2024-05-13", "2025-03-07", 206),
-    ("test", "2025-03-10", "2025-12-31", 207),
-)
 
 
 def split_by_date(dates):
-    """Trả về các slice trên tensor gốc, theo ngày ISO của nhãn."""
+    """Chronological slices on label dates. Keep every ticker for a date together."""
     dates = list(dates)
-    if dates != sorted(set(dates)):
-        raise ValueError("Ngày mục tiêu phải tăng dần và không trùng.")
-    if len(dates) != sum(count for _, _, _, count in PERIODS):
-        raise ValueError("Trục thời gian phải có đúng 1.405 phiên.")
-
-    splits = {}
-    start = 0
-    for name, first, last, count in PERIODS:
-        stop = start + count
-        if (dates[start], dates[stop - 1]) != (first, last):
-            raise ValueError(f"Sai mốc ngày của tập {name}: cần {first} đến {last}.")
-        splits[name] = slice(start, stop)
-        start = stop
-    return splits
+    if (dates != sorted(set(dates)) or
+            any(date.fromisoformat(day).isoformat() != day or date.fromisoformat(day).weekday() >= 5
+                for day in dates)):
+        raise ValueError("Cần ngày ISO trong tuần, tăng dần và không trùng.")
+    n = len(dates) - WARMUP
+    train_end = WARMUP + n * EVAL["train_pct"] // 100
+    val_end = train_end + n * EVAL["validation_pct"] // 100
+    if not WARMUP < train_end < val_end < len(dates):
+        raise ValueError("Không đủ ngày để chia tập.")
+    return dict(warmup=slice(0, WARMUP), train=slice(WARMUP, train_end),
+                validation=slice(train_end, val_end), test=slice(val_end, len(dates)))
 
 
 def score_predictions(market_tensors, split, predictions):

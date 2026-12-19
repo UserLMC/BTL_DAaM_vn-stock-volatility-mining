@@ -1,5 +1,12 @@
+"""Grid Search siêu tham số đồ thị (gamma, Top-k, W) và phân tích Centrality / PageRank (Tuần 3 - TV2).
+
+Chạy từ thư mục gốc dự án:
+    python -m src.spillover_graph.grid_search_and_centrality
+"""
+
 import os
-import sys
+
+os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
@@ -7,32 +14,24 @@ import networkx as nx
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from src.evaluation.protocol import EPS_VOL, split_by_date
 
-CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
-if CURRENT_DIR not in sys.path:
-    sys.path.insert(0, CURRENT_DIR)
-
-from build_spillover_graph import FEVD_HORIZON, PROCESSED_DIR, TENSORS_DIR, row_normalize  # noqa: E402
-from graph_refinement import (  # noqa: E402
+from .build_spillover_graph import FEVD_HORIZON, PROCESSED_DIR, TENSORS_DIR, row_normalize
+from .graph_refinement import (
+    blend_static_dynamic_graph,
     build_refined_graph,
     compute_raw_spillover_sequence,
     summarize_graph_properties,
     topk_sparsify,
 )
 
-FIGURES_DIR = "reports/figures"
+from src.settings import FIGURES_DIR, GRAPH, WINDOW_GRID, WINDOW_SIZE
 
-# Không gian siêu tham số Grid Search theo kế hoạch Tuần 3 (Ngày 19-21)
-GAMMA_GRID = [0.0, 0.25, 0.5, 0.75, 1.0]
-TOPK_GRID = [3, 5, 10]
-WINDOW_GRID = [30, 60, 90]
+GAMMA_GRID = GRAPH["gamma"]
+TOPK_GRID = GRAPH["top_k"]
 
-# Quy tắc chia tập dữ liệu chuẩn của dự án: 70% Train - 15% Validation - 15% Test
-TRAIN_RATIO = 0.70
-VAL_RATIO = 0.15
 LOSS_BETA = 0.05      # Trọng số kết hợp L = MSE + beta * QLIKE
 WEIGHT_DECAY = 1e-4   # Hệ số điều chuẩn L2 theo kế hoạch quản trị rủi ro GNN
-EPS_VOL = 1e-6        # Ngưỡng sàn số học tránh chia 0 / log(0) khi tính QLIKE
 
 
 def compute_volatility_metrics(y_true: np.ndarray, y_pred: np.ndarray) -> dict:
@@ -41,7 +40,10 @@ def compute_volatility_metrics(y_true: np.ndarray, y_pred: np.ndarray) -> dict:
     Áp dụng ngưỡng sàn nhỏ EPS_VOL = 1e-6 cho các phiên đứng giá (sigma_GK = 0).
     """
     yt = np.asarray(y_true, dtype=np.float64)
-    yp = np.maximum(np.asarray(y_pred, dtype=np.float64), EPS_VOL)
+    yp = np.asarray(y_pred, dtype=np.float64)
+    if yt.shape != yp.shape or not np.isfinite(yt).all() or not np.isfinite(yp).all() or (yt < 0).any():
+        raise ValueError("Nhãn hoặc dự báo không hợp lệ.")
+    yp = np.maximum(yp, EPS_VOL)
 
     rmse = float(np.sqrt(np.mean((yt - yp) ** 2)))
     mae = float(np.mean(np.abs(yt - yp)))
@@ -85,6 +87,7 @@ def evaluate_graph_on_validation(
     y_vol: np.ndarray,
     n_train: int,
     n_val: int,
+    observed: np.ndarray,
 ) -> dict:
     """
     Huấn luyện bộ đánh giá không gian - thời gian đồ thị (Residual Spatial-Temporal HAR-GNN)
@@ -111,8 +114,10 @@ def evaluate_graph_on_validation(
     z_val = torch.tensor(z_all[n_train : n_train + n_val], dtype=torch.float32)
     y_val_np = y_vol[n_train : n_train + n_val]
 
+    mask = observed[:n_train]
+    z_train, y_train = z_train[mask], y_train[mask]
     # Khởi tạo bias sao cho softplus(bias) khớp trung bình biến động tập Train
-    mean_train_vol = max(float(y_vol[:n_train].mean()), 1e-4)
+    mean_train_vol = max(float(y_train.mean()), 1e-4)
     init_bias = float(np.log(np.expm1(mean_train_vol)))
 
     torch.manual_seed(42)
@@ -146,7 +151,7 @@ def evaluate_graph_on_validation(
         val_pred = model(z_val).numpy()
         train_pred = model(z_train).numpy()
 
-    train_metrics = compute_volatility_metrics(y_vol[:n_train], train_pred)
+    train_metrics = compute_volatility_metrics(y_vol[:n_train][mask], train_pred)
     val_metrics = compute_volatility_metrics(y_val_np, val_pred)
     return {
         "train_qlike": train_metrics["qlike"],
@@ -171,14 +176,16 @@ def run_hyperparameter_grid_search(market_df: pd.DataFrame, market_tensors: dict
     y_full = market_tensors["y"].numpy()
 
     # Cắt market_tensors từ phiên thứ 90 trở đi (tức bỏ 30 phiên đầu của chuỗi bắt đầu ở 60)
-    eval_slice_start = max_w - 60  # 30
+    periods = split_by_date(mt_dates)
+    eval_slice_start = periods["train"].start
     x_eval_raw = x_raw_full[eval_slice_start:]
     y_eval = y_full[eval_slice_start:]
+    observed = market_tensors["observed"].numpy()[eval_slice_start:]
     eval_dates = mt_dates[eval_slice_start:]
 
     t_eval, n_stocks, _ = x_eval_raw.shape
-    n_train = int(t_eval * TRAIN_RATIO)
-    n_val = int(t_eval * VAL_RATIO)
+    n_train = periods["train"].stop - eval_slice_start
+    n_val = periods["validation"].stop - periods["validation"].start
 
     # Fit Z-score chỉ trên 70% tập Train của khung đánh giá chung
     mean = x_eval_raw[:n_train].mean(axis=0, keepdims=True)
@@ -186,20 +193,23 @@ def run_hyperparameter_grid_search(market_df: pd.DataFrame, market_tensors: dict
     std = np.where(std < 1e-6, 1.0, std)
     x_eval_norm = (x_eval_raw - mean) / std
 
-    # 1. Đánh giá 2 mốc tham chiếu: Không dùng đồ thị (A_t = I) và Đồ thị dày đặc Tuần 2 (W=60, không cắt tỉa)
+    # 1. Đánh giá 2 mốc tham chiếu: Không dùng đồ thị (A_t = I) và Đồ thị dày đặc Tuần 2 (W={WINDOW_SIZE}, không cắt tỉa)
     eye_seq = np.broadcast_to(np.eye(n_stocks, dtype=np.float32), (t_eval, n_stocks, n_stocks)).copy()
-    no_graph_res = evaluate_graph_on_validation(eye_seq, x_eval_norm, y_eval, n_train, n_val)
+    no_graph_res = evaluate_graph_on_validation(eye_seq, x_eval_norm, y_eval, n_train, n_val, observed)
 
     raw_by_w = {}
     for w in WINDOW_GRID:
         seq = compute_raw_spillover_sequence(
             market_df, window_size=w, fevd_horizon=FEVD_HORIZON, start_offset=max_w
         )
-        assert seq["dates"] == eval_dates, f"Lệch trục ngày khi tính W={w}!"
+        if (seq["dates"] != eval_dates or seq["tickers"] != market_tensors["tickers"]
+                or seq["icb_codes"] != market_tensors["icb_codes"]
+                or seq["sectors"] != market_tensors["sectors"]):
+            raise ValueError(f"Lệch ngày, mã hoặc ngành khi tính W={w}!")
         raw_by_w[w] = seq
 
-    dense_w60 = row_normalize(raw_by_w[60]["a_raw"] + np.eye(n_stocks, dtype=np.float32))
-    dense_w60_res = evaluate_graph_on_validation(dense_w60, x_eval_norm, y_eval, n_train, n_val)
+    dense_reference = row_normalize(raw_by_w[WINDOW_SIZE]["a_raw"] + np.eye(n_stocks, dtype=np.float32))
+    dense_reference_res = evaluate_graph_on_validation(dense_reference, x_eval_norm, y_eval, n_train, n_val, observed)
 
     # 2. Quét toàn bộ 45 cấu hình (W, Top-k, gamma)
     records = []
@@ -211,28 +221,26 @@ def run_hyperparameter_grid_search(market_df: pd.DataFrame, market_tensors: dict
             a_sparse = topk_sparsify(a_raw, top_k=k, add_self_loop=True, normalize=True)
 
             for gamma in GAMMA_GRID:
-                a_final = build_refined_graph(a_raw, a_static, top_k=k, gamma=gamma)
-                metrics = evaluate_graph_on_validation(a_final, x_eval_norm, y_eval, n_train, n_val)
+                a_final = blend_static_dynamic_graph(a_static, a_sparse, gamma=gamma)
+                metrics = evaluate_graph_on_validation(a_final, x_eval_norm, y_eval, n_train, n_val, observed)
                 graph_stats = summarize_graph_properties(a_final)
 
                 records.append({
                     "window_size": w,
                     "top_k": k,
                     "gamma": gamma,
-                    "val_qlike": round(metrics["val_qlike"], 6),
-                    "val_rmse": round(metrics["val_rmse"], 6),
+                    "val_qlike": metrics["val_qlike"],
+                    "val_rmse": metrics["val_rmse"],
                     "val_mae": round(metrics["val_mae"], 6),
                     "val_combined_loss": round(metrics["val_combined_loss"], 6),
                     "train_qlike": round(metrics["train_qlike"], 6),
                     "avg_neighbors": round(graph_stats["avg_neighbors_per_node"], 2),
                     "sparsity_pct": round(graph_stats["off_diag_sparsity_pct"], 2),
                     "self_loop_share": round(graph_stats["mean_self_loop_weight"], 4),
-                    "_raw_val_loss": metrics["val_combined_loss"],
-                    "_raw_val_qlike": metrics["val_qlike"],
                 })
 
     grid_df = pd.DataFrame(records).sort_values(
-        by=["_raw_val_qlike", "_raw_val_loss", "gamma"],
+        by=["val_qlike", "val_rmse", "gamma"],
         ascending=[True, True, True],
     ).reset_index(drop=True)
     grid_df["rank"] = np.arange(1, len(grid_df) + 1)
@@ -247,7 +255,7 @@ def run_hyperparameter_grid_search(market_df: pd.DataFrame, market_tensors: dict
 
     baselines_info = {
         "no_graph": no_graph_res,
-        "week2_dense_w60": dense_w60_res,
+        "dense_reference": dense_reference_res,
         "best_config": best_row,
         "eval_dates_range": (eval_dates[0], eval_dates[-1]),
         "split_sizes": (n_train, n_val, t_eval - n_train - n_val),
@@ -264,18 +272,18 @@ def compute_centrality_statistics(
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """
     Thống kê các chỉ số trung tâm mạng lưới (Degree Centrality & PageRank) trên đồ thị tối ưu:
-    1. Cấp 6 nhóm ngành (week3_sector_centrality.csv):
-       - Xây dựng đồ thị có hướng 6x6 từ ma trận tối ưu gộp theo ngành (loại bỏ nội ngành trên đường chéo).
+    1. Cấp 6 nhóm ngành (sector_centrality.csv):
+       - Dùng FEVD cấp ngành tại W đã chọn. Tính riêng trọng số liên ngành của A_final.
        - Tính In-Degree Centrality (hứng chịu rủi ro), Out-Degree Centrality (phát tán rủi ro),
          Weighted In/Out Strength, PageRank Hứng chịu (Receiver) & PageRank Phát tán hệ thống (Transmitter).
-    2. Cấp 30 cổ phiếu (week3_stock_centrality.csv):
+    2. Cấp 30 cổ phiếu (stock_centrality.csv):
        - Tính Degree Centrality nhị phân & có trọng số, kèm PageRank trên đồ thị tối ưu 30x30.
     """
     # --- PHẦN A: CẤP 30 CỔ PHIẾU TRÊN ĐỒ THỊ TỐI ƯU ---
     n_stocks = len(tickers)
     diag_idx = np.arange(n_stocks)
 
-    # Tính Degree Centrality nhị phân trung bình theo từng phiên giao dịch thực tế (tránh bão hòa khi gộp 1405 ngày)
+    # Tính Degree Centrality nhị phân trung bình theo từng phiên giao dịch thực tế (tránh bão hòa khi gộp T ngày)
     a_off_seq = a_final_seq.copy()
     a_off_seq[:, diag_idx, diag_idx] = 0.0
     active_daily = (a_off_seq > 1e-7).astype(np.float64)
@@ -381,7 +389,7 @@ def compute_centrality_statistics(
     sec_pr_trans = nx.pagerank(g_sec_full.reverse(copy=True), alpha=0.85, weight="weight")
     sec_pr_recv = nx.pagerank(g_sec_full, alpha=0.85, weight="weight")
 
-    # Trung bình PageRank của 5 cổ phiếu đại diện trong từng ngành trên đồ thị tối ưu 30x30
+    # Tổng PageRank của 5 cổ phiếu đại diện trong từng ngành trên đồ thị tối ưu 30x30
     stk_pr_by_sec = stock_cent_df.groupby("sector")["pagerank_transmitter"].sum().to_dict()
 
     sec_rows = []
@@ -411,7 +419,8 @@ def compute_centrality_statistics(
 
 def plot_grid_search_results(grid_df: pd.DataFrame, baselines_info: dict):
     """Biểu đồ 1: Heatmap kết quả Validation QLIKE trên 45 cấu hình (W x Top-k x gamma)."""
-    fig, axes = plt.subplots(1, 3, figsize=(16, 4.8), sharey=True)
+    fig, axes = plt.subplots(1, len(WINDOW_GRID), figsize=(max(12, 5.4 * len(WINDOW_GRID)), 4.8), sharey=True)
+    axes = np.atleast_1d(axes)
 
     vmin = float(grid_df["val_qlike"].min())
     vmax = float(grid_df["val_qlike"].max())
@@ -457,7 +466,7 @@ def plot_grid_search_results(grid_df: pd.DataFrame, baselines_info: dict):
                 )
 
     no_g_q = baselines_info["no_graph"]["val_qlike"]
-    dense_q = baselines_info["week2_dense_w60"]["val_qlike"]
+    dense_q = baselines_info["dense_reference"]["val_qlike"]
     fig.suptitle(
         f"Grid Search Siêu tham số Nhánh Đồ thị trên tập Validation (Độ đo QLIKE — càng thấp càng tốt)\n"
         f"Tham chiếu: Không đồ thị = {no_g_q:.4f} | Đồ thị đầy đủ Tuần 2 = {dense_q:.4f} | "
@@ -470,7 +479,7 @@ def plot_grid_search_results(grid_df: pd.DataFrame, baselines_info: dict):
     cbar = fig.colorbar(im, cax=cbar_ax)
     cbar.set_label("Validation QLIKE")
 
-    fig.savefig(f"{FIGURES_DIR}/week3_grid_search_heatmap.png", dpi=150, bbox_inches="tight")
+    fig.savefig(f"{FIGURES_DIR}/grid_search_heatmap.png", dpi=150, bbox_inches="tight")
     plt.close(fig)
 
 
@@ -554,7 +563,7 @@ def plot_centrality_and_optimal_graph(
     cbar2.set_label("Trọng số cạnh trung bình $A_{ij}^{\\mathrm{final}}$")
 
     fig.tight_layout()
-    fig.savefig(f"{FIGURES_DIR}/week3_centrality_and_optimal_graph.png", dpi=150)
+    fig.savefig(f"{FIGURES_DIR}/centrality_and_optimal_graph.png", dpi=150)
     plt.close(fig)
 
 
@@ -564,11 +573,12 @@ def main():
     os.makedirs(FIGURES_DIR, exist_ok=True)
 
     market_df = pd.read_parquet(f"{PROCESSED_DIR}/market_ohlcv_vol.parquet")
-    market_tensors = torch.load(f"{TENSORS_DIR}/market_tensors.pt", weights_only=False)
+    market_tensors = torch.load(f"{TENSORS_DIR}/market_tensors.pt", weights_only=True)
 
-    print("1. Đang chạy Grid Search 45 cấu hình (gamma x Top-k x W) trên tập Validation...")
+    count = len(WINDOW_GRID) * len(TOPK_GRID) * len(GAMMA_GRID)
+    print(f"1. Đang chạy Grid Search {count} cấu hình (gamma x Top-k x W) trên tập Validation...")
     grid_df, baselines_info = run_hyperparameter_grid_search(market_df, market_tensors)
-    grid_path = f"{PROCESSED_DIR}/week3_graph_grid_search.csv"
+    grid_path = f"{PROCESSED_DIR}/graph_grid_search.csv"
     grid_df.to_csv(grid_path, index=False)
 
     best = baselines_info["best_config"]
@@ -581,9 +591,9 @@ def main():
         f"Val QLIKE = {best['val_qlike']:.6f}, Val RMSE = {best['val_rmse']:.6f}"
     )
 
-    print("2. Đang đóng gói bộ đồ thị tối ưu đồng bộ với market_tensors.pt (1405 phiên x 30 mã)...")
+    print("2. Đang đóng gói bộ đồ thị tối ưu đồng bộ với market_tensors.pt (T phiên x 30 mã)...")
     opt_seq = compute_raw_spillover_sequence(
-        market_df, window_size=best_w, fevd_horizon=FEVD_HORIZON, start_offset=60
+        market_df, window_size=best_w, fevd_horizon=FEVD_HORIZON, start_offset=WINDOW_SIZE
     )
     assert opt_seq["dates"] == market_tensors["dates"], "Lệch danh sách ngày với market_tensors.pt!"
     assert opt_seq["tickers"] == market_tensors["tickers"], "Lệch danh sách mã với market_tensors.pt!"
@@ -599,14 +609,15 @@ def main():
 
     opt_stats = summarize_graph_properties(a_final_opt)
     tensor_payload = {
-        "A_t": torch.tensor(a_final_opt, dtype=torch.float32),                 # (1405, 30, 30) đồ thị tối ưu
-        "A_spillover_sparse": torch.tensor(a_spillover_opt, dtype=torch.float32),  # (1405, 30, 30) động đã lọc Top-k
+        "A_t": torch.tensor(a_final_opt, dtype=torch.float32),                 # (T, 30, 30) đồ thị tối ưu
+        "A_spillover_sparse": torch.tensor(a_spillover_opt, dtype=torch.float32),  # (T, 30, 30) động đã lọc Top-k
         "A_static": torch.tensor(opt_seq["a_static"], dtype=torch.float32),    # (30, 30) tĩnh chuẩn hóa hàng
         "A_static_binary": torch.tensor(opt_seq["a_static_binary"], dtype=torch.float32),
         "sector_spillover": torch.tensor(opt_seq["sector_spillover"], dtype=torch.float32),
         "dates": opt_seq["dates"],
         "tickers": opt_seq["tickers"],
         "sectors": opt_seq["sectors"],
+        "icb_codes": opt_seq["icb_codes"],
         "sector_names": opt_seq["sector_names"],
         "window_size": best_w,
         "top_k": best_k,
@@ -617,7 +628,7 @@ def main():
             "val_rmse": float(best["val_rmse"]),
             "val_mae": float(best["val_mae"]),
             "no_graph_val_qlike": float(baselines_info["no_graph"]["val_qlike"]),
-            "week2_dense_val_qlike": float(baselines_info["week2_dense_w60"]["val_qlike"]),
+            "dense_val_qlike": float(baselines_info["dense_reference"]["val_qlike"]),
         },
     }
     out_tensor_path = f"{TENSORS_DIR}/graph_adj_tensors_v2.pt"
@@ -631,8 +642,8 @@ def main():
         opt_seq["sectors"],
         opt_seq["sector_names"],
     )
-    sec_cent_path = f"{PROCESSED_DIR}/week3_sector_centrality.csv"
-    stk_cent_path = f"{PROCESSED_DIR}/week3_stock_centrality.csv"
+    sec_cent_path = f"{PROCESSED_DIR}/sector_centrality.csv"
+    stk_cent_path = f"{PROCESSED_DIR}/stock_centrality.csv"
     sector_cent_df.to_csv(sec_cent_path, index=False)
     stock_cent_df.to_csv(stk_cent_path, index=False)
 
@@ -646,7 +657,7 @@ def main():
     n_tr, n_va, n_te = baselines_info["split_sizes"]
     print(f"Chia tập Time-series Split      : Train={n_tr} | Val={n_va} | Test={n_te} (chỉ chọn trên Val)")
     print(f"Baseline Không đồ thị (A_t = I) : Val QLIKE = {baselines_info['no_graph']['val_qlike']:.6f} | RMSE = {baselines_info['no_graph']['val_rmse']:.6f}")
-    print(f"Đồ thị dày đặc Tuần 2 (W=60)    : Val QLIKE = {baselines_info['week2_dense_w60']['val_qlike']:.6f} | RMSE = {baselines_info['week2_dense_w60']['val_rmse']:.6f}")
+    print(f"Đồ thị dày đặc Tuần 2 (W={WINDOW_SIZE})    : Val QLIKE = {baselines_info['dense_reference']['val_qlike']:.6f} | RMSE = {baselines_info['dense_reference']['val_rmse']:.6f}")
     print(f"Đồ thị Tối ưu Tuần 3            : W={best_w}, Top-{best_k}, gamma={best_gamma:.2f}")
     print(f"  -> Kết quả Validation         : Val QLIKE = {best['val_qlike']:.6f} | RMSE = {best['val_rmse']:.6f} | MAE = {best['val_mae']:.6f}")
     print(f"  -> Cấu trúc ma trận tối ưu    : Láng giềng TB = {opt_stats['avg_neighbors_per_node']:.2f}/nút | Độ thưa = {opt_stats['off_diag_sparsity_pct']:.1f}% | Max|sum-1| = {opt_stats['max_row_sum_error']:.2e}")

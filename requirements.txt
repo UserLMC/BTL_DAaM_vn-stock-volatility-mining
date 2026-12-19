@@ -16,7 +16,7 @@ jupyterlab>=4
 # Thu thập giá/tin, tách từ và biểu đồ mạng trong mã hiện có
 requests>=2.31
 beautifulsoup4>=4.12
-vnstock
+# vnstock là tùy chọn của bộ tải cũ, pipeline dùng snapshot ngoại tuyến.
 underthesea
 networkx>=3
 seaborn>=0.13

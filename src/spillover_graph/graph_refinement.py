@@ -1,15 +1,14 @@
-import os
-import sys
+"""Module lọc cạnh (Thresholding / Top-k Sparsification) và pha trộn đồ thị tĩnh - động (Tuần 3 - TV2).
+
+Chạy kiểm thử từ thư mục gốc dự án:
+    python -m src.spillover_graph.graph_refinement
+"""
+
 import numpy as np
 import pandas as pd
 
-# Cho phép import các hàm dùng chung khi chạy trực tiếp từ thư mục gốc dự án
-CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
-if CURRENT_DIR not in sys.path:
-    sys.path.insert(0, CURRENT_DIR)
-
-from build_spillover_graph import (  # noqa: E402
-    FEVD_HORIZON,
+from .build_spillover_graph import (
+    FEVD_HORIZON, WINDOW_SIZE, static_codes,
     PROCESSED_DIR,
     build_static_graph,
     compute_diebold_yilmaz_var1,
@@ -83,7 +82,7 @@ def topk_sparsify(
     Cắt tỉa Top-k (Top-k Sparsification) trên ma trận lan truyền A_t:
     - Với mỗi nút nhận i (mỗi hàng), chỉ giữ lại đúng `top_k` láng giềng j != i
       có trọng số lan truyền rủi ro lớn nhất trong ngày t, triệt tiêu các cạnh nhiễu còn lại.
-    - Cộng thêm ma trận đơn vị I (Self-loop) để đảm bảo ma trận khả nghịch, ổn định cho GNN.
+    - Cộng ma trận đơn vị I để mỗi nút giữ được thông tin của chính nó.
     - Áp dụng chuẩn hóa hàng (Row-normalization) sao cho tổng mỗi hàng bằng 1.
     """
     off_diag = extract_off_diagonal(adj)
@@ -146,9 +145,9 @@ def blend_static_dynamic_graph(
 
 def compute_raw_spillover_sequence(
     market_df: pd.DataFrame,
-    window_size: int = 60,
+    window_size: int = WINDOW_SIZE,
     fevd_horizon: int = FEVD_HORIZON,
-    start_offset: int = 60,
+    start_offset: int = WINDOW_SIZE,
 ) -> dict:
     """
     Tính chuỗi ma trận lan truyền thô cấp cổ phiếu (chưa cộng self-loop, chưa chuẩn hóa hàng)
@@ -156,7 +155,7 @@ def compute_raw_spillover_sequence(
 
     Tham số `start_offset` giúp đồng bộ trục thời gian đầu ra:
     - Khi Grid Search với W in {30, 60, 90}: đặt start_offset = 90 để mọi W có cùng mốc ngày.
-    - Khi xuất Tensor chính thức đồng bộ với market_tensors.pt: đặt start_offset = 60 (1405 phiên).
+    - Khi xuất Tensor chính thức đồng bộ với market_tensors.pt: đặt start_offset = 60.
       Nếu W > 60 (ví dụ W = 90), 30 phiên đầu ở đầu tập Train dùng cửa sổ tích lũy [0 : t_raw] (>= 60 phiên).
     """
     df = market_df.sort_values(["ticker", "trading_date"]).reset_index(drop=True)
@@ -166,7 +165,8 @@ def compute_raw_spillover_sequence(
     sector_names = sorted(list(set(sectors)))
     sec_idx = np.array([sector_names.index(s) for s in sectors])
 
-    a_static_bin, a_static_norm = build_static_graph(sectors)
+    icb_codes = static_codes(df, tickers)
+    a_static_bin, a_static_norm = build_static_graph(icb_codes)
 
     sector_pivot = (
         df.groupby(["trading_date", "sector"])["sigma_gk"]
@@ -214,6 +214,7 @@ def compute_raw_spillover_sequence(
         "dates": valid_dates,
         "tickers": tickers,
         "sectors": sectors,
+        "icb_codes": icb_codes,
         "sector_names": sector_names,
         "window_size": window_size,
         "fevd_horizon": fevd_horizon,
@@ -259,7 +260,7 @@ def summarize_graph_properties(adj: np.ndarray) -> dict:
 
 if __name__ == "__main__":
     market_df = pd.read_parquet(f"{PROCESSED_DIR}/market_ohlcv_vol.parquet")
-    seq = compute_raw_spillover_sequence(market_df, window_size=60, start_offset=60)
+    seq = compute_raw_spillover_sequence(market_df, window_size=WINDOW_SIZE, start_offset=WINDOW_SIZE)
     a_raw, a_static = seq["a_raw"], seq["a_static"]
 
     print("--- KIỂM THỬ MODULE TỐI ƯU HÓA CẤU TRÚC ĐỒ THỊ (NGÀY 15-18 - TV2) ---")

@@ -4,16 +4,20 @@ Trước giờ mở cửa phiên giao dịch (t), mô hình xuất một dự b�
 
 ## Chia tập theo ngày mục tiêu
 
-Hai tệp `data/tensors/market_tensors.pt` và `data/tensors/graph_adj_tensors_v2.pt` có cùng 1.405 ngày và cùng thứ tự 30 mã. Dùng 30 phiên đầu làm lịch sử khởi tạo. Trong 1.375 phiên còn lại, lấy phần nguyên của 70% cho Train, phần nguyên của 15% cho Validation và phần còn lại cho Test. Cách chia này khớp với [thực nghiệm chọn cấu hình đồ thị của TV2](../src/spillover_graph/grid_search_and_centrality.py).
+Mỗi rổ có một bộ tensor giá và đồ thị riêng. Rổ khảo sát nằm trong `data/tensors`. Rổ chọn theo thanh khoản 2019 dùng cho backtest nằm trong `data/preperiod/tensors`. Thứ tự mã lấy từ `tickers` trong từng bộ. Hai rổ có cùng lịch, khác 5 mã.
 
-| Tập | Ngày đầu | Ngày cuối | Lát cắt trên tensor gốc | Số phiên | Số cặp ngày–mã có nhãn dùng để fit hoặc chấm |
+Sau khi bỏ phiên đầu để tính lợi suất, bỏ thêm `graph.window` phiên cho đặc trưng. Dùng `max(graph.windows) − graph.window` phiên tiếp theo để khởi tạo. Trên phần còn lại, lấy phần nguyên của 70% cho Train, phần nguyên của 15% cho Validation và phần còn lại cho Test. Các tham số nằm trong [pipeline.toml](../pipeline.toml). Hàm [split_by_date](../src/evaluation/protocol.py) tính lại lát cắt cho mọi mô hình. Lấy ngày chạy thực tế từ [bản tổng hợp khảo sát](../data/processed/run_summary.json) hoặc [bản tổng hợp backtest](../data/preperiod/processed/run_summary.json).
+
+Với lịch 1.499 phiên, mỗi tensor có 1.438 ngày mục tiêu.
+
+| Tập | Ngày đầu | Ngày cuối | Lát cắt Python | Số phiên | Nhãn dùng để fit hoặc chấm |
 |---|---|---|---|---:|---:|
-| Lịch sử khởi tạo | 2020-04-06 | 2020-05-21 | `[0:30]` | 30 | 0 |
-| Train | 2020-05-25 | 2024-05-10 | `[30:992]` | 962 | 28.860 |
-| Validation | 2024-05-13 | 2025-03-07 | `[992:1198]` | 206 | 6.180 |
-| Test | 2025-03-10 | 2025-12-31 | `[1198:1405]` | 207 | 6.210 |
+| Khởi tạo | 2020-04-06 | 2020-05-19 | `[0:30]` | 30 | 0 |
+| Train | 2020-05-20 | 2024-04-24 | `[30:1015]` | 985 | 29.538 |
+| Validation | 2024-04-25 | 2025-02-28 | `[1015:1226]` | 211 | 6.330 |
+| Test | 2025-03-03 | 2025-12-31 | `[1226:1438]` | 212 | 6.360 |
 
-Các mốc ngày bao gồm cả hai đầu. Lát cắt dùng quy ước Python, loại chỉ số cuối. Toàn bộ 30 mã của cùng ngày thuộc cùng tập. Gán mẫu vào tập theo ngày của nhãn; cửa sổ đầu vào được dùng lịch sử từ tập trước. Ví dụ, dự báo ngày 2025-03-10 được dùng dữ liệu đã biết tới hết phiên 2025-03-07. Nhờ vậy, các cửa sổ 5, 10 và 22 phiên có cùng ngày chấm đầu tiên.
+Mọi mã của cùng ngày nằm trong cùng tập. Cửa sổ đầu vào có thể dùng lịch sử từ tập trước. Dự báo ngày 03/03/2025 dùng dữ liệu đến hết ngày 28/02/2025. Mặt nạ `observed` loại 12 nhãn chuyển sàn khi fit. Các phiên này vẫn nằm trên trục thời gian với giá mang sang, khối lượng và biến động bằng 0 để duy trì lịch sử liên tục cho đặc trưng và đồ thị. Phiên giao dịch trở lại có cờ `is_resumption`. Quy trình dừng nếu có giá điền ở Validation hoặc Test.
 
 ## Đầu vào được phép dùng
 
@@ -23,7 +27,7 @@ Các mốc ngày bao gồm cả hai đầu. Lát cắt dùng quy ước Python, 
 | Đồ thị | Dùng `A_t[t]` trong tensor đồ thị v2. Cửa sổ ước lượng kết thúc ở phiên `t−1`. |
 | Cảm xúc | Với cách gom tin theo ngày hiện tại, dùng `S[t−1]` của phiên giao dịch trước. Tin được gán cho phiên `t` có thể xuất hiện sau lúc phát dự báo. |
 | Lợi suất và nhãn | Với mô hình cần lịch sử lợi suất hoặc biến động, giá trị mới nhất được dùng là `log_return[t−1]` hoặc `y[t−1]`. Dùng `y[t]` làm đích huấn luyện hoặc giá trị thực khi chấm. |
-| Chuẩn hóa | Mô hình cần chuẩn hóa phải fit scaler từ `X_raw[30:992]`, rồi dùng cùng tham số cho Validation và Test. Trường `X` đóng gói sẵn dùng mốc fit khác. |
+| Chuẩn hóa | Fit scaler từ `X_raw[train]` rồi giữ nguyên cho Validation và Test. Tensor lưu hai mốc ở `scaler_train_slice`. |
 
 Các quy ước thời gian dựa trên [mã tạo đặc trưng giá](../src/spillover_graph/build_market_features.py), [cửa sổ ước lượng đồ thị](../src/spillover_graph/graph_refinement.py) và [quy tắc căn ngày tin tức](../src/data_collection/align_and_eda.py).
 

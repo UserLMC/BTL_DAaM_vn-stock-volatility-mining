@@ -5,10 +5,11 @@ import pandas as pd
 
 from src.data_collection.align_and_eda import align_to_trading_day, parse_published_time
 from src.spillover_graph.build_market_features import FEATURE_NAMES, build_ticker_features
-from .naive_random_walk import ROOT, load_market
+from .naive_random_walk import load_market
+from src.settings import WINDOW_SIZE, INPUT, PROJECT, PROCESSED_DIR, COHORT
 from .protocol import split_by_date
 
-DATA = ROOT / "data/processed"
+DATA = PROCESSED_DIR
 
 
 def check(condition, message):
@@ -30,8 +31,12 @@ def check_panel(frame, dates, tickers):
 
 def check_features(frame, market, calendar, tickers):
     dates = market["dates"]
-    split_by_date(dates)
-    check(dates == calendar[61:] and market["tickers"] == tickers, "Sai trục tensor.")
+    train = split_by_date(dates)["train"]
+    check(market["scaler_train_slice"] == (train.start, train.stop), "Sai giai đoạn chuẩn hóa.")
+    expected_mask = ~frame.pivot(index="trading_date", columns="ticker", values="is_imputed")
+    np.testing.assert_array_equal(market["observed"], expected_mask.loc[dates, tickers].to_numpy())
+    check(market["observed"][train.stop:].all(), "Không chấm điểm trên giá điền.")
+    check(dates == calendar[WINDOW_SIZE + 1:] and market["tickers"] == tickers, "Sai trục tensor.")
     check(market["feature_names"] == FEATURE_NAMES, "Sai thứ tự đặc trưng.")
     raw, y = np.asarray(market["X_raw"]), np.asarray(market["y"])
     check(raw.shape == (len(dates), len(tickers), len(FEATURE_NAMES))
@@ -50,7 +55,7 @@ def check_features(frame, market, calendar, tickers):
 
 
 def check_news(calendar, sectors):
-    clean = pd.read_parquet(DATA / "news_cleaned.parquet")
+    clean = pd.read_parquet(PROJECT / INPUT["news"])
     aligned = pd.read_parquet(DATA / "news_aligned.parquet")
     freq = pd.read_parquet(DATA / "news_frequency.parquet")
     sessions = list(pd.to_datetime(calendar))
@@ -84,6 +89,8 @@ def check_news(calendar, sectors):
 def validate():
     calendar = pd.read_parquet(DATA / "trading_calendar.parquet").trading_date.tolist()
     selected = pd.read_parquet(DATA / "selected_30_tickers.parquet").set_index("ticker")
+    reference = pd.read_csv(PROJECT / INPUT["calendar"]).trading_date.tolist()
+    check(calendar == reference, "Lịch xử lý khác lịch tham chiếu.")
     check(calendar == sorted(set(calendar)), "Lịch giao dịch lặp hoặc sai thứ tự.")
     check(selected.index.is_unique and len(selected) == 30, "Danh sách mã không hợp lệ.")
     tickers = sorted(selected.index)
@@ -92,7 +99,19 @@ def validate():
     check_panel(stocks, calendar[1:], tickers)
     check_panel(vni, calendar[1:], ["VNINDEX"])
     check(stocks.sector.eq(stocks.ticker.map(selected.sector)).all(), "Ngành của mã bị lệch.")
-    check_features(stocks, load_market(), calendar, tickers)
+    market = load_market()
+    codes = pd.read_csv(PROJECT / INPUT["reference"] / "icb.csv", dtype=str).set_index("ticker").icbCode2
+    check(market["icb_codes"] == codes.loc[tickers].tolist(), "Mã ngành ICB lệch nguồn.")
+    check(stocks.icbCode2.eq(stocks.ticker.map(codes)).all(), "Sai ICB trong bảng giá.")
+    gaps = pd.read_csv(DATA / "nontrading_sessions.csv")
+    imputed = stocks[stocks.is_imputed]
+    check(set(zip(imputed.ticker, imputed.trading_date)) == set(zip(gaps.ticker, gaps.time)),
+          "Ngày điền giá khác nhật ký chuyển sàn.")
+    check(imputed.volume.eq(0).all() and imputed.log_return.eq(0).all(), "Sai giá chuyển sàn.")
+    check_features(stocks, market, calendar, tickers)
+    if COHORT == "preperiod":
+        check(selected.selection_end.max() < calendar[0], "Rổ chọn sau ngày bắt đầu.")
+        return {"phiên trong lịch": len(calendar), "mã": len(tickers)}
     cleaned, aligned, groups = check_news(calendar, selected.sector)
     return {"phiên trong lịch": len(calendar), "mã": len(tickers),
             "dòng giá cổ phiếu": len(stocks), "dòng VN-Index": len(vni),

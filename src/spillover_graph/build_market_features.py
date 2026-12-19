@@ -1,13 +1,19 @@
+"""Trích xuất 5 đặc trưng kỹ thuật trễ (HAR, Abnormal Volume, RSI-14) và đóng gói market_tensors.pt (Tuần 2 - TV2).
+
+Chạy từ thư mục gốc dự án:
+    python -m src.spillover_graph.build_market_features
+"""
+
 import os
+
+os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
 import numpy as np
 import pandas as pd
 import torch
 
-PROCESSED_DIR = "data/processed"
-TENSORS_DIR = "data/tensors"
+from src.evaluation.protocol import split_by_date
 
-WINDOW_SIZE = 60   # Đồng bộ điểm bắt đầu với cửa sổ trượt W=60 của đồ thị lan truyền
-TRAIN_RATIO = 0.70 # Chỉ fit Z-score trên 70% dữ liệu đầu (Train) để chống rò rỉ tương lai
+from src.settings import WINDOW_SIZE, PROCESSED_DIR, TENSORS_DIR, EVAL, COHORT
 
 FEATURE_NAMES = [
     "vol_lag1",        # Biến động trễ 1 ngày: sigma_{t-1}
@@ -19,12 +25,11 @@ FEATURE_NAMES = [
 
 
 def compute_rsi(close: pd.Series, period: int = 14) -> pd.Series:
-    """Tính chỉ báo RSI chuẩn (14 phiên)."""
+    """RSI theo trung bình trượt đơn. Giá đứng yên hoặc thiếu lịch sử cho RSI 50."""
     delta = close.diff()
     gain = delta.clip(lower=0.0).rolling(period, min_periods=period).mean()
     loss = (-delta.clip(upper=0.0)).rolling(period, min_periods=period).mean()
-    rs = gain / loss.replace(0.0, np.nan)
-    rsi = 100.0 - (100.0 / (1.0 + rs))
+    rsi = 100.0 * gain / (gain + loss).replace(0.0, np.nan)
     return rsi.fillna(50.0)
 
 
@@ -59,6 +64,11 @@ def main():
 
     all_dates = sorted(market_df["trading_date"].unique().tolist())
     valid_dates = all_dates[WINDOW_SIZE:]  # Bỏ 60 phiên đầu để đồng bộ với Spillover Graph
+    train = split_by_date(valid_dates)["train"]
+    observed = ~market_df.pivot(index="trading_date", columns="ticker", values="is_imputed").loc[
+        valid_dates, tickers].to_numpy()
+    if not observed[train.stop:].all():
+        raise ValueError("Có giá điền trong Validation/Test, cần kiểm tra lại nhãn.")
     T, N, F = len(valid_dates), len(tickers), len(FEATURE_NAMES)
 
     X_raw = np.zeros((T, N, F), dtype=np.float32)
@@ -73,10 +83,9 @@ def main():
         y_vol[:, idx] = sub["sigma_gk"].to_numpy(dtype=np.float32)
         log_ret[:, idx] = sub["log_return"].to_numpy(dtype=np.float32)
 
-    # Chuẩn hóa Z-score (fit trên 70% tập Train đầu tiên để tránh Look-ahead Bias)
-    train_end = int(T * TRAIN_RATIO)
-    mean = X_raw[:train_end].mean(axis=0, keepdims=True)
-    std = X_raw[:train_end].std(axis=0, keepdims=True)
+    # Loại phần lịch sử khởi tạo trước khi ước lượng tham số trên Train.
+    mean = X_raw[train].mean(axis=0, keepdims=True)
+    std = X_raw[train].std(axis=0, keepdims=True)
     std = np.where(std < 1e-6, 1.0, std)
     X_norm = (X_raw - mean) / std
 
@@ -96,7 +105,11 @@ def main():
         "feature_names": FEATURE_NAMES,
         "scaler_mean": torch.tensor(mean, dtype=torch.float32),
         "scaler_std": torch.tensor(std, dtype=torch.float32),
-        "train_ratio": TRAIN_RATIO,
+        "train_ratio": EVAL["train_pct"] / 100,
+        "observed": torch.tensor(observed),
+        "cohort": COHORT,
+        "icb_codes": market_df.groupby("ticker").icbCode2.first().loc[tickers].tolist(),
+        "scaler_train_slice": (train.start, train.stop),
     }
 
     out_path = f"{TENSORS_DIR}/market_tensors.pt"

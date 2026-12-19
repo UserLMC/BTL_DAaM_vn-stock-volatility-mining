@@ -1,0 +1,10 @@
+scope,n_obs,pearson_r,pearson_p,spearman_r,spearman_p
+Market (VN-Index vs Raw News),1498,0.0066,0.798677,0.0191,0.461228
+Market (30-Stock Vol MA5 vs News Shock),1498,0.1777,0.0,0.1543,0.0
+All 30 Stocks (Panel),44940,0.0149,0.001555,0.0187,7.2e-05
+Sector: Bán lẻ,7490,0.0199,0.085267,0.0308,0.00768
+Sector: Bất động sản,7490,0.0622,0.0,0.0776,0.0
+Sector: Chứng khoán,7490,0.0346,0.002766,0.0287,0.012999
+Sector: Công nghệ,7490,0.009,0.435502,0.0078,0.50114
+Sector: Ngân hàng,7490,-0.0162,0.162089,-0.0144,0.213491
+Sector: Thép & Vật liệu,7490,-0.0173,0.133277,-0.015,0.193435

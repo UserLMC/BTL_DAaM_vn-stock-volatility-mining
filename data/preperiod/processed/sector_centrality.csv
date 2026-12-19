@@ -1,0 +1,7 @@
+sector,out_degree_centrality,in_degree_centrality,total_degree_centrality,weighted_out_centrality,weighted_in_centrality,pagerank_transmitter,pagerank_receiver,stock_group_pagerank_share,cross_sector_opt_out_weight,net_spillover_pct
+Thép & Vật liệu,0.8,0.8,0.8,0.1218,0.1176,0.1744,0.1709,0.188,0.1333,2.12
+Chứng khoán,0.6,0.4,0.5,0.1203,0.1197,0.1733,0.1727,0.188,0.0,0.29
+Ngân hàng,0.8,0.6,0.7,0.1203,0.1179,0.1729,0.171,0.188,0.0,1.21
+Bán lẻ,0.4,0.4,0.4,0.1148,0.1125,0.166,0.1641,0.0921,0.0,1.18
+Bất động sản,0.4,0.8,0.6,0.1116,0.1168,0.1636,0.1679,0.188,0.0,-2.64
+Công nghệ,0.0,0.0,0.0,0.1009,0.1052,0.1498,0.1535,0.156,0.1333,-2.16

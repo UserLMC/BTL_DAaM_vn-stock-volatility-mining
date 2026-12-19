@@ -1,5 +1,12 @@
+"""Khảo sát thanh khoản đa tiêu chí, chốt Top 30 mã cổ phiếu (6 nhóm nghiên cứu) và trích xuất lịch giao dịch HOSE (Tuần 1 - TV2).
+
+Chạy từ thư mục gốc dự án:
+    python -m src.data_collection.vnstock_loader
+"""
+
 import os
 import time
+from pathlib import Path
 import requests
 import pandas as pd
 import numpy as np
@@ -10,15 +17,7 @@ try:
 except ImportError:
     HAS_VNSTOCK = False
 
-# 1. Danh sách ứng viên cho 6 nhóm ngành ICB (đã bổ sung mã dự phòng cho Bán lẻ & Công nghệ)
-CANDIDATE_POOL = {
-    "Ngân hàng": ["VCB", "BID", "CTG", "TCB", "MBB", "VPB", "ACB", "STB"],
-    "Bất động sản": ["VHM", "VIC", "NVL", "KDH", "NLG", "PDR", "DIG", "DXG"],
-    "Chứng khoán": ["SSI", "VND", "VCI", "HCM", "SHS", "MBS", "FTS", "VIX"],
-    "Thép & Vật liệu": ["HPG", "HSG", "NKG", "HT1", "BCC", "KSB", "PLC"],
-    "Bán lẻ": ["MWG", "PNJ", "FRT", "DGW", "PET", "HAX", "MSN", "AST"],
-    "Công nghệ": ["FPT", "CMG", "ELC", "CTR", "ITD", "SGT", "VGI", "ICT"],
-}
+from .universe import CANDIDATE_POOL
 
 START_DATE = "2020-01-01"
 END_DATE = "2025-12-31"
@@ -49,11 +48,16 @@ def _normalize_ohlcv_df(df: pd.DataFrame, start_date: str, end_date: str, is_ind
 
     df = df.dropna(subset=["time"] + cols).copy()
     df = df[(df["time"] >= start_date) & (df["time"] <= end_date)]
-    df = df.drop_duplicates(subset=["time"]).sort_values("time").reset_index(drop=True)
+    df = df.drop_duplicates(subset=["time"] + cols)
+    if df["time"].duplicated().any():
+        raise ValueError("Nguồn có nhiều bản ghi OHLCV khác nhau cho cùng ngày.")
+    df = df.sort_values("time").reset_index(drop=True)
 
     # Lọc các phiên lỗi dữ liệu OHLC (tránh NaN/Inf khi tính Garman-Klass Volatility)
     valid_ohlc = (
-        (df["open"] > 0)
+        np.isfinite(df[cols]).all(axis=1)
+        & (df["volume"] >= 0)
+        & (df["open"] > 0)
         & (df["high"] > 0)
         & (df["low"] > 0)
         & (df["close"] > 0)
@@ -126,7 +130,7 @@ def _fetch_from_vndirect(symbol: str, start_ts: int, end_ts: int) -> pd.DataFram
 
 def _fetch_from_cafef(symbol: str) -> pd.DataFrame:
     url = (
-        f"https://s.cafef.vn/Ajax/PageNew/DataHistory/PriceHistory.ashx"
+        f"https://cafef.vn/du-lieu/Ajax/PageNew/DataHistory/PriceHistory.ashx"
         f"?Symbol={symbol}&StartDate=&EndDate=&PageIndex=1&PageSize=3000"
     )
     resp = requests.get(url, headers=HEADERS, timeout=15)
@@ -214,10 +218,7 @@ def extract_trading_calendar(
     if vnindex_df.empty:
         raise RuntimeError("Không thể tải dữ liệu VNINDEX. Vui lòng kiểm tra kết nối mạng.")
 
-    os.makedirs(raw_dir, exist_ok=True)
     vnindex_df["data_source"] = source_used
-    vnindex_df.to_parquet(f"{raw_dir}/vnindex_ohlcv_raw.parquet", index=False)
-    vnindex_df.to_csv(f"{raw_dir}/vnindex_ohlcv_raw.csv", index=False)
 
     calendar_df = (
         vnindex_df[["time"]]
@@ -238,6 +239,21 @@ def extract_trading_calendar(
 
     calendar_df["session_idx"] = np.arange(len(calendar_df))
 
+    # Không để một nguồn chỉ số thiếu phiên cắt mất dữ liệu của cả 30 mã.
+    reference = Path(__file__).resolve().parents[2] / "data/tv2_calendar/trading_calendar.csv"
+    if reference.exists():
+        sessions = pd.read_csv(reference)["trading_date"]
+        missing = sessions[sessions.between(start_date, end_date) & ~sessions.isin(calendar_df.trading_date)]
+        if not missing.empty:
+            raise ValueError(f"{source_used} thiếu {len(missing)} phiên so với lịch TV2, "
+                             f"gồm {missing.iloc[0]}. Chưa ghi dữ liệu.")
+    current = Path(processed_dir) / "trading_calendar.csv"
+    if current.exists() and not pd.read_csv(current).trading_date.equals(calendar_df.trading_date):
+        raise ValueError("Lịch mới khác lịch đang dùng. Hãy xuất bộ đối chiếu vào thư mục riêng.")
+
+    os.makedirs(raw_dir, exist_ok=True)
+    vnindex_df.to_parquet(f"{raw_dir}/vnindex_ohlcv_raw.parquet", index=False)
+    vnindex_df.to_csv(f"{raw_dir}/vnindex_ohlcv_raw.csv", index=False)
     os.makedirs(processed_dir, exist_ok=True)
     calendar_df.to_parquet(f"{processed_dir}/trading_calendar.parquet", index=False)
     calendar_df.to_csv(f"{processed_dir}/trading_calendar.csv", index=False)
@@ -395,8 +411,8 @@ def survey_liquidity_and_select_top30(
 
 
 if __name__ == "__main__":
-    RAW_DIR = "data/raw"
-    PROCESSED_DIR = "data/processed"
+    RAW_DIR = "data/download/raw"
+    PROCESSED_DIR = "data/download/processed"
 
     calendar_df, vnindex_source = extract_trading_calendar(
         START_DATE, END_DATE, RAW_DIR, PROCESSED_DIR

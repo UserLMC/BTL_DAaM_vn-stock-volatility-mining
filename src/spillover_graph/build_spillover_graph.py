@@ -1,13 +1,24 @@
+"""Xây dựng đồ thị tĩnh ICB và đồ thị lan truyền biến động động Diebold-Yilmaz (Tuần 2 - TV2).
+
+Chạy từ thư mục gốc dự án:
+    python -m src.spillover_graph.build_spillover_graph
+"""
+
 import os
+
+os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
 import numpy as np
 import pandas as pd
 import torch
 
-PROCESSED_DIR = "data/processed"
-TENSORS_DIR = "data/tensors"
+from src.settings import WINDOW_SIZE, FEVD_HORIZON, PROCESSED_DIR, TENSORS_DIR
 
-WINDOW_SIZE = 60  # Cửa sổ trượt W = 60 phiên giao dịch theo kế hoạch
-FEVD_HORIZON = 5  # Chân trời dự báo phương sai H = 5 phiên (1 tuần)
+
+def static_codes(frame, tickers):
+    codes = frame.groupby("ticker").icbCode2
+    if frame.icbCode2.isna().any() or not codes.nunique().eq(1).all():
+        raise ValueError("Mỗi mã cần đúng một mã ICB cấp 2.")
+    return codes.first().loc[tickers].tolist()
 
 
 def row_normalize(mat: np.ndarray) -> np.ndarray:
@@ -36,6 +47,8 @@ def compute_diebold_yilmaz_var1(
     Trả về (ma trận KxK chuẩn hóa hàng, cờ was_stabilized nếu hệ VAR cần ổn định hóa nghiệm).
     """
     w, k = window_data.shape
+    if horizon < 1 or w < 3 or not np.isfinite(window_data).all():
+        raise ValueError("VAR cần ít nhất 3 phiên hữu hạn và horizon >= 1.")
     y = window_data[1:]        # (W-1, K)
     x_lag = window_data[:-1]   # (W-1, K)
 
@@ -52,6 +65,9 @@ def compute_diebold_yilmaz_var1(
     was_stabilized = False
     if max_eig >= 0.99:
         b_mat = b_mat * (0.98 / max_eig)
+        # Tính cả phần dư và FEVD với cùng hệ VAR sau ổn định hóa.
+        coef[1:] = b_mat.T
+        coef[0] = y.mean(axis=0) - x_lag.mean(axis=0) @ coef[1:]
         was_stabilized = True
 
     resid = y - x_design @ coef
@@ -88,7 +104,8 @@ def main():
     sec_idx = np.array([sector_names.index(s) for s in sectors])
 
     # 1. Đồ thị tĩnh theo phân ngành ICB
-    a_static_bin, a_static = build_static_graph(sectors)
+    icb_codes = static_codes(market_df, tickers)
+    a_static_bin, a_static = build_static_graph(icb_codes)
 
     # 2. Chuỗi biến động trung bình 6 ngành và biến động từng mã cổ phiếu (30 mã)
     sector_pivot = (
@@ -128,6 +145,7 @@ def main():
 
         # Kết hợp: Lan truyền có hướng liên ngành (Diebold-Yilmaz) x Tương quan trượt cổ phiếu + Self-loop
         a_stock = theta_sec[np.ix_(sec_idx, sec_idx)] * corr_pos
+        np.fill_diagonal(a_stock, 0.0)
         a_dynamic[t_out] = row_normalize(a_stock + eye_n)
 
     # 4. Kiểm tra tự động: Row-normalized & không có NaN/Inf
@@ -144,6 +162,7 @@ def main():
         "dates": valid_dates,
         "tickers": tickers,
         "sectors": sectors,
+        "icb_codes": icb_codes,
         "sector_names": sector_names,
         "window_size": WINDOW_SIZE,
         "fevd_horizon": FEVD_HORIZON,

@@ -1,18 +1,24 @@
+"""Căn chỉnh dữ liệu OHLCV theo lịch HOSE, tính Log-Return, biến động Garman-Klass và kiểm định ADF / ARCH-LM (Tuần 1 - TV2).
+
+Chạy từ thư mục gốc dự án:
+    python -m src.data_collection.process_market_data
+"""
+
 import os
 import numpy as np
 import pandas as pd
-from statsmodels.tsa.stattools import adfuller
-from statsmodels.stats.diagnostic import het_arch
 
-RAW_DIR = "data/raw"
-PROCESSED_DIR = "data/processed"
+from src.settings import PROCESSED_DIR
+from .reconcile import prepare, invalid_ohlc
+
 ARCH_LAGS = 5  # 5 phiên = 1 tuần giao dịch
 
 
 def align_and_compute_metrics(df: pd.DataFrame, calendar_dates: pd.Series, ticker: str, sector: str) -> pd.DataFrame:
     """Căn chỉnh theo lịch HOSE (chỉ ffill, chống look-ahead bias) và tính r_{i,t}, sigma_GK."""
     base = pd.DataFrame({"trading_date": calendar_dates})
-    merged = base.merge(df.rename(columns={"time": "trading_date"}), on="trading_date", how="left")
+    merged = base.merge(df.rename(columns={"time": "trading_date"}), on="trading_date",
+                        how="left", validate="one_to_one")
     merged = merged.sort_values("trading_date").reset_index(drop=True)
 
     # Đánh dấu các phiên khuyết dữ liệu giữa chừng
@@ -25,17 +31,20 @@ def align_and_compute_metrics(df: pd.DataFrame, calendar_dates: pd.Series, ticke
         merged.loc[missing_mask, col] = merged.loc[missing_mask, "close"]
     merged["volume"] = merged["volume"].fillna(0.0)
 
-    # Cảnh báo nếu mã niêm yết muộn (còn NaN ở đầu chuỗi)
-    leading_nans = int(merged["close"].isna().sum())
-    if leading_nans > 0:
-        print(f"  [WARN] {ticker} thiếu {leading_nans} phiên đầu giai đoạn (niêm yết sau 2020-01-01).")
+    prices = merged[["open", "high", "low", "close"]]
+    if (not np.isfinite(prices).all().all() or (prices <= 0).any().any()
+            or not np.isfinite(merged.volume).all() or (merged.volume < 0).any()):
+        raise ValueError(f"{ticker} thiếu giá đầu kỳ hoặc có OHLCV không hợp lệ.")
 
     # 1. Tỷ suất sinh lời logarit r_{i,t}
     merged["log_return"] = np.log(merged["close"] / merged["close"].shift(1))
 
-    # Đảm bảo tính nhất quán OHLC (high >= max(O, C) và low <= min(O, C)) trước khi tính Garman-Klass
-    merged["high"] = merged[["open", "high", "low", "close"]].max(axis=1)
-    merged["low"] = merged[["open", "high", "low", "close"]].min(axis=1)
+    if invalid_ohlc(merged).any():
+        raise ValueError(f"{ticker} có OHLC bất nhất chưa được đối chiếu.")
+    merged["is_resumption"] = missing_mask.shift(fill_value=False) & ~missing_mask
+    if "icbCode2" in merged:
+        merged["icbCode2"] = merged.icbCode2.astype("string").ffill()
+        merged.loc[missing_mask, "data_source"] = "transfer"
 
     # 2. Biến động Garman-Klass sigma_{GK,i,t}
     hl_log = np.log(merged["high"] / merged["low"])
@@ -52,15 +61,23 @@ def align_and_compute_metrics(df: pd.DataFrame, calendar_dates: pd.Series, ticke
 
 def run_statistical_tests(df: pd.DataFrame, name: str, sector: str) -> dict:
     """Chạy ADF test (trên r_{i,t} và sigma_GK) và Engle's ARCH-LM test (trên phần dư r_{i,t})."""
-    ret = df["log_return"].dropna()
-    vol = df["sigma_gk"].dropna()
+    from inspect import signature
+    from statsmodels.stats.diagnostic import het_arch
+    from statsmodels.tsa.stattools import adfuller
 
-    adf_ret_stat, adf_ret_p = adfuller(ret, autolag="AIC")[:2]
-    adf_vol_stat, adf_vol_p = adfuller(vol, autolag="AIC")[:2]
+    observed = df.loc[~df.is_imputed]
+    ret = observed["log_return"].dropna()
+    vol = observed["sigma_gk"].dropna()
+
+    # statsmodels 0.15 added the result_object switch.
+    adf_kwargs = {"result_object": False} if "result_object" in signature(adfuller).parameters else {}
+    arch_kwargs = {"result_object": False} if "result_object" in signature(het_arch).parameters else {}
+    adf_ret_stat, adf_ret_p = adfuller(ret, autolag="AIC", **adf_kwargs)[:2]
+    adf_vol_stat, adf_vol_p = adfuller(vol, autolag="AIC", **adf_kwargs)[:2]
 
     # ARCH-LM test kiểm định cụm biến động trên phần dư (r - mean(r))
     resid = ret - ret.mean()
-    arch_stat, arch_p = het_arch(resid, nlags=ARCH_LAGS)[:2]
+    arch_stat, arch_p = het_arch(resid, nlags=ARCH_LAGS, **arch_kwargs)[:2]
 
     return {
         "ticker": name,
@@ -84,11 +101,9 @@ def run_statistical_tests(df: pd.DataFrame, name: str, sector: str) -> dict:
 def main():
     os.makedirs(PROCESSED_DIR, exist_ok=True)
 
-    calendar = pd.read_parquet(f"{PROCESSED_DIR}/trading_calendar.parquet")
-    calendar_dates = calendar["trading_date"].sort_values().reset_index(drop=True)
-
-    raw_stocks = pd.read_parquet(f"{RAW_DIR}/ohlcv_30_tickers_raw.parquet")
-    raw_vni = pd.read_parquet(f"{RAW_DIR}/vnindex_ohlcv_raw.parquet")
+    prices, calendar_dates = prepare()
+    raw_stocks = prices[prices.ticker != "VNINDEX"]
+    raw_vni = prices[prices.ticker == "VNINDEX"]
 
     processed_list = []
     test_results = []
@@ -103,7 +118,7 @@ def main():
     market_df = pd.concat(processed_list, ignore_index=True)
     cols_order = [
         "trading_date", "ticker", "sector", "open", "high", "low", "close",
-        "volume", "log_return", "sigma_gk", "is_imputed"
+        "volume", "log_return", "sigma_gk", "is_imputed", "is_resumption", "data_source", "icbCode2"
     ]
     market_df = market_df[cols_order].sort_values(["ticker", "trading_date"]).reset_index(drop=True)
 
@@ -118,7 +133,7 @@ def main():
     vni_df.to_parquet(f"{PROCESSED_DIR}/vnindex_ohlcv_vol.parquet", index=False)
 
     tests_df = pd.DataFrame(test_results)
-    tests_df.to_csv(f"{PROCESSED_DIR}/week1_stat_tests.csv", index=False)
+    tests_df.to_csv(f"{PROCESSED_DIR}/stat_tests.csv", index=False)
 
     # 4. In tóm tắt nghiệm thu nhanh
     n_nan = int(market_df[["log_return", "sigma_gk"]].isna().sum().sum())
@@ -128,7 +143,7 @@ def main():
     print(f"Số chuỗi dừng sigma_GK (ADF p<0.05)   : {tests_df['vol_stationary'].sum()}/{len(tests_df)}")
     print(f"Số chuỗi có hiệu ứng ARCH (p<0.05)    : {tests_df['has_arch_effect'].sum()}/{len(tests_df)}")
     print(f"\nĐã lưu dữ liệu tại: {PROCESSED_DIR}/market_ohlcv_vol.parquet")
-    print(f"Đã lưu bảng kiểm định tại: {PROCESSED_DIR}/week1_stat_tests.csv")
+    print(f"Đã lưu bảng kiểm định tại: {PROCESSED_DIR}/stat_tests.csv")
 
 
 if __name__ == "__main__":

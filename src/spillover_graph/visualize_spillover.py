@@ -1,14 +1,19 @@
+"""Trực quan hóa chỉ số lan truyền biến động liên ngành Diebold-Yilmaz (Tuần 2 - TV2).
+
+Chạy từ thư mục gốc dự án:
+    python -m src.spillover_graph.visualize_spillover
+"""
+
 import os
+
+os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
-import seaborn as sns
 import networkx as nx
 import torch
 
-TENSORS_DIR = "data/tensors"
-PROCESSED_DIR = "data/processed"
-FIGURES_DIR = "reports/figures"
+from src.settings import PROCESSED_DIR, TENSORS_DIR, FIGURES_DIR, WINDOW_SIZE
 
 
 def compute_spillover_tables(sector_spillover: np.ndarray, sector_names: list[str], dates: list[str]):
@@ -50,7 +55,7 @@ def plot_tsi_timeseries(tsi_df: pd.DataFrame):
     mean_tsi = tsi_df["tsi_pct"].mean()
 
     fig, ax = plt.subplots(figsize=(14, 5))
-    ax.plot(tsi_df["trading_date"], tsi_df["tsi_pct"], color="#93c5fd", linewidth=1.0, label="TSI theo phiên (W=60)")
+    ax.plot(tsi_df["trading_date"], tsi_df["tsi_pct"], color="#93c5fd", linewidth=1.0, label=f"TSI theo phiên (W={WINDOW_SIZE})")
     ax.plot(tsi_df["trading_date"], tsi_df["tsi_ma22"], color="#1d4ed8", linewidth=2.0, label="TSI trung bình trượt 22 phiên")
     ax.axhline(mean_tsi, color="#dc2626", linestyle="--", linewidth=1.2, label=f"Trung bình 2020-2025 ({mean_tsi:.1f}%)")
 
@@ -72,17 +77,20 @@ def plot_heatmap_and_net(mean_mat: np.ndarray, sector_names: list[str], summary_
     """Biểu đồ 2: Heatmap lan truyền 6x6 và biểu đồ Net Spillover (Transmitter vs Receiver)."""
     fig, axes = plt.subplots(1, 2, figsize=(15, 5.5), gridspec_kw={"width_ratios": [1.25, 1.0]})
 
-    # Trái: Heatmap 6x6
-    heat_df = pd.DataFrame(mean_mat, index=sector_names, columns=sector_names)
-    sns.heatmap(
-        heat_df,
-        annot=True,
-        fmt=".1f",
-        cmap="YlOrRd",
-        linewidths=0.5,
-        cbar_kws={"label": "Tỷ trọng phương sai (%)"},
-        ax=axes[0],
-    )
+    # Trái: Heatmap 6x6 (dùng thuần Matplotlib để không phụ thuộc gói ngoài seaborn)
+    im = axes[0].imshow(mean_mat, cmap="YlOrRd", aspect="auto")
+    axes[0].set_xticks(range(len(sector_names)))
+    axes[0].set_xticklabels(sector_names, rotation=25, ha="right")
+    axes[0].set_yticks(range(len(sector_names)))
+    axes[0].set_yticklabels(sector_names)
+    mid_val = (float(mean_mat.min()) + float(mean_mat.max())) / 2.0
+    for r_i in range(len(sector_names)):
+        for c_i in range(len(sector_names)):
+            val = mean_mat[r_i, c_i]
+            txt_color = "white" if val > mid_val else "#0f172a"
+            axes[0].text(c_i, r_i, f"{val:.1f}", ha="center", va="center", color=txt_color, fontsize=9.5)
+    cbar = fig.colorbar(im, ax=axes[0], fraction=0.046, pad=0.04)
+    cbar.set_label("Tỷ trọng phương sai (%)")
     axes[0].set_title("Ma trận Lan truyền Diebold-Yilmaz TB 2020-2025 (%)")
     axes[0].set_xlabel("Ngành phát tán rủi ro (From j)")
     axes[0].set_ylabel("Ngành nhận rủi ro (To i)")
@@ -179,13 +187,13 @@ def main():
     os.makedirs(FIGURES_DIR, exist_ok=True)
     os.makedirs(PROCESSED_DIR, exist_ok=True)
 
-    graph_data = torch.load(f"{TENSORS_DIR}/graph_adj_tensors.pt", weights_only=False)
+    graph_data = torch.load(f"{TENSORS_DIR}/graph_adj_tensors.pt", weights_only=True)
     sector_spillover = graph_data["sector_spillover"].numpy()
     sector_names = graph_data["sector_names"]
     dates = graph_data["dates"]
 
     tsi_df, mean_mat, summary_df = compute_spillover_tables(sector_spillover, sector_names, dates)
-    summary_df.to_csv(f"{PROCESSED_DIR}/week2_sector_spillover_summary.csv", index=False)
+    summary_df.to_csv(f"{PROCESSED_DIR}/sector_spillover_summary.csv", index=False)
 
     plot_tsi_timeseries(tsi_df)
     plot_heatmap_and_net(mean_mat, sector_names, summary_df)
@@ -193,7 +201,7 @@ def main():
 
     print("--- TỔNG HỢP LAN TRUYỀN LIÊN NGÀNH DIEBOLD-YILMAZ (2020-2025) ---")
     print(summary_df.to_string(index=False))
-    print(f"\nĐã lưu bảng tổng hợp tại: {PROCESSED_DIR}/week2_sector_spillover_summary.csv")
+    print(f"\nĐã lưu bảng tổng hợp tại: {PROCESSED_DIR}/sector_spillover_summary.csv")
     print(f"Đã lưu 3 biểu đồ Spillover tại: {FIGURES_DIR}/")
 
 

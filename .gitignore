@@ -1,0 +1,6 @@
+/*.pdf
+__pycache__/
+*.py[cod]
+/.build-*/
+TV2_tu_du_lieu_den_do_thi.ipynb
+.ipynb_checkpoints/
