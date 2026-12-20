@@ -1,7 +1,7 @@
 """Từ thư mục gốc: python -m src.evaluation.naive_random_walk"""
 
 import csv
-from src.settings import ROOT, REPORTS, TENSORS_DIR
+from src.settings import COHORT, ROOT, REPORTS, TENSORS_DIR
 
 import torch
 
@@ -11,8 +11,10 @@ from .protocol import score_predictions, split_by_date
 
 
 def load_market():
-    return torch.load(TENSORS_DIR / "market_tensors.pt",
-                      map_location="cpu", weights_only=True)
+    market = torch.load(TENSORS_DIR / "market_tensors.pt", map_location="cpu", weights_only=True)
+    if market.get("cohort") != COHORT:
+        raise ValueError(f"Tensor thị trường không thuộc rổ {COHORT}.")
+    return market
 
 
 def evaluate(market):
@@ -28,7 +30,8 @@ def evaluate(market):
             for j, ticker in enumerate(tickers)
         )
         scores = score_predictions(market, split, predictions)
-        results.append(dict(model="Naive Random Walk", split=split,
+        results.append(dict(model="Naive Random Walk", cohort=market["cohort"], split=split,
+                            first_date=dates[period.start], last_date=dates[period.stop - 1],
                             n_predictions=(period.stop - period.start) * len(tickers),
                             **scores))
     return results

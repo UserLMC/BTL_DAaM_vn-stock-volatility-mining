@@ -33,6 +33,18 @@ Các quy ước thời gian dựa trên [mã tạo đặc trưng giá](../src/sp
 
 ## Chấm điểm và chọn mô hình
 
+Khi xếp hạng, dùng cùng `cohort`, `split`, ngày đầu, ngày cuối và tập khóa ngày–mã.
+Hai rổ đều có 6.360 quan sát Test. Bảng baseline cho backtest là
+[`reports/preperiod/baseline_metrics.csv`](preperiod/baseline_metrics.csv).
+Các cột `test_vol_qlike` và `test_vol_rmse` trong bảng backtest chấm dự báo
+biến động. Các cột Sharpe và MDD đo hiệu quả danh mục. Backtest dùng cùng bốn
+baseline giá với bảng dự báo, gồm HAR-RV, GARCH, XGBoost và GRU.
+
+Khi tích hợp cảm xúc, đối chiếu cả danh sách mã theo đúng thứ tự và ngày trong tensor.
+Tin đã căn phiên hiện thuộc rổ Study. Rổ Preperiod có thêm HAX, HT1, ITD, MBS và NLG
+so với Study. TV1 và TV3 cần thống nhất nguồn đặc trưng cảm xúc cho năm mã này
+trước khi xuất dự báo Full Model cho backtest Preperiod.
+
 Tính riêng RMSE, MAE và QLIKE cho từng tập, gộp tất cả cặp ngày–mã với trọng số bằng nhau. Cả ba chỉ số càng thấp càng tốt. Giữ các phiên có biến động bằng 0. Để khớp với hàm `compute_volatility_metrics`, đặt `eps = 1e-6` và tính trên từng cặp như sau.
 
 - Gọi `y` là biến động thực tế và `p = max(dự báo, eps)`. Tính `RMSE = sqrt(mean((y − p)²))` và `MAE = mean(|y − p|)` trên biến động ngày.

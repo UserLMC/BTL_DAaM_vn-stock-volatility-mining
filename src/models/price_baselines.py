@@ -172,13 +172,23 @@ def gru(market, periods):
     return predictions
 
 
+BASELINE_MODELS = {
+    "HAR-RV": har_rv,
+    "GARCH(1,1)": garch,
+    "XGBoost": xgboost_price,
+    "GRU": gru,
+}
+
+
 def evaluate_model(name, fit, market, periods):
     predictions = fit(market, periods)
     rows = []
     for split in ("validation", "test"):
         period = periods[split]
         metrics = score(market, split, period, predictions[period])
-        row = dict(model=name, split=split, n_predictions=predictions[period].size, **metrics)
+        row = dict(model=name, cohort=market["cohort"], split=split,
+                   first_date=market["dates"][period.start], last_date=market["dates"][period.stop - 1],
+                   n_predictions=predictions[period].size, **metrics)
         rows.append(row)
         print(row, flush=True)
     return rows
@@ -191,8 +201,7 @@ def main():
     market = load_market()
     periods = split_by_date(market["dates"])
     rows = []
-    for name, fit in [("HAR-RV", har_rv), ("GARCH(1,1)", garch),
-                      ("XGBoost", xgboost_price), ("GRU", gru)]:
+    for name, fit in BASELINE_MODELS.items():
         rows.extend(evaluate_model(name, fit, market, periods))
     output = REPORTS / "baseline_metrics.csv"
     with NamedTemporaryFile(mode="w", dir=output.parent, delete=False,

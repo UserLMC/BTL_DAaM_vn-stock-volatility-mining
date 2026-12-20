@@ -24,8 +24,7 @@ import torch.nn.functional as F
 
 from src.settings import ROOT
 from src.evaluation.protocol import EPS_VOL, score_predictions, split_by_date, validation_rank_key
-from src.models.price_baselines import gru as fit_gru_baseline
-from src.models.price_baselines import har_rv as fit_har_rv_baseline
+from src.models.price_baselines import BASELINE_MODELS
 
 SEED = 42
 TRADING_DAYS_PER_YEAR = 252
@@ -383,6 +382,8 @@ def evaluate_portfolio_performance(
 def load_custom_predictions(csv_path: Path, dates_test: list[str], tickers: list[str]) -> np.ndarray:
     """Đọc file dự báo ngoài (trading_date, ticker, pred_vol) cho tập Test."""
     df = pd.read_csv(csv_path)
+    if "cohort" in df and not df["cohort"].eq("preperiod").all():
+        raise ValueError("CSV dự báo cho backtest phải thuộc rổ preperiod.")
     required = {"trading_date", "ticker", "pred_vol"}
     if not required.issubset(df.columns):
         raise ValueError(f"File dự báo phải có đủ cột {required}, nhận {list(df.columns)}.")
@@ -407,6 +408,7 @@ def plot_cumulative_and_drawdown(nav_df: pd.DataFrame, dd_df: pd.DataFrame, out_
     palette = {
         "ST-GAT (Price + Graph)": ("#dc2626", 2.3, "-"),
         "HAR-RV": ("#2563eb", 1.7, "-"),
+        "XGBoost": ("#b45309", 1.6, "-."),
         "GARCH(1,1)": ("#059669", 1.6, "-."),
         "GRU": ("#7c3aed", 1.5, "--"),
         "Equal-Weighted (1/N)": ("#475569", 1.8, "--"),
@@ -594,25 +596,24 @@ def main(argv=None):
         cohort / "processed/market_ohlcv_vol.parquet", dates_test, tickers
     )
     n_test, n_stocks = opens.shape
+    fits = BASELINE_MODELS.copy()
+    try:
+        import arch  # noqa: F401
+    except ModuleNotFoundError as exc:
+        if exc.name != "arch":
+            raise
+        del fits["GARCH(1,1)"]
+        fits["GARCH(1,1) (PyTorch)"] = predict_garch11
     if args.custom_preds:
         reserved = {"trading_date", "VN-Index (Benchmark)", "Equal-Weighted (1/N)",
-                    "GARCH(1,1)", "HAR-RV", "GRU", "ST-GAT (Price + Graph)"}
+                    *BASELINE_MODELS, *fits, "ST-GAT (Price + Graph)"}
         if not args.custom_name.strip() or args.custom_name in reserved:
             parser.error("Tên mô hình ngoài trống hoặc trùng tên đã dùng.")
         custom_arr = load_custom_predictions(Path(args.custom_preds), dates_test, tickers)
 
     print("1. Đang tạo dự báo biến động Out-of-Sample trên tập Test (rổ trước kỳ)...", flush=True)
-    pred_garch = predict_garch11(market, periods)
-    pred_har = fit_har_rv_baseline(market, periods)
-    pred_gru = fit_gru_baseline(market, periods)
-    pred_st_gat = fit_spillover_st_gat(market, graph_v2, periods)
-
-    forecast_models = {
-        "GARCH(1,1)": pred_garch,
-        "HAR-RV": pred_har,
-        "GRU": pred_gru,
-        "ST-GAT (Price + Graph)": pred_st_gat,
-    }
+    forecast_models = {name: fit(market, periods) for name, fit in fits.items()}
+    forecast_models["ST-GAT (Price + Graph)"] = fit_spillover_st_gat(market, graph_v2, periods)
 
     # In kiểm tra sai số dự báo biến động để đối chiếu nhất quán với evaluation_protocol.md
     print("\n--- ĐỐI CHIẾU SAI SỐ DỰ BÁO BIẾN ĐỘNG (PROTOCOL CHUẨN) ---")
@@ -651,8 +652,8 @@ def main(argv=None):
         rows.append({
             "strategy": strat_name,
             **perf,
-            "test_vol_qlike": round(f_sc["qlike"], 4) if f_sc else np.nan,
-            "test_vol_rmse": round(f_sc["rmse"], 6) if f_sc else np.nan,
+            "test_vol_qlike": f_sc.get("qlike", np.nan),
+            "test_vol_rmse": f_sc.get("rmse", np.nan),
         })
         nav_dict[strat_name] = np.round(nav, 6)
         dd_dict[strat_name] = np.round(dd, 6)

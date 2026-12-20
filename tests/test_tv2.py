@@ -14,6 +14,7 @@ from src.data_collection.vnstock_loader import extract_trading_calendar
 from src.evaluation.naive_random_walk import load_market
 from src.evaluation.portfolio_backtest import evaluate_portfolio_performance, load_custom_predictions
 from src.evaluation.protocol import split_by_date
+from src.models.price_baselines import BASELINE_MODELS
 from src.spillover_graph import (
     build_ticker_features, compute_raw_spillover_sequence, compute_rsi,
     row_normalize, threshold_sparsify, topk_sparsify,
@@ -96,6 +97,43 @@ class GraphTests(unittest.TestCase):
 
 
 class BacktestTests(unittest.TestCase):
+    def test_published_metrics_match_cohort_and_baselines(self):
+        reports = DATA.parent / "reports"
+        backtest = pd.read_csv(reports / "portfolio_backtest_metrics.csv").set_index(
+            "strategy", verify_integrity=True)
+        self.assertEqual(set(backtest.cohort), {"preperiod"})
+        pd.testing.assert_frame_equal(backtest, pd.read_csv(
+            DATA / "processed/portfolio_backtest_metrics.csv").set_index("strategy"))
+        nav = pd.read_csv(DATA / "processed/portfolio_daily_nav.csv").set_index(
+            "trading_date", verify_integrity=True)
+        self.assertEqual(set(nav.columns), set(backtest.index))
+        for cohort in ("study", "preperiod"):
+            folder = Path() if cohort == "study" else Path("preperiod")
+            market = torch.load(DATA / folder / "tensors/market_tensors.pt", weights_only=True)
+            splits = split_by_date(market["dates"])
+            for file, models in (("baseline_metrics.csv", set(BASELINE_MODELS)),
+                                 ("week1_naive_metrics.csv", {"Naive Random Walk"})):
+                metrics = pd.read_csv(reports / folder / file)
+                self.assertEqual(set(metrics.cohort), {cohort})
+                self.assertEqual(set(metrics.split), {"validation", "test"})
+                for split, group in metrics.groupby("split"):
+                    rows = group.set_index("model", verify_integrity=True)
+                    days = market["dates"][splits[split]]
+                    self.assertEqual(set(rows.index), models)
+                    self.assertTrue(rows.n_predictions.eq(len(days) * len(market["tickers"])).all())
+                    self.assertTrue(rows.first_date.eq(days[0]).all() and rows.last_date.eq(days[-1]).all())
+                    if cohort == "preperiod" and split == "test" and file == "baseline_metrics.csv":
+                        self.assertEqual(nav.index.tolist(), days)
+                        self.assertTrue(backtest.first_date.eq(days[0]).all() and backtest.last_date.eq(days[-1]).all())
+                        for name, col in (("qlike", "test_vol_qlike"), ("rmse", "test_vol_rmse")):
+                            np.testing.assert_allclose(backtest.loc[rows.index, col], rows[name],
+                                                       rtol=1e-7, atol=1e-12)
+
+    def test_external_predictions_reject_study_tag(self):
+        csv = StringIO("cohort,trading_date,ticker,pred_vol\nstudy,2025-03-03,A,0.02\n")
+        with self.assertRaisesRegex(ValueError, "preperiod"):
+            load_custom_predictions(csv, ["2025-03-03"], ["A"])
+
     def test_overnight_move_belongs_to_previous_weights(self):
         opens = np.array([[10., 10.], [12., 5.]])
         closes = np.array([[10., 10.], [12., 4.]])
