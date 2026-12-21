@@ -1,0 +1,51 @@
+# VN Stock Risk & Contagion Radar (`src/radar/` & `dashboard/web/`)
+
+Tầng công nghiệp hóa (**Production MLOps & Quant Layer**) chuyển đổi pipeline nghiên cứu dự báo biến động & đồ thị lan truyền liên ngành thành hệ thống vận hành tự động hằng ngày, hoàn toàn **không sửa đè dữ liệu nghiên cứu gốc** (`data/reference`, `data/processed`, `data/preperiod`) và sẵn sàng tích hợp plug-in từ **TV1 (PhoBERT-ABSA)** và **TV3 (Full Multimodal ST-GAT)**.
+
+---
+
+## 1. Khởi chạy nhanh (Quickstart)
+
+### Cách 1: Chạy toàn bộ hệ thống bằng Docker Compose (FastAPI + Dashboard + MLflow + Prefect Scheduler)
+```bash
+docker compose up --build -d --wait
+docker compose ps
+```
+- **Interactive Dashboard**: `http://localhost:8000/`
+- **FastAPI OpenAPI / Swagger**: `http://localhost:8000/docs`
+- **MLflow Tracking UI**: `http://localhost:5000/`
+
+Ba dịch vụ dùng chung image do `radar-api` build. Lần đầu, API chờ MLflow sẵn sàng rồi khởi tạo dữ liệu và huấn luyện mô hình trước khi nhận kết nối. Scheduler chỉ chạy sau khi API báo `healthy`. Nếu web chưa mở được, kiểm tra [trạng thái API](http://localhost:8000/api/v1/health) và chạy `docker compose logs --tail 80 radar-api mlflow radar-scheduler`. Khi cần tạo lại container, dùng `docker compose up --build -d --force-recreate --wait` để giữ các volume dữ liệu.
+
+### Cách 2: Chạy trực tiếp trên môi trường Conda `dev_env`
+```bash
+# 1. Khởi tạo Live Store (từ snapshot kiểm chứng), huấn luyện @champion và lập sổ cái Paper-Trading T+2.5
+python -m src.radar.cli bootstrap
+
+# 2. Mở API & giao diện Web Dashboard tại http://localhost:8000
+uvicorn src.radar.api:app --host 0.0.0.0 --port 8000 --reload
+```
+
+### Các lệnh vận hành CLI / Prefect Flows
+```bash
+python -m src.radar.cli pre-market    # 08:00 T2-T6: Quét tin mới, ABSA 4 khía cạnh & dự báo phiên sắp mở cửa
+python -m src.radar.cli post-market   # 15:45 T2-T6: Kéo OHLCV cuối phiên, đối chiếu đa nguồn & chấm Live Drift
+python -m src.radar.cli retrain       # Hàng tháng: Walk-Forward Retrain, log MLflow & xét duyệt @champion
+python -m src.radar.cli status        # Kiểm tra sức khỏe hệ thống, DB, MLflow và trạng thái Plug-in TV1/TV3
+```
+
+---
+
+## 2. Cấu trúc Module (`src/radar/`)
+
+| Tệp | Chức năng cốt lõi |
+| :--- | :--- |
+| `config.py` | Cấu hình đường dẫn `data/live/`, thông số MLflow và quy tắc vi cấu trúc TTCK Việt Nam (`T+2.5`, lô 100, phí mua 15 bps, phí bán + thuế 25 bps, trần/sàn ±7%). |
+| `storage.py` | **Live Operational Store** (`DuckDB/PyArrow + Parquet` kết hợp `SQLite WAL`) lưu giá live, tin live, sổ cái dự báo, sổ lệnh Paper-Trading và Audit Log. |
+| `ingestion.py` | Thu thập tăng dần giá Vietcap + đối chiếu DNSE/cách ly nến lỗi tự động + phát hiện điều chỉnh hồi tố (cổ tức/chia tách) + cào tin CafeF/TCBS chống trùng. |
+| `plugins.py` | Ổ cắm chuẩn cho **TV1** (`src.sentiment_absa.get_production_absa_plugin()`) và **TV3** (`MLflow Registry` / `--custom-preds`), kèm bản chạy ngay `KeywordAspectSentimentV1`. |
+| `features_network.py` | Tạo đặc trưng live + lát cắt dự báo phiên kế tiếp `T_next`, tính chuỗi **Total Spillover Index (TSI)**, ma trận Diebold–Yilmaz `6x6` và **PageRank** tâm chấn rủi ro. |
+| `mlflow_registry.py` | Huấn luyện Walk-Forward đồng bộ `ST-GAT` & 4 Baselines, log MLflow + Local Deterministic Mirror (`weights_only=True`), tự động kiểm duyệt thăng hạng `@champion`. |
+| `quant_engine.py` | Mô phỏng danh mục thực chiến có khóa thanh toán **T+2.5**, khóa trần/sàn ±7%, kiểm soát đảo danh mục (**No-trade buffer + EWMA smoothing**) và sổ cái **1 tỷ VND lô chẵn 100 cp**. |
+| `flows.py` & `cli.py` | Các Prefect Flows (`@flow`, `@task`) và bộ lập lịch tự động theo múi giờ `Asia/Ho_Chi_Minh`. |
+| `api.py` | Dịch vụ REST API (`FastAPI` + `Pydantic v2`) và phục vụ giao diện Web Dashboard 4 trang tại `/`. |

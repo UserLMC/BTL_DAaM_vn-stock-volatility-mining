@@ -1,0 +1,8 @@
+.git
+__pycache__/
+*.py[cod]
+.build-*/
+.ipynb_checkpoints/
+data/live/
+mlruns/
+*.pdf

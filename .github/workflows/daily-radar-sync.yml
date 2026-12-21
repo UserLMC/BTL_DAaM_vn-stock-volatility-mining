@@ -1,0 +1,80 @@
+name: Daily Risk & Contagion Radar Sync
+
+on:
+  schedule:
+    # 08:00 sáng (UTC+7) Thứ 2 - Thứ 6: Quét tin qua đêm & phát dự báo trước phiên ATO
+    - cron: "0 1 * * 1-5"
+    # 15:45 chiều (UTC+7) Thứ 2 - Thứ 6: Đồng bộ OHLCV cuối phiên, đối chiếu & chấm điểm Live Drift
+    - cron: "45 8 * * 1-5"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Chế độ vận hành cần chạy"
+        required: true
+        default: "pre-market"
+        type: choice
+        options:
+          - pre-market
+          - post-market
+          - retrain
+          - bootstrap
+
+permissions:
+  contents: read
+
+concurrency:
+  group: daily-radar-sync
+  cancel-in-progress: false
+
+jobs:
+  radar-sync:
+    name: Execute Daily Radar Flow
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "torch>=2.5" --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -r requirements-prod.txt
+
+      - name: Restore Live Operational Store cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            data/live
+            mlruns
+          key: radar-live-${{ runner.os }}-${{ github.run_id }}
+          restore-keys: |
+            radar-live-${{ runner.os }}-
+
+      - name: Run scheduled or manual Radar CLI flow
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            MODE="${{ inputs.mode }}"
+          elif [ "${{ github.event.schedule }}" = "0 1 * * 1-5" ]; then
+            MODE="pre-market"
+          else
+            MODE="post-market"
+          fi
+          echo "Running Radar mode: ${MODE}"
+          python -m src.radar.cli "${MODE}"
+          python -m src.radar.cli status > radar_status.json
+
+      - name: Upload operational status snapshot
+        uses: actions/upload-artifact@v4
+        with:
+          name: radar-daily-status
+          path: |
+            radar_status.json
+            data/live/radar_state.db
+          retention-days: 14

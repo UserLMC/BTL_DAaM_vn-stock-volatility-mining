@@ -1,0 +1,372 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VN Stock Risk &amp; Contagion Radar — MLOps &amp; Quant Terminal</title>
+  <link rel="stylesheet" href="/static/styles.css?v=2" />
+  <script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-badge">VN-RADAR</div>
+      <div>
+        <h1>VN Stock Risk &amp; Contagion Radar</h1>
+        <p class="subtitle">Cross-Sector Spillover (Diebold–Yilmaz) &bull; ST-GAT Volatility Forecast &bull; VN T+2.5 Paper-Trading</p>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <span id="health-pill" class="pill pill-ok">Connecting...</span>
+      <button id="btn-catchup" class="btn btn-primary" title="Tự tính khoảng trống từ phiên đã lưu cuối cùng đến hôm nay, kéo bù giá + tin và tự retrain nếu đủ >= 22 phiên mới">Smart Catch-Up</button>
+      <button id="btn-sync-pre" class="btn btn-secondary" title="Quét tin mới &amp; cập nhật dự báo phiên kế tiếp">Sync Pre-Market</button>
+      <button id="btn-sync-post" class="btn btn-secondary" title="Đồng bộ giá OHLCV đóng cửa mới nhất">Sync Post-Market</button>
+      <a href="/docs" target="_blank" rel="noopener" class="btn btn-outline">Swagger API</a>
+    </div>
+  </header>
+
+  <nav class="nav-tabs">
+    <button class="tab-btn active" data-tab="tab-radar">1. Pre-Market Risk Radar</button>
+    <button class="tab-btn" data-tab="tab-spillover">2. Cross-Sector Contagion Map</button>
+    <button class="tab-btn" data-tab="tab-portfolio">3. Live Paper-Trading &amp; T+2.5 Backtest</button>
+    <button class="tab-btn" data-tab="tab-mlops">4. MLOps, Drift &amp; Data Audit</button>
+  </nav>
+
+  <main class="container">
+    <!-- TAB 1: PRE-MARKET RISK RADAR -->
+    <section id="tab-radar" class="tab-panel active">
+      <div class="kpi-grid" id="radar-kpis"></div>
+
+      <div class="grid-2-asym">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>Bảng Dự Báo Biến Động &amp; Cảnh Báo Rủi Ro Trước Phiên ATO</h2>
+              <p class="hint">Nhấn vào bất kỳ mã cổ phiếu nào để xem chuỗi Realized vs Forecast Volatility 90 phiên và tin tức liên quan.</p>
+            </div>
+            <div class="filter-row">
+              <select id="sector-filter" class="input-sm">
+                <option value="ALL">Tất cả 6 nhóm ngành</option>
+              </select>
+              <input id="ticker-search" type="text" class="input-sm" placeholder="Tìm mã CK (vd: FPT, MBB, HPG)..." />
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table id="radar-table">
+              <thead>
+                <tr>
+                  <th>Mã</th>
+                  <th>Ngành</th>
+                  <th>Dự báo Ngày</th>
+                  <th>Năm hóa</th>
+                  <th>So với MA20</th>
+                  <th>Phân vị</th>
+                  <th>Cảnh báo</th>
+                  <th>Nguồn lan truyền chính</th>
+                  <th>Khía cạnh &amp; Tin</th>
+                  <th>Tỷ trọng gợi ý</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="stack-col">
+          <div class="card">
+            <div class="card-header">
+              <h2 id="detail-title">Chi tiết Mã Cổ Phiếu (90 phiên)</h2>
+              <span id="detail-badge" class="pill">Chọn mã</span>
+            </div>
+            <div id="chart-ticker-vol" class="chart-box-sm"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h2>Tin Tức Tài Chính Gắn Nhãn 4 Khía Cạnh (ABSA)</h2>
+            </div>
+            <div id="news-feed" class="news-list"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: CROSS-SECTOR CONTAGION MAP -->
+    <section id="tab-spillover" class="tab-panel">
+      <div class="control-bar card">
+        <div class="control-group">
+          <label for="spillover-date">Phiên phân tích đồ thị:</label>
+          <select id="spillover-date" class="input-sm"></select>
+        </div>
+        <div class="control-group">
+          <label for="edge-limit">Số cạnh hiển thị tối đa:</label>
+          <select id="edge-limit" class="input-sm">
+            <option value="25">Top 25 cạnh mạnh nhất</option>
+            <option value="45" selected>Top 45 cạnh mạnh nhất</option>
+            <option value="80">Top 80 cạnh mạnh nhất</option>
+          </select>
+        </div>
+        <label class="checkbox-label">
+          <input type="checkbox" id="cross-sector-only" checked />
+          Chỉ hiện cạnh lan truyền LIÊN NGÀNH (Cross-Sector)
+        </label>
+        <div id="spillover-regime-banner" class="pill pill-warn">TSI: --%</div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>Mạng Lưới Lan Truyền Rủi Ro Cấp Cổ Phiếu (Directed Graph)</h2>
+              <p class="hint">Kích thước nút tỷ lệ với PageRank tâm chấn rủi ro; màu sắc theo 6 nhóm ngành.</p>
+            </div>
+          </div>
+          <div id="chart-network-graph" class="chart-box-lg"></div>
+        </div>
+
+        <div class="stack-col">
+          <div class="card">
+            <div class="card-header">
+              <h2>Ma Trận FEVD Diebold–Yilmaz Liên Ngành (%)</h2>
+            </div>
+            <div id="chart-sector-heatmap" class="chart-box-sm"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h2>Net Spillover: Ngành Phát Rủi Ro (+) vs Nhận Rủi Ro (-)</h2>
+            </div>
+            <div id="chart-net-spillover" class="chart-box-xs"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card mt-16">
+        <div class="card-header">
+          <div>
+            <h2>Chuỗi Thời Gian Chỉ Số Lan Truyền Toàn Thị Trường — Total Spillover Index (TSI %)</h2>
+            <p class="hint">Vượt ngưỡng phân vị 80% (Elevated) và 95% (Contagion Alert) báo hiệu rủi ro lây lan chéo ngành tăng mạnh.</p>
+          </div>
+        </div>
+        <div id="chart-tsi-timeline" class="chart-box-sm"></div>
+      </div>
+    </section>
+
+    <!-- TAB 3: LIVE PAPER-TRADING & VN T+2.5 BACKTEST -->
+    <section id="tab-portfolio" class="tab-panel">
+      <div class="card control-grid">
+        <div class="control-item">
+          <label class="checkbox-label">
+            <input type="checkbox" id="bt-t25" checked />
+            <strong>Khóa thanh toán T+2.5 (VN)</strong>
+          </label>
+          <span class="micro-hint">Mua ATO t &rarr; bán được từ ATO t+3</span>
+        </div>
+        <div class="control-item">
+          <label>No-Trade Buffer: <strong id="lbl-buf">1.5%</strong></label>
+          <input type="range" id="bt-buffer" min="0" max="0.05" step="0.0025" value="0.015" />
+        </div>
+        <div class="control-item">
+          <label>EWMA Smoothing (&alpha;): <strong id="lbl-alpha">0.35</strong></label>
+          <input type="range" id="bt-alpha" min="0.10" max="1.00" step="0.05" value="0.35" />
+        </div>
+        <div class="control-item">
+          <label>Chu kỳ tái cân bằng:</label>
+          <select id="bt-freq" class="input-sm">
+            <option value="1" selected>Mỗi phiên (1D)</option>
+            <option value="3">3 phiên / lần (3D)</option>
+            <option value="5">Hàng tuần (5D)</option>
+            <option value="10">2 tuần / lần (10D)</option>
+          </select>
+        </div>
+        <div class="control-item">
+          <label>Trần 1 mã: <strong id="lbl-cap">12%</strong></label>
+          <input type="range" id="bt-cap" min="0.06" max="0.30" step="0.01" value="0.12" />
+        </div>
+        <div class="control-item">
+          <label>Phí Mua / Bán+Thuế (bps):</label>
+          <div class="inline-inputs">
+            <input type="number" id="bt-buy-bps" class="input-xs" value="15" min="0" max="100" />
+            <span>/</span>
+            <input type="number" id="bt-sell-bps" class="input-xs" value="25" min="0" max="100" />
+          </div>
+        </div>
+        <div class="control-item align-end">
+          <button id="btn-run-backtest" class="btn btn-primary">Chạy Mô Phỏng T+2.5</button>
+        </div>
+      </div>
+
+      <div class="card mt-16">
+        <div class="card-header">
+          <div>
+            <h2>Bảng Đối Chiếu Hiệu Quả Danh Mục Out-of-Sample (Sau Phí, Thuế Bán 0.1% &amp; Ràng Buộc T+2.5)</h2>
+            <p class="hint">Kiểm soát Turnover giúp biến lợi thế dự báo QLIKE của ST-GAT thành Net Sharpe vượt trội so với tái cân bằng ngây thơ hàng ngày.</p>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table id="backtest-table">
+            <thead>
+              <tr>
+                <th>Chiến lược</th>
+                <th>Test QLIKE</th>
+                <th>Net Sharpe</th>
+                <th>Gross Sharpe</th>
+                <th>Lợi nhuận ròng</th>
+                <th>CAGR</th>
+                <th>Ann. Vol</th>
+                <th>Max Drawdown</th>
+                <th>Calmar</th>
+                <th>Turnover TB/ngày</th>
+                <th>Số lần chạm khóa T+2.5</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="grid-2 mt-16">
+        <div class="card">
+          <div class="card-header"><h2>Tăng Trưởng Tài Sản Ròng (Net NAV, gốc = 1.0)</h2></div>
+          <div id="chart-bt-nav" class="chart-box-sm"></div>
+        </div>
+        <div class="card">
+          <div class="card-header"><h2>Đường Cong Sụt Giảm (Drawdown %) &amp; Phân Bổ Ngành</h2></div>
+          <div id="chart-bt-dd" class="chart-box-sm"></div>
+        </div>
+      </div>
+
+      <div class="card mt-16">
+        <div class="card-header">
+          <div>
+            <h2>Sổ Cái Live Paper-Trading (Vốn Khởi Tạo 1.000.000.000 VND &bull; Lô Chẵn 100 CP &bull; Kho T+2.5)</h2>
+            <p class="hint">Theo dõi tách biệt lượng cổ phiếu Khả dụng (Sellable ngay tại ATO) và lượng cổ phiếu đang Chờ về (Locked T+1, T+2).</p>
+          </div>
+        </div>
+        <div id="paper-kpis" class="kpi-grid mb-12"></div>
+        <div class="grid-2">
+          <div>
+            <h3 class="sub-heading">Danh Mục Nắm Giữ &amp; Trạng Thái Kho T+2.5</h3>
+            <div class="table-wrap max-h-340">
+              <table id="paper-pos-table">
+                <thead>
+                  <tr>
+                    <th>Mã</th>
+                    <th>Ngành</th>
+                    <th>Tổng CP</th>
+                    <th>Khả dụng</th>
+                    <th>Khóa T+1</th>
+                    <th>Khóa T+2</th>
+                    <th>Thị giá</th>
+                    <th>Giá trị (VND)</th>
+                    <th>Tỷ trọng</th>
+                  </tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+          <div>
+            <h3 class="sub-heading">Nhật Ký Khớp Lệnh Giả Lập Gần Nhất (Order Blotter)</h3>
+            <div class="table-wrap max-h-340">
+              <table id="paper-orders-table">
+                <thead>
+                  <tr>
+                    <th>Ngày GD</th>
+                    <th>Bán được từ</th>
+                    <th>Mã</th>
+                    <th>Lệnh</th>
+                    <th>KL (CP)</th>
+                    <th>Giá khớp</th>
+                    <th>Phí+Thuế</th>
+                    <th>Lý do</th>
+                  </tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: MLOPS, DRIFT MONITORING & DATA AUDIT -->
+    <section id="tab-mlops" class="tab-panel">
+      <div id="drift-banner" class="alert-banner">Đang kiểm tra Model Drift...</div>
+
+      <div class="grid-2 mt-16">
+        <div class="card">
+          <div class="card-header">
+            <h2>Giám Sát Sai Số Dự Báo Trực Tuyến (Rolling 20-Session QLIKE)</h2>
+          </div>
+          <div id="chart-drift-qlike" class="chart-box-sm"></div>
+        </div>
+        <div class="card">
+          <div class="card-header">
+            <h2>Biến Động Thực Tế Toàn Rổ vs Dự Báo ST-GAT (%)</h2>
+          </div>
+          <div id="chart-realized-vs-pred" class="chart-box-sm"></div>
+        </div>
+      </div>
+
+      <div class="grid-2 mt-16">
+        <div class="card">
+          <div class="card-header">
+            <h2>MLflow Experiment Runs &amp; `@champion` Registry</h2>
+          </div>
+          <div class="table-wrap max-h-340">
+            <table id="mlflow-table">
+              <thead>
+                <tr>
+                  <th>Run ID</th>
+                  <th>Mô hình</th>
+                  <th>Alias</th>
+                  <th>Val QLIKE</th>
+                  <th>Test QLIKE</th>
+                  <th>Test RMSE</th>
+                  <th>Thời gian</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2>Trạng Thái Plug-in Nhóm (TV1 / TV2 / TV3) &amp; Bằng Chứng Nghiên Cứu</h2>
+          </div>
+          <div id="plugins-panel" class="plugins-box"></div>
+        </div>
+      </div>
+
+      <div class="card mt-16">
+        <div class="card-header">
+          <div>
+            <h2>Data Quality Gate &amp; Nhật Ký Kiểm Toán Dữ Liệu (Multi-Source Reconciliation Audit Log)</h2>
+            <p class="hint">Ghi nhận mọi sự kiện khởi tạo, đồng bộ hàng ngày, đối chiếu nến lỗi Vietcap/CafeF/DNSE, cổ tức/chia tách và chuyển sàn.</p>
+          </div>
+        </div>
+        <div class="table-wrap max-h-340">
+          <table id="audit-table">
+            <thead>
+              <tr>
+                <th>Thời gian (UTC)</th>
+                <th>Hạng mục</th>
+                <th>Mức độ</th>
+                <th>Mã</th>
+                <th>Phiên</th>
+                <th>Thông điệp kiểm toán</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div id="sync-notices" role="status" aria-live="polite" aria-atomic="false"></div>
+  <script src="/static/app.js?v=2"></script>
+</body>
+</html>

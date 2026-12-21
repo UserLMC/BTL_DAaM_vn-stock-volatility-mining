@@ -1,0 +1,322 @@
+"""Kiểm thử toàn diện cho tầng công nghiệp hóa VN Stock Risk & Contagion Radar (`src/radar/`)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+from fastapi.testclient import TestClient
+import numpy as np
+import pandas as pd
+
+from src.radar.api import app, get_service
+from src.radar.config import RadarConfig, VNMarketRules
+from src.radar.mlflow_registry import HAS_MLFLOW
+from src.radar.ingestion import (
+    compute_dynamic_count_back,
+    detect_corporate_action_restatement,
+    reconcile_or_quarantine_bar,
+    sync_market_data_incremental,
+    sync_news_incremental,
+)
+from src.radar.quant_engine import (
+    compute_capped_inverse_variance_weights,
+    project_bounded_simplex,
+    run_paper_trading_ledger,
+    simulate_vn_portfolio,
+)
+from src.radar.service import RadarService
+from src.radar.storage import LiveRadarStore
+
+
+def _make_temp_config(folder: Path) -> RadarConfig:
+    return RadarConfig(
+        cohort="preperiod",
+        live_dir=(folder / "live").resolve(),
+        mlflow_tracking_uri=f"sqlite:///{(folder / 'mlflow.db').resolve().as_posix()}",
+        mlflow_experiment="test_radar_exp",
+        mlflow_model_name="test_stgat",
+    )
+
+
+class QuantEngineVNTests(unittest.TestCase):
+    def test_t25_settlement_blocks_early_sell_until_t_plus_3(self):
+        # 5 phiên, 2 tài sản giá đứng yên = 10 -> kiểm tra thuần túy cơ chế khóa T+2.5
+        # Phiên 0: mua 100% mã A ([1, 0]).
+        # Phiên 1 & 2: muốn đảo 100% sang mã B ([0, 1]), nhưng lô mua phiên 0 đang bị khóa T+2.5 (lock_sessions=2)!
+        # Phiên 3 (ATO T+3): lô mua phiên 0 đã về tài khoản -> được phép bán A chuyển sang B!
+        targets = np.array(
+            [
+                [1.0, 0.0],
+                [0.0, 1.0],
+                [0.0, 1.0],
+                [0.0, 1.0],
+                [0.0, 1.0],
+            ]
+        )
+        prices = np.full((5, 2), 10.0)
+        res_t25 = simulate_vn_portfolio(
+            target_weights=targets,
+            open_prices=prices,
+            close_prices=prices,
+            enforce_t25=True,
+            no_trade_buffer=0.0,
+            smoothing_alpha=1.0,
+            rebalance_freq=1,
+            max_weight=1.0,
+            buy_cost_bps=0.0,
+            sell_cost_bps=0.0,
+            settlement_lock_sessions=2,
+        )
+        w = res_t25["exec_weights"]
+        np.testing.assert_allclose(w[0], [1.0, 0.0], atol=1e-7)
+        np.testing.assert_allclose(w[1], [1.0, 0.0], atol=1e-7)
+        np.testing.assert_allclose(w[2], [1.0, 0.0], atol=1e-7)
+        np.testing.assert_allclose(w[3], [0.0, 1.0], atol=1e-7)
+        self.assertGreaterEqual(res_t25["metrics"]["t25_bind_count"], 2)
+
+    def test_turnover_control_reduces_turnover_and_preserves_simplex(self):
+        rng = np.random.default_rng(42)
+        vols = rng.uniform(0.008, 0.035, size=(60, 10))
+        targets = compute_capped_inverse_variance_weights(vols, max_weight=0.18)
+        self.assertTrue(np.allclose(targets.sum(axis=1), 1.0, atol=1e-8))
+        self.assertTrue((targets <= 0.18 + 1e-7).all())
+
+        rets = rng.normal(0.0005, 0.015, size=(60, 10))
+        closes = 20.0 * np.exp(np.cumsum(rets, axis=0))
+        opens = np.vstack([np.full((1, 10), 20.0), closes[:-1]])
+
+        naive = simulate_vn_portfolio(
+            target_weights=targets,
+            open_prices=opens,
+            close_prices=closes,
+            enforce_t25=True,
+            no_trade_buffer=0.0,
+            smoothing_alpha=1.0,
+            rebalance_freq=1,
+            max_weight=1.0,
+        )
+        controlled = simulate_vn_portfolio(
+            target_weights=targets,
+            open_prices=opens,
+            close_prices=closes,
+            enforce_t25=True,
+            no_trade_buffer=0.02,
+            smoothing_alpha=0.35,
+            rebalance_freq=1,
+            max_weight=0.18,
+        )
+        self.assertLess(
+            controlled["metrics"]["avg_daily_turnover_pct"],
+            naive["metrics"]["avg_daily_turnover_pct"] * 0.55,
+        )
+        np.testing.assert_allclose(controlled["exec_weights"].sum(axis=1), 1.0, atol=1e-7)
+
+    def test_paper_trading_lot_size_100_and_t25_inventory(self):
+        dates = ["2026-01-05", "2026-01-06", "2026-01-07", "2026-01-08"]
+        tickers = ["VCB", "FPT"]
+        sectors = ["Ngân hàng", "Công nghệ"]
+        targets = np.array([[0.6, 0.4], [0.1, 0.9], [0.1, 0.9], [0.1, 0.9]])
+        opens = np.full((4, 2), 50.0)   # 50 nghìn đồng -> tự nhân 1,000 = 50,000 VND/cp
+        closes = np.full((4, 2), 50.5)
+        ledger = run_paper_trading_ledger(
+            dates=dates,
+            tickers=tickers,
+            sectors=sectors,
+            target_weights=targets,
+            open_prices_raw=opens,
+            close_prices_raw=closes,
+            rules=VNMarketRules(),
+            no_trade_buffer=0.01,
+            smoothing_alpha=1.0,
+        )
+        self.assertEqual(len(ledger["nav_rows"]), 4)
+        self.assertTrue(all(o["shares"] % 100 == 0 and o["shares"] >= 100 for o in ledger["order_rows"]))
+        # Không được có lệnh SELL nào trong ngày 06 hoặc 07 vì hàng mua ngày 05 phải tới ngày 08 mới bán được
+        early_sells = [
+            o for o in ledger["order_rows"]
+            if o["side"] == "SELL" and o["trading_date"] in {"2026-01-06", "2026-01-07"}
+        ]
+        self.assertEqual(early_sells, [])
+        day4_sells = [
+            o for o in ledger["order_rows"]
+            if o["side"] == "SELL" and o["trading_date"] == "2026-01-08"
+        ]
+        self.assertEqual(len(day4_sells), 1)
+
+    def test_bounded_simplex_projection(self):
+        w = project_bounded_simplex(
+            target=np.array([0.7, 0.2, 0.1]),
+            lower=np.array([0.15, 0.25, 0.0]),
+            upper=np.array([0.45, 0.50, 0.50]),
+        )
+        self.assertAlmostEqual(float(w.sum()), 1.0, places=9)
+        self.assertTrue(np.all(w >= np.array([0.15, 0.25, 0.0]) - 1e-8))
+        self.assertTrue(np.all(w <= np.array([0.45, 0.50, 0.50]) + 1e-8))
+
+
+class IngestionAndApiIntegrationTests(unittest.TestCase):
+    def test_reconcile_quarantine_and_corporate_action_detector(self):
+        bad_bar = {
+            "trading_date": "2026-01-05",
+            "ticker": "HPG",
+            "open": 28.0,
+            "high": 26.0,  # Lỗi high < open
+            "low": 25.5,
+            "close": 27.0,
+            "volume": 1000000.0,
+            "is_imputed": False,
+        }
+        fixed, ev_ok, _ = reconcile_or_quarantine_bar(
+            bad_bar,
+            prev_close=27.2,
+            secondary_fetcher=lambda _tk, _d: {
+                "open": 26800.0, "high": 27500.0, "low": 26500.0, "close": 27000.0, "volume": 1000000.0
+            },
+        )
+        self.assertEqual(ev_ok, "AUTO_RECONCILED_OHLC")
+        self.assertGreaterEqual(fixed["high"], max(fixed["open"], fixed["close"]))
+
+        quarantined, ev_q, _ = reconcile_or_quarantine_bar(
+            bad_bar, prev_close=27.2, secondary_fetcher=lambda _tk, _d: None
+        )
+        self.assertEqual(ev_q, "QUARANTINED_BAD_OHLC")
+        self.assertTrue(quarantined["is_imputed"])
+        self.assertEqual(quarantined["volume"], 0.0)
+
+        old_df = pd.DataFrame(
+            {"trading_date": ["2025-12-29", "2025-12-30", "2025-12-31"], "close": [30.0, 30.5, 31.0], "is_imputed": [False, False, False]}
+        )
+        split_df = pd.DataFrame(
+            {"trading_date": ["2025-12-29", "2025-12-30", "2025-12-31", "2026-01-02"], "close": [25.0, 25.4, 25.8, 26.0]}
+        )
+        restated, diff = detect_corporate_action_restatement(old_df, split_df)
+        self.assertTrue(restated)
+        self.assertGreater(diff, 0.10)
+
+        # Kiểm tra tính động số phiên cần kéo bù khi máy tắt ngắn ngày vs tắt cả năm
+        from datetime import datetime, timedelta, timezone
+        ict = timezone(timedelta(hours=7))
+        self.assertEqual(
+            compute_dynamic_count_back("2025-12-31", now_dt=datetime(2026, 1, 2, tzinfo=ict)),
+            35,
+        )
+        year_gap_bars = compute_dynamic_count_back("2025-12-31", now_dt=datetime(2026, 12, 22, tzinfo=ict))
+        self.assertGreaterEqual(year_gap_bars, 270)
+
+    def test_end_to_end_bootstrap_sync_and_fastapi_endpoints(self):
+        with TemporaryDirectory() as tmp:
+            cfg = _make_temp_config(Path(tmp))
+            store = LiveRadarStore(cfg)
+            boot = store.bootstrap_from_research()
+            self.assertEqual(boot["status"], "bootstrapped")
+            last_d = boot["last_trading_date"]
+            self.assertEqual(last_d, "2025-12-31")
+
+            # Mô phỏng đồng bộ thêm 1 phiên mới năm 2026 + 2 bài tin mới mà không cần mạng ngoài
+            ohlcv_prev = store.load_ohlcv()
+            vni_prev = store.load_vnindex()
+
+            def fake_market_fetcher(ticker: str, _count_back: int) -> pd.DataFrame:
+                base = vni_prev if ticker == "VNINDEX" else ohlcv_prev[ohlcv_prev["ticker"] == ticker]
+                tail = base[["trading_date", "open", "high", "low", "close", "volume"]].tail(12).copy()
+                last_c = float(tail["close"].iloc[-1])
+                new_row = pd.DataFrame(
+                    [
+                        {
+                            "trading_date": "2026-01-05",
+                            "open": round(last_c * 1.002, 2),
+                            "high": round(last_c * 1.015, 2),
+                            "low": round(last_c * 0.992, 2),
+                            "close": round(last_c * 1.008, 2),
+                            "volume": float(max(tail["volume"].iloc[-1], 100000.0)),
+                        }
+                    ]
+                )
+                return pd.concat([tail, new_row], ignore_index=True)
+
+            sync_res = sync_market_data_incremental(store, custom_fetcher=fake_market_fetcher)
+            self.assertEqual(sync_res["status"], "updated")
+            self.assertEqual(sync_res["new_sessions"], 1)
+            self.assertEqual(sync_res["last_trading_date"], "2026-01-05")
+
+            news_res = sync_news_incremental(
+                store,
+                custom_scraper=lambda tk, _known: [
+                    {
+                        "ticker": tk,
+                        "source": "TCBS",
+                        "title": f"{tk} công bố lợi nhuận tăng trưởng vượt kế hoạch quý 4",
+                        "sapo": "Doanh thu và biên lợi nhuận khởi sắc mạnh.",
+                        "published_at": "2026-01-05 16:10:00",
+                        "ingested_at": "2026-01-06T07:55:00+07:00",
+                        "url": f"https://example.com/news/{tk}/20260105",
+                    }
+                ]
+                if tk in {"MBB", "FPT"}
+                else [],
+            )
+            self.assertEqual(news_res["status"], "updated")
+            self.assertEqual(news_res["new_articles"], 2)
+
+            svc = RadarService(cfg)
+            ready = svc.ensure_ready()
+            self.assertEqual(ready["last_closed_date"], "2026-01-05")
+            self.assertEqual(ready["next_trading_date"], "2026-01-06")
+            if HAS_MLFLOW:
+                runs = svc.registry.load_runs_history()
+                self.assertEqual(len(runs), 5)
+                self.assertTrue(all(run["mlflow_synced"] for run in runs))
+
+            app.dependency_overrides[get_service] = lambda: svc
+            try:
+                with TestClient(app) as client:
+                    r_root = client.get("/")
+                    self.assertEqual(r_root.status_code, 200)
+                    self.assertIn("VN Stock Risk", r_root.text)
+                    for path in ("/static/app.js", "/static/styles.css"):
+                        self.assertEqual(client.get(path).status_code, 200)
+
+                    r_health = client.get("/api/v1/health")
+                    self.assertEqual(r_health.status_code, 200)
+                    self.assertEqual(r_health.json()["last_closed_date"], "2026-01-05")
+
+                    r_radar = client.get("/api/v1/radar/latest")
+                    self.assertEqual(r_radar.status_code, 200)
+                    self.assertEqual(len(r_radar.json()["forecasts"]), 30)
+                    self.assertEqual(r_radar.json()["target_date"], "2026-01-06")
+
+                    r_tk = client.get("/api/v1/radar/ticker/FPT")
+                    self.assertEqual(r_tk.status_code, 200)
+                    self.assertEqual(r_tk.json()["ticker"], "FPT")
+
+                    r_sp = client.get("/api/v1/spillover/network")
+                    self.assertEqual(r_sp.status_code, 200)
+                    self.assertEqual(len(r_sp.json()["sector_names"]), 6)
+
+                    r_bt = client.get("/api/v1/portfolio/backtest?enforce_t25=true&no_trade_buffer=0.015")
+                    self.assertEqual(r_bt.status_code, 200)
+                    bt_data = r_bt.json()
+                    ctrl_row = next(
+                        m for m in bt_data["metrics"] if m["strategy"] == "ST-GAT (T+2.5 + Turnover Ctrl)"
+                    )
+                    naive_row = next(
+                        m for m in bt_data["metrics"] if m["strategy"] == "ST-GAT (Naive Daily Rebalance)"
+                    )
+                    self.assertLess(ctrl_row["avg_daily_turnover_pct"], naive_row["avg_daily_turnover_pct"])
+                    self.assertGreater(ctrl_row["net_sharpe_ratio"], naive_row["net_sharpe_ratio"])
+
+                    r_pt = client.get("/api/v1/portfolio/paper-trading")
+                    self.assertEqual(r_pt.status_code, 200)
+                    self.assertGreater(len(r_pt.json()["nav_history"]), 200)
+
+                    r_mon = client.get("/api/v1/monitoring/overview")
+                    self.assertEqual(r_mon.status_code, 200)
+                    self.assertIn(r_mon.json()["drift_gate"]["status"], {"HEALTHY", "WATCH", "RETRAIN_RECOMMENDED"})
+            finally:
+                app.dependency_overrides.clear()
+
+
+if __name__ == "__main__":
+    unittest.main()
