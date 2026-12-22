@@ -2,13 +2,37 @@
 
 **Dự báo biến động cổ phiếu Việt Nam trước giờ mở cửa bằng dữ liệu giá, cảm xúc từ tin tức và đồ thị lan truyền liên ngành.**
 
-Dự án nghiên cứu hai câu hỏi. Tin tức tài chính có giúp dự báo mức biến động của từng cổ phiếu tốt hơn khi đã biết lịch sử giá? Việc cho mô hình học quan hệ giữa các cổ phiếu và các ngành có cải thiện dự báo ngoài mẫu?
-
-Ví dụ, trước phiên **03/03/2025**, hệ thống dùng dữ liệu đến hết phiên **28/02/2025** để ước lượng biến động ngày cho từng mã. Nếu Radar hiển thị **2,8%**, đó là ước lượng mức biến động. Con số này không cho biết giá sẽ tăng hay giảm 2,8%.
-
 **Tiến độ cập nhật theo commit `55f8afc`** · Đã hoàn thành Giai đoạn 1–4. Giai đoạn 5 đang triển khai. Dashboard đã có bốn màn hình. Việc tiếp theo là backtest cấu hình đồ thị hỗn hợp đã chọn trên rổ Preperiod.
 
-[Tiến độ](#tiến-độ) · [Chạy thử](#chạy-thử) · [Luồng xử lý](#luồng-xử-lý) · [Kết quả](#kết-quả) · [Cấu trúc](#cấu-trúc-dự-án) · [Tái lập](#tái-lập-thực-nghiệm) · [Kiểm thử](#kiểm-tra-trước-khi-commit)
+[Mô tả đề tài](#mô-tả-đề-tài) · [Tiến độ](#tiến-độ) · [Chạy thử](#chạy-thử) · [Luồng xử lý](#luồng-xử-lý) · [Kết quả](#kết-quả) · [Cấu trúc](#cấu-trúc-dự-án) · [Tái lập](#tái-lập-thực-nghiệm) · [Kiểm thử](#kiểm-tra-trước-khi-commit)
+
+## Mô tả đề tài
+
+**Tên đề tài:** Khai phá quan điểm tài chính theo khía cạnh và mô hình hóa lan truyền liên ngành nhằm dự báo độ biến động trên thị trường chứng khoán Việt Nam.
+
+*Aspect-Based Financial Sentiment Mining and Cross-Sector Spillover Modeling for Volatility Prediction in the Vietnamese Stock Market.*
+
+### Bài toán và động lực nghiên cứu
+
+Hai cổ phiếu có thể cùng đóng cửa ở mức giá mở cửa, dù một mã gần như đứng giá còn mã kia tăng mạnh rồi giảm trở lại. Nếu chỉ nhìn vào mức thay đổi từ đầu đến cuối phiên, người quan sát sẽ bỏ qua sự khác biệt này. Dự án tập trung vào câu hỏi **trước khi thị trường mở cửa, có thể ước lượng mức dao động giá trong phiên tới của từng cổ phiếu chính xác đến đâu?**
+
+Lịch sử giá cho biết một cổ phiếu đã biến động như thế nào. Tin tức bổ sung bối cảnh về doanh nghiệp và thị trường. Bên cạnh đó, biến động ở một ngành có thể chứa thông tin hữu ích cho dự báo ở ngành khác. Đề tài kiểm tra xem từng nguồn thông tin bổ sung có giúp giảm sai số so với mô hình chỉ dùng dữ liệu thị trường hay không.
+
+### Cách tiếp cận
+
+Nghiên cứu sử dụng dữ liệu giai đoạn **2020–2025** trên hai rổ, mỗi rổ gồm **30 cổ phiếu** thuộc sáu nhóm ngành — ngân hàng, chứng khoán, bất động sản, thép và vật liệu, bán lẻ, công nghệ.
+
+- **Giá và khối lượng giao dịch.** Mô hình học từ mức biến động gần đây, xu hướng giá và những thay đổi bất thường của khối lượng giao dịch.
+- **Cảm xúc theo khía cạnh.** PhoBERT-ABSA phân tích riêng từng nội dung trong tiêu đề tin. Chẳng hạn, tiêu đề giả định “Doanh nghiệp báo lãi tăng mạnh nhưng bị xử phạt vì chậm công bố thông tin” mang tín hiệu tích cực về kết quả kinh doanh và tiêu cực về quản trị. Hai tín hiệu được giữ riêng để mô hình học tác động của từng khía cạnh.
+- **Lan truyền liên ngành.** Dự án biểu diễn mỗi cổ phiếu bằng một nút trên đồ thị. Các cạnh thể hiện quan hệ cùng ngành hoặc mức liên hệ ước lượng từ dữ liệu theo thời gian. Ví dụ, mô hình có thể kiểm tra liệu biến động gần đây của nhóm ngân hàng có giúp dự báo biến động của nhóm bất động sản hay không.
+
+Mô hình **ST-GAT** kết hợp diễn biến theo thời gian với thông tin từ các mã có liên hệ trên đồ thị. Để đánh giá đóng góp của từng thành phần, nhóm lần lượt thay đổi loại đồ thị, bỏ điểm cảm xúc hoặc chỉ giữ thông tin về lượng tin, rồi so sánh sai số trên cùng các phiên giao dịch. Mối liên hệ quan sát được giữa các ngành chưa đủ để kết luận quan hệ nhân quả.
+
+### Đầu ra và cách diễn giải
+
+Trước phiên **03/03/2025**, hệ thống dùng dữ liệu đến hết phiên **28/02/2025** để đưa ra một dự báo cho mỗi mã. Nếu VN Radar hiển thị **2,8%** ở cột *Dự báo ngày*, con số này ước lượng độ biến động trong phiên. Nó không cho biết chiều tăng giảm hay giới hạn dao động của giá.
+
+Sau khi phiên kết thúc, hệ thống dùng giá mở cửa, cao nhất, thấp nhất và đóng cửa để tính biến động thực tế theo công thức Garman–Klass và chấm sai số dự báo. Người dùng có thể xem kết quả trên [VN Radar](#chạy-thử), đối chiếu với tin tức của từng mã và thử nghiệm cách phân bổ vốn trong danh mục mô phỏng.
 
 ## Tiến độ
 
