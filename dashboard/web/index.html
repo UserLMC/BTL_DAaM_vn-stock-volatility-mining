@@ -4,7 +4,13 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>VN Stock Risk &amp; Contagion Radar — MLOps &amp; Quant Terminal</title>
-  <link rel="stylesheet" href="/static/styles.css?v=5" />
+  <script>
+    // Chon giao dien truoc khi trinh duyet ve trang.
+    try {
+      if (localStorage.getItem("radar.theme") === "light") document.documentElement.dataset.theme = "light";
+    } catch {}
+  </script>
+  <link rel="stylesheet" href="/static/styles.css?v=8" />
 </head>
 <body>
   <header class="topbar">
@@ -17,15 +23,21 @@
       <strong>VN <span>Radar</span></strong>
     </div>
     <nav class="nav-tabs" aria-label="Chức năng">
-      <button class="tab-btn active" data-tab="tab-radar" aria-current="page">Tổng quan</button>
-      <button class="tab-btn" data-tab="tab-spillover">Lan truyền</button>
-      <button class="tab-btn" data-tab="tab-portfolio">Danh mục</button>
-      <button class="tab-btn" data-tab="tab-mlops">Giám sát</button>
+      <button class="tab-btn active" data-tab="tab-radar" aria-current="page"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></svg>Tổng quan</button>
+      <button class="tab-btn" data-tab="tab-spillover"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M9 5a3 3 0 1 0 6 0 3 3 0 1 0-6 0M2 18a3 3 0 1 0 6 0 3 3 0 1 0-6 0M16 18a3 3 0 1 0 6 0 3 3 0 1 0-6 0M10 8l-4 7m8-7 4 7M8 18h8"/></svg>Lan truyền</button>
+      <button class="tab-btn" data-tab="tab-portfolio"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M10 3a9 9 0 1 0 11 11H10zM14 2v8h8a9 9 0 0 0-8-8Z"/></svg>Danh mục</button>
+      <button class="tab-btn" data-tab="tab-mlops"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M2 12h5l3-9 4 18 3-9h5"/></svg>Giám sát</button>
     </nav>
     <div class="topbar-actions">
       <span id="health-pill" role="status">Đang kết nối…</span>
+      <button id="theme-toggle" type="button" aria-label="Chuyển sang giao diện sáng">
+        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <g class="sun"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></g>
+          <path class="moon" d="M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10Z"/>
+        </svg>
+      </button>
       <details id="sync-menu">
-        <summary class="btn btn-primary">Đồng bộ <span aria-hidden="true">⌄</span></summary>
+        <summary class="btn btn-primary"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M21 10A9 9 0 0 0 5 6L3 9m0-6v6h6M3 14a9 9 0 0 0 16 4l2-3m0 6v-6h-6"/></svg>Đồng bộ <span aria-hidden="true">⌄</span></summary>
         <div>
           <button id="btn-sync-pre">Quét tin trước phiên</button>
           <button id="btn-sync-post">Cập nhật giá đóng cửa</button>
@@ -38,7 +50,7 @@
   <main class="container">
     <div class="page-head">
       <div><h1 id="page-title">Rủi ro trước phiên</h1><p id="as-of" class="hint"></p></div>
-      <div id="session"></div>
+      <div class="session-chip"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M3 5h18v16H3zM7 3v4m10-4v4M3 10h18"/></svg><span id="session"></span></div>
     </div>
     <div id="status" role="status" hidden></div>
     <section id="tab-radar" class="tab-panel active">
@@ -47,14 +59,15 @@
         <div class="card watch">
           <div class="card-header">
             <h2>Bảng theo dõi <span id="row-count" aria-live="polite"></span></h2>
-            <div class="filter-row">
-              <input id="ticker-search" type="search" class="input-sm" placeholder="Tìm mã…" aria-label="Tìm mã cổ phiếu" />
-              <select id="sector-filter" class="input-sm" aria-label="Lọc ngành"><option value="ALL">Tất cả ngành</option></select>
-              <select id="risk-filter" class="input-sm" aria-label="Lọc rủi ro">
-                <option value="ALL">Mọi mức độ</option><option value="HIGH">Cao</option><option value="ELEVATED">Tăng</option>
-                <option value="NORMAL">Bình thường</option><option value="LOW">Thấp</option>
-              </select>
-            </div>
+            <button id="saved-only" aria-pressed="false">★ Đã lưu</button>
+          </div>
+          <div class="filter-row">
+            <label class="search"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0ZM15 15l6 6"/></svg><input id="ticker-search" type="search" class="input-sm" placeholder="Tìm mã…" aria-label="Tìm mã cổ phiếu" aria-keyshortcuts="/" /><kbd>/</kbd></label>
+            <select id="sector-filter" class="input-sm" aria-label="Lọc ngành"><option value="ALL">Tất cả ngành</option></select>
+            <select id="risk-filter" class="input-sm" aria-label="Lọc rủi ro">
+              <option value="ALL">Mọi mức độ</option><option value="HIGH">Cao</option><option value="ELEVATED">Tăng</option>
+              <option value="NORMAL">Bình thường</option><option value="LOW">Thấp</option>
+            </select>
           </div>
           <div class="table-wrap">
             <table id="radar-table" aria-label="Dự báo biến động theo mã">
@@ -75,7 +88,7 @@
         <div class="stack-col" id="details">
           <div class="card">
             <div class="card-header">
-              <div><h2 id="detail-title">Chi tiết cổ phiếu</h2><p class="hint" id="detail-sector"></p></div>
+              <div><div class="ticker-head"><h2 id="detail-title">Chi tiết cổ phiếu</h2><span id="detail-risk"></span></div><p class="hint" id="detail-sector"></p></div>
               <span id="detail-badge"></span>
             </div>
             <div class="chart-head"><strong>Biến động ngày</strong>
@@ -85,6 +98,7 @@
             </div>
             <div id="chart-ticker-vol"></div>
             <div id="detail-stats"></div>
+            <p id="model-info" class="hint"></p>
           </div>
           <div class="card">
             <div class="card-header"><h2 id="news-heading">Tin liên quan</h2><a class="back" href="#radar-table">↑ Bảng theo dõi</a></div>
@@ -95,24 +109,29 @@
     </section>
     <!-- TAB 2: CROSS-SECTOR CONTAGION MAP -->
     <section id="tab-spillover" class="tab-panel">
+      <div class="kpi-grid overview" id="spillover-summary"></div>
       <div class="control-bar card">
         <div class="control-group">
-          <label for="spillover-date">Phiên phân tích đồ thị:</label>
+          <label for="spillover-date">Phiên phân tích</label>
           <select id="spillover-date" class="input-sm"></select>
         </div>
         <div class="control-group">
-          <label for="edge-limit">Số cạnh hiển thị tối đa:</label>
+          <label for="edge-limit">Liên kết</label>
           <select id="edge-limit" class="input-sm">
-            <option value="25">Top 25 cạnh mạnh nhất</option>
-            <option value="45" selected>Top 45 cạnh mạnh nhất</option>
-            <option value="80">Top 80 cạnh mạnh nhất</option>
+            <option value="25">Top 25</option>
+            <option value="45" selected>Top 45</option>
+            <option value="80">Top 80</option>
           </select>
+        </div>
+        <div class="control-group">
+          <label for="focus-node">Cổ phiếu</label>
+          <select id="focus-node" class="input-sm"><option value="">Tất cả mã</option></select>
         </div>
         <label class="checkbox-label">
           <input type="checkbox" id="cross-sector-only" checked />
-          Chỉ hiện liên kết khác ngành
+          Chỉ khác ngành
         </label>
-        <div id="spillover-regime-banner" class="pill pill-warn">TSI: --%</div>
+        <div id="edge-count" class="pill" aria-live="polite"></div>
       </div>
 
       <div class="grid-2">
@@ -120,7 +139,7 @@
           <div class="card-header">
             <div>
               <h2>Mạng lan truyền giữa các cổ phiếu</h2>
-              <p class="hint">Kích thước nút tỷ lệ với PageRank tâm chấn rủi ro; màu sắc theo 6 nhóm ngành.</p>
+              <p class="hint">Nút lớn có PageRank cao. Chọn một mã trên đồ thị để xem riêng các liên kết của mã đó.</p>
             </div>
           </div>
           <div id="chart-network-graph" class="chart-box-lg"></div>
@@ -129,14 +148,14 @@
         <div class="stack-col">
           <div class="card">
             <div class="card-header">
-              <h2>Ma trận FEVD liên ngành (%)</h2>
+              <div><h2>Ma trận FEVD liên ngành (%)</h2><p class="hint">Cột là ngành truyền, hàng là ngành nhận. Ô sáng hơn thể hiện tác động lớn hơn.</p></div>
             </div>
             <div id="chart-sector-heatmap" class="chart-box-sm"></div>
           </div>
 
           <div class="card">
             <div class="card-header">
-              <h2>Lan truyền ròng theo ngành</h2>
+              <div><h2>Lan truyền ròng theo ngành</h2><p class="hint">Giá trị dương là truyền ròng, giá trị âm là nhận ròng.</p></div>
             </div>
             <div id="chart-net-spillover" class="chart-box-xs"></div>
           </div>
@@ -147,7 +166,7 @@
         <div class="card-header">
           <div>
             <h2>Chỉ số lan truyền toàn thị trường (TSI)</h2>
-            <p class="hint">Vượt ngưỡng phân vị 80% (Elevated) và 95% (Contagion Alert) báo hiệu rủi ro lây lan chéo ngành tăng mạnh.</p>
+            <p class="hint">Hai đường ngưỡng đánh dấu phân vị 80 và 95 của chỉ số TSI.</p>
           </div>
         </div>
         <div id="chart-tsi-timeline" class="chart-box-sm"></div>
@@ -156,53 +175,64 @@
 
     <!-- TAB 3: LIVE PAPER-TRADING & VN T+2.5 BACKTEST -->
     <section id="tab-portfolio" class="tab-panel">
-      <div class="card control-grid">
-        <div class="control-item">
-          <label class="checkbox-label">
-            <input type="checkbox" id="bt-t25" checked />
-            <strong>Khóa thanh toán T+2.5 (VN)</strong>
-          </label>
-          <span class="micro-hint">Mua ATO t &rarr; bán được từ ATO t+3</span>
+      <div class="period-bar portfolio-head"><label for="strategy">Chiến lược xem nhanh</label>
+          <select id="strategy" class="input-sm" aria-label="Chiến lược xem nhanh"></select>
+        <span class="hint" id="simulation-dates"></span>
+      </div>
+      <div class="kpi-grid overview" id="portfolio-summary"></div>
+      <form class="card" id="simulation">
+        <div class="card-header">
+          <div><h2>Thiết lập mô phỏng</h2><p class="hint" id="simulation-note" role="status">Các tham số chỉ áp dụng cho kiểm thử lịch sử.</p></div>
+          <button type="reset" class="btn btn-secondary">Khôi phục mặc định</button>
         </div>
-        <div class="control-item">
-          <label for="bt-buffer">No-Trade Buffer: <strong id="lbl-buf">1.5%</strong></label>
-          <input type="range" id="bt-buffer" min="0" max="0.05" step="0.0025" value="0.015" />
-        </div>
-        <div class="control-item">
-          <label for="bt-alpha">EWMA Smoothing (&alpha;): <strong id="lbl-alpha">0.35</strong></label>
-          <input type="range" id="bt-alpha" min="0.10" max="1.00" step="0.05" value="0.35" />
-        </div>
-        <div class="control-item">
-          <label for="bt-freq">Chu kỳ tái cân bằng:</label>
-          <select id="bt-freq" class="input-sm">
-            <option value="1" selected>Mỗi phiên (1D)</option>
-            <option value="3">3 phiên / lần (3D)</option>
-            <option value="5">Hàng tuần (5D)</option>
-            <option value="10">2 tuần / lần (10D)</option>
-          </select>
-        </div>
-        <div class="control-item">
-          <label for="bt-cap">Trần 1 mã: <strong id="lbl-cap">12%</strong></label>
-          <input type="range" id="bt-cap" min="0.06" max="0.30" step="0.01" value="0.12" />
-        </div>
-        <div class="control-item">
-          <label>Phí Mua / Bán+Thuế (bps):</label>
-          <div class="inline-inputs">
-            <input type="number" aria-label="Phí mua (bps)" id="bt-buy-bps" class="input-xs" value="15" min="0" max="100" />
-            <span>/</span>
-            <input type="number" aria-label="Phí bán và thuế (bps)" id="bt-sell-bps" class="input-xs" value="25" min="0" max="100" />
+        <div class="control-grid">
+          <div class="control-item">
+            <label class="checkbox-label">
+              <input type="checkbox" id="bt-t25" checked />
+              <strong>Khóa thanh toán T+2.5 (VN)</strong>
+            </label>
+            <span class="micro-hint">Mua ATO t &rarr; bán được từ ATO t+3</span>
+          </div>
+          <div class="control-item">
+            <label for="bt-buffer">Ngưỡng giao dịch <strong id="lbl-buf">1,50%</strong></label>
+            <input type="range" id="bt-buffer" min="0" max="0.05" step="0.0025" value="0.015" />
+          </div>
+          <div class="control-item">
+            <label for="bt-alpha">Hệ số EWMA (α) <strong id="lbl-alpha">0,35</strong></label>
+            <input type="range" id="bt-alpha" min="0.10" max="1.00" step="0.05" value="0.35" />
+          </div>
+          <div class="control-item">
+            <label for="bt-freq">Chu kỳ tái cân bằng</label>
+            <select id="bt-freq" class="input-sm">
+              <option value="1" selected>Mỗi phiên (1D)</option>
+              <option value="3">3 phiên / lần (3D)</option>
+              <option value="5">Hàng tuần (5D)</option>
+              <option value="10">2 tuần / lần (10D)</option>
+            </select>
+          </div>
+          <div class="control-item">
+            <label for="bt-cap">Tỷ trọng tối đa <strong id="lbl-cap">12%</strong></label>
+            <input type="range" id="bt-cap" min="0.06" max="0.30" step="0.01" value="0.12" />
+          </div>
+          <div class="control-item">
+            <label>Phí mua / bán và thuế (bps)</label>
+            <div class="inline-inputs">
+              <input type="number" required step="any" aria-label="Phí mua (bps)" id="bt-buy-bps" class="input-xs" value="15" min="0" max="100" />
+              <span>/</span>
+              <input type="number" required step="any" aria-label="Phí bán và thuế (bps)" id="bt-sell-bps" class="input-xs" value="25" min="0" max="100" />
+            </div>
+          </div>
+          <div class="control-item align-end">
+            <button type="submit" id="btn-run-backtest" class="btn btn-primary">Chạy mô phỏng</button>
           </div>
         </div>
-        <div class="control-item align-end">
-          <button id="btn-run-backtest" class="btn btn-primary">Chạy mô phỏng</button>
-        </div>
-      </div>
+      </form>
 
       <div class="card mt-16">
         <div class="card-header">
           <div>
             <h2>Hiệu quả danh mục ngoài mẫu sau chi phí</h2>
-            <p class="hint">So sánh lợi nhuận, rủi ro và chi phí khi thay đổi tần suất tái cân bằng.</p>
+            <p class="hint">Dòng được tô sáng tương ứng với chiến lược ở đầu trang.</p>
           </div>
         </div>
         <div class="table-wrap">
@@ -294,9 +324,18 @@
 
     <!-- TAB 4: MLOPS, DRIFT MONITORING & DATA AUDIT -->
     <section id="tab-mlops" class="tab-panel">
-      <div id="drift-banner" class="alert-banner">Đang kiểm tra Model Drift...</div>
+      <div class="kpi-grid overview" id="mlops-summary"></div>
+      <div id="drift-banner" class="alert-banner">Đang kiểm tra độ ổn định của mô hình…</div>
 
-      <div class="grid-2 mt-16">
+      <div class="period-bar">
+        <strong>Diễn biến mô hình</strong>
+        <div id="monitor-range" aria-label="Khoảng thời gian">
+          <button data-days="20" aria-pressed="false">20 phiên</button>
+          <button data-days="60" aria-pressed="false">60 phiên</button>
+          <button data-days="0" aria-pressed="true">Tất cả</button>
+        </div>
+      </div>
+      <div class="grid-2">
         <div class="card">
           <div class="card-header">
             <h2>Sai số dự báo QLIKE trong 20 phiên</h2>
@@ -346,8 +385,11 @@
         <div class="card-header">
           <div>
             <h2>Nhật ký kiểm tra dữ liệu</h2>
-            <p class="hint">Ghi nhận mọi sự kiện khởi tạo, đồng bộ hàng ngày, đối chiếu nến lỗi Vietcap/CafeF/DNSE, cổ tức/chia tách và chuyển sàn.</p>
+            <p class="hint">Theo dõi đồng bộ, đối chiếu giá và các điều chỉnh dữ liệu.</p>
           </div>
+          <select class="input-sm" id="audit-filter" aria-label="Mức độ sự kiện">
+            <option value="">Tất cả mức độ</option><option value="WARNING">Cảnh báo</option><option value="ERROR">Lỗi</option><option value="INFO">Thông tin</option>
+          </select>
         </div>
         <div class="table-wrap max-h-340">
           <table id="audit-table">
@@ -369,6 +411,6 @@
   </main>
 
   <div id="sync-notices" role="status" aria-live="polite" aria-atomic="false"></div>
-  <script src="/static/app.js?v=5"></script>
+  <script src="/static/app.js?v=8"></script>
 </body>
 </html>

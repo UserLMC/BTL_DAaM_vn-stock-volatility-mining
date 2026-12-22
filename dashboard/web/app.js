@@ -1,20 +1,62 @@
-const SECTOR_COLORS = {
-  "Ngân hàng": "#38bdf8",
-  "Bất động sản": "#f87171",
-  "Chứng khoán": "#fbbf24",
-  "Thép & Vật liệu": "#a78bfa",
-  "Bán lẻ": "#34d399",
-  "Công nghệ": "#f472b6",
-};
+const root = document.documentElement;
+const lightMode = () => root.dataset.theme === "light";
+const color = name => getComputedStyle(root).getPropertyValue("--" + name).trim();
+const chartRenderers = new Map();
+
+// Chi ve lai bieu do dang hien, giu du lieu va cac bo loc cua tab khac.
+function refreshChartTheme(id) {
+  const panel = el(id);
+  const theme = lightMode() ? "light" : "dark";
+  if (panel.dataset.chartTheme === theme || !chartRenderers.has(id)) return;
+  chartRenderers.get(id)();
+  panel.dataset.chartTheme = theme;
+}
+
+function setupTheme() {
+  const button = el("theme-toggle");
+  function updateLabel() {
+    button.title = lightMode() ? "Chuyển sang giao diện tối" : "Chuyển sang giao diện sáng";
+    button.setAttribute("aria-label", button.title);
+  }
+  function applyTheme(theme) {
+    root.dataset.theme = theme;
+    updateLabel();
+    refreshChartTheme(current);
+  }
+  button.onclick = () => {
+    const theme = lightMode() ? "dark" : "light";
+    applyTheme(theme);
+    try { localStorage.setItem("radar.theme", theme); }
+    catch { showSyncNotice("Không lưu được giao diện", "Lựa chọn chỉ áp dụng cho lần mở này.", "warning"); }
+  };
+  window.addEventListener("storage", e => {
+    if (e.key === "radar.theme") applyTheme(e.newValue === "light" ? "light" : "dark");
+  });
+  updateLabel();
+}
+
+const sectorColors = () => ({
+  "Ngân hàng": color("blue"),
+  "Bất động sản": color("negative"),
+  "Chứng khoán": color("warning"),
+  "Thép & Vật liệu": color("purple"),
+  "Bán lẻ": color("positive"),
+  "Công nghệ": lightMode() ? "#b22775" : "#f472b6",
+});
 
 // Plotly thay đổi cấu hình trục tại chỗ. Tạo cấu hình riêng cho từng biểu đồ.
-const plotAxis = () => ({ gridcolor: "#1e293b", zerolinecolor: "#334155" });
-const plotLayout = () => ({
-  paper_bgcolor: "rgba(0,0,0,0)",
-  plot_bgcolor: "rgba(15,23,42,0.55)",
-  font: { color: "#cbd5e1", size: 11.5 },
+const plotAxis = () => ({ gridcolor: color("separator"), zerolinecolor: color("border") });
+const plotLayout = (tickformat = "%m/%y") => ({
+  uirevision: "radar",
+  paper_bgcolor: "transparent",
+  separators: ", ",
+  hoverlabel: { bgcolor: color("bg-card"), bordercolor: color("border"), font: { color: color("text") } },
+  dragmode: false,
+  hovermode: "closest",
+  plot_bgcolor: "transparent",
+  font: { color: color("secondary"), size: 11.5 },
   margin: { l: 48, r: 20, t: 26, b: 38 },
-  xaxis: plotAxis(),
+  xaxis: { ...plotAxis(), tickformat, hoverformat: "%d/%m/%Y", nticks: 6 },
   yaxis: plotAxis(),
 });
 
@@ -97,9 +139,11 @@ async function showPage(id) {
       await pages[id][1]();
       if (request !== viewRequest) return;
       if (id === "tab-radar" || window.Plotly) loaded.add(id);
+      el(id).dataset.chartTheme = lightMode() ? "light" : "dark";
       status.hidden = true;
       if (id !== "tab-radar" && !window.Plotly) throw new Error("Plotly");
     }
+    refreshChartTheme(id);
     window.dispatchEvent(new Event("resize"));
     return true;
   } catch (err) {
@@ -112,6 +156,12 @@ async function showPage(id) {
   }
 }
 
+const hiddenSeries = new Set();
+const saved = new Set();
+try {
+  for (const ticker of JSON.parse(localStorage.getItem("radar.saved") || "[]")) saved.add(ticker);
+} catch { /* Luu trong phien neu trinh duyet chan bo nho. */ }
+
 function setupTabs() {
   document.querySelectorAll(".tab-btn").forEach(b => b.onclick = () => showPage(b.dataset.tab));
   document.addEventListener("click", e => {
@@ -120,10 +170,22 @@ function setupTabs() {
   document.addEventListener("keydown", e => {
     if (e.key === "Escape") el("sync-menu").open = false;
   });
+  el("saved-only").onclick = () => {
+    const btn = el("saved-only");
+    btn.setAttribute("aria-pressed", btn.getAttribute("aria-pressed") !== "true");
+    renderRadarTable();
+  };
+  document.addEventListener("keydown", e => {
+    if (current !== "tab-radar" || e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey ||
+        e.target.matches("input,select,textarea,[contenteditable]")) return;
+    e.preventDefault();
+    el("ticker-search").select();
+  });
   el("risk-filter").onchange = renderRadarTable;
   el("reset").onclick = () => {
     el("risk-filter").value = el("sector-filter").value = "ALL";
     el("ticker-search").value = "";
+    el("saved-only").setAttribute("aria-pressed", "false");
     renderRadarTable();
   };
   document.querySelectorAll("[data-key]").forEach(btn => btn.onclick = () => {
@@ -152,7 +214,9 @@ function renderRadarTable() {
   if (!radarCache) return;
   const sec = el("sector-filter").value, level = el("risk-filter").value;
   const q = el("ticker-search").value.trim().toUpperCase();
-  const rows = radarCache.forecasts.filter(r => (sec === "ALL" || r.sector === sec) &&
+  const savedOnly = el("saved-only").getAttribute("aria-pressed") === "true";
+  el("saved-only").textContent = "★ Đã lưu (" + radarCache.forecasts.filter(r => saved.has(r.ticker)).length + ")";
+  const rows = radarCache.forecasts.filter(r => (!savedOnly || saved.has(r.ticker)) && (sec === "ALL" || r.sector === sec) &&
     (level === "ALL" || r.risk_regime === level) && r.ticker.includes(q));
   const key = sortKey === "risk_regime" ? "vol_percentile" : sortKey;
   rows.sort((a, b) => direction * (key === "ticker" ? a.ticker.localeCompare(b.ticker) : a[key] - b[key]));
@@ -175,7 +239,8 @@ function renderRadarTable() {
     const change = r.vol_change_vs_ma20_pct;
     tr.dataset.ticker = r.ticker;
     tr.classList.toggle("selected", selected === r.ticker);
-    tr.innerHTML = '<td><button></button><small></small></td>' +
+    tr.innerHTML = '<td><div class="symbol"><div><button></button><small></small></div>' +
+      '<button class="star"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l3 6.5 7 1-5 5 1 7-6-3.5-6 3.5 1-7-5-5 7-1z"/></svg></button></div></td>' +
       '<td><b>' + pct(r.pred_daily_vol_pct) + '</b></td>' +
       '<td class="' + (change > 0 ? "text-neg" : change < 0 ? "text-pos" : "") + '">' +
       (change > 0 ? "+" : "") + fmt(change,1) + '%</td>' +
@@ -184,6 +249,19 @@ function renderRadarTable() {
       risk[r.risk_regime] + '</span></td><td>' + pct(r.suggested_weight_pct) + '</td>';
     tr.querySelector("button").textContent = r.ticker;
     tr.querySelector("small").textContent = r.sector;
+    const star = tr.querySelector(".star");
+    star.setAttribute("aria-pressed", saved.has(r.ticker));
+    star.setAttribute("aria-label", "Lưu mã " + r.ticker);
+    star.title = saved.has(r.ticker) ? "Bỏ lưu" : "Lưu mã";
+    star.onclick = e => {
+      e.stopPropagation();
+      if (saved.has(r.ticker)) saved.delete(r.ticker);
+      else saved.add(r.ticker);
+      try { localStorage.setItem("radar.saved", JSON.stringify([...saved])); } catch {}
+      renderRadarTable();
+      const next = [...body.rows].find(row => row.dataset.ticker === r.ticker);
+      (next?.querySelector(".star") || el("saved-only")).focus({preventScroll:true});
+    };
     tr.onclick = () => {
       loadTickerDetail(r);
       if (matchMedia("(max-width: 1050px)").matches) el("details").scrollIntoView({block:"start"});
@@ -202,6 +280,8 @@ async function loadTickerDetail(r) {
     row.querySelector("button").setAttribute("aria-pressed", row.dataset.ticker === selected);
   });
   el("detail-title").textContent = selected;
+  el("detail-risk").className = "pill regime-" + r.risk_regime;
+  el("detail-risk").textContent = risk[r.risk_regime];
   el("detail-sector").textContent = r.sector;
   el("news-heading").textContent = "Tin liên quan · " + selected;
   el("detail-badge").textContent = pct(r.pred_daily_vol_pct);
@@ -259,16 +339,27 @@ async function loadRadarTab() {
   setSession(radarCache);
   const k = radarCache.kpis, cm = radarCache.champion_model;
   const n = radarCache.forecasts.length;
+  const stocks = radarCache.forecasts;
+  const above = stocks.filter(r => r.vol_change_vs_ma20_pct > 0).length;
+  const vols = stocks.map(r => r.pred_ann_vol_pct).sort((a,b) => a-b);
+  const peak = Math.max(1, ...vols);
+  const gauge = '<svg class="gauge" viewBox="0 0 100 62" aria-hidden="true">' +
+    '<path d="M9 53a41 41 0 0 1 82 0" stroke="var(--track)"/>' +
+    '<path d="M9 53a41 41 0 0 1 82 0" pathLength="100" stroke="currentColor" stroke-dasharray="' +
+    Number(k.current_tsi_pct) + ' 100"/></svg>';
+  const dots = stocks.map(r => '<i class="dot-' + r.risk_regime + '"></i>').join("");
+  const bars = vols.map(v => '<i style="height:'+ (100*v/peak) +'%"></i>').join("");
+  const ratio = n ? Math.round(100*above/n) : 0;
   const cards = [
-    ["Lan truyền thị trường", pct(k.current_tsi_pct), (regimes[k.contagion_regime] || k.contagion_regime) + " · TB " + pct(k.historical_mean_tsi_pct), "M2 13h5l3-9 4 16 3-9h5"],
-    ["Cảnh báo rủi ro cao", k.high_risk_tickers + " / " + n, k.elevated_risk_tickers + " mã ở mức tăng", "M12 3 2 21h20ZM12 9v5m0 2v2"],
-    ["Biến động năm hóa", pct(k.mean_predicted_ann_vol_pct), "Trung bình " + n + " mã", "M4 20V10m6 10V4m6 16v-7m5 7H2"],
-    ["QLIKE trên tập kiểm thử", fmt(cm.test_qlike,4), cm.name + " · " + cm.version, "M3 4v16h18M6 15l5-6 4 3 6-8"]
+    ["Lan truyền thị trường", pct(k.current_tsi_pct), (regimes[k.contagion_regime] || k.contagion_regime) + " · TB " + pct(k.historical_mean_tsi_pct), gauge],
+    ["Mã rủi ro cao", k.high_risk_tickers + " / " + n, k.elevated_risk_tickers + " mã ở mức tăng", '<div class="dots" title="Mỗi chấm là một mã, màu theo mức rủi ro">'+dots+'</div>'],
+    ["Biến động năm hóa", pct(k.mean_predicted_ann_vol_pct), "Trung bình " + n + " mã", '<div class="bars" title="Biến động từng mã từ thấp đến cao">'+bars+'</div>'],
+    ["Biến động trên MA20", above + " / " + n, "So với trung bình 20 phiên", '<div class="ring" style="--ratio:'+ratio+'%"><b>'+ratio+'%</b></div>']
   ];
-  el("radar-kpis").innerHTML = cards.map(([label, value, sub, icon]) =>
-    '<div class="kpi-card"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="' + icon + '"/></svg>' +
-    '<div class="kpi-label">' + label + '</div><div class="kpi-value">' + escapeText(value) +
-    '</div><div class="kpi-sub">' + escapeText(sub) + '</div></div>').join("");
+  el("radar-kpis").innerHTML = cards.map(([label, value, sub, visual]) =>
+    '<div class="kpi-card"><div class="kpi-label">' + label + '</div><div class="kpi-value">' +
+    escapeText(value) + '</div><div class="kpi-sub">' + escapeText(sub) + '</div>' + visual + '</div>').join("");
+  el("model-info").textContent = cm.name + " · " + cm.version + " · QLIKE kiểm thử " + fmt(cm.test_qlike,4);
   const select = el("sector-filter"), old = select.value;
   select.options.length = 1;
   [...new Set(radarCache.forecasts.map(r => r.sector))].sort().forEach(s => select.add(new Option(s,s)));
@@ -282,17 +373,20 @@ function drawChart() {
   const box = el("chart-ticker-vol");
   if (!detail || !box.clientWidth) return;
   const count = Number(el("periods").querySelector('[aria-pressed="true"]').textContent);
-  const dates = [...detail.dates.slice(-count), detail.next_trading_date];
+  const dates = detail.dates.slice(-count);
+  if (!hiddenSeries.has("ST-GAT")) dates.push(detail.next_trading_date);
   const series = [
-    ["Thực tế", "#8297b7", detail.realized_daily_vol_pct.slice(-count)],
-    ["HAR-RV", "#f3b753", detail.har_rv_pred_daily_vol_pct.slice(-count)],
-    ["ST-GAT", "#39e0bd", [...detail.st_gat_pred_daily_vol_pct.slice(-count), detail.next_pred_daily_vol_pct]]
+    ["Thực tế", "var(--actual)", detail.realized_daily_vol_pct.slice(-count)],
+    ["HAR-RV", "var(--baseline)", detail.har_rv_pred_daily_vol_pct.slice(-count)],
+    ["ST-GAT", "var(--forecast)", [...detail.st_gat_pred_daily_vol_pct.slice(-count), detail.next_pred_daily_vol_pct]]
   ];
+  const visible = series.filter(([name]) => !hiddenSeries.has(name));
   const w = box.clientWidth, top = 15, bottom = 177, left = 34, right = w - 18;
-  const max = Math.max(2, Math.ceil(Math.max(...series.flatMap(s => s[2])) / 2) * 2);
-  const x = i => left + (right-left) * i / (dates.length - 1);
+  const max = Math.max(2, Math.ceil(Math.max(...visible.flatMap(s => s[2])) / 2) * 2);
+  const x = i => left + (right-left) * i / Math.max(1, dates.length - 1);
   const y = value => bottom - (bottom-top) * value / max;
   const lines = series.map(([name,color,values], i) => {
+    if (hiddenSeries.has(name)) return "";
     const points = values.map((v,j) => x(j)+","+y(v)).join(" ");
     const area = i === 2 ? '<polygon fill="url(#vol-fill)" points="' + left + ',' + bottom + ' ' + points + ' ' + right + ',' + bottom + '"/>' : "";
     return area + '<polyline fill="none" stroke="' + color + '" stroke-width="' + (i===2 ? 2.5 : 1.5) +
@@ -300,22 +394,32 @@ function drawChart() {
   });
   const grid = Array.from({length:5}, (_, i) => {
     const v = max*i/4, h = y(v), j = Math.round((dates.length-1)*i/4);
-    return '<path stroke="#263647" d="M'+left+' '+h+' H'+right+'"/><text y="'+(h+4)+'">'+v+'%</text>' +
+    return '<path stroke="var(--border)" d="M'+left+' '+h+' H'+right+'"/><text y="'+(h+4)+'">'+String(v).replace(".",",")+'%</text>' +
       '<text text-anchor="middle" x="'+x(j)+'" y="199">'+dateVN(dates[j]).slice(0,5)+'</text>';
   });
   box.innerHTML = '<div class="legend">' + series.map(([name,color]) =>
-    '<span style="--line:'+color+'">'+name+'</span>').join("") + '</div>' +
-    '<svg tabindex="0" role="img" aria-label="Biến động '+escapeText(selected)+'. Dùng phím trái và phải để xem từng phiên." width="100%" height="208" fill="#9badc1" font-size="11">' +
-    '<defs><linearGradient id="vol-fill" x2="0" y2="1"><stop stop-color="#39e0bd" stop-opacity=".23"/><stop offset="1" stop-color="#39e0bd" stop-opacity="0"/></linearGradient></defs>' +
-    grid.join("") + lines.join("") + '<circle cx="'+right+'" cy="'+y(detail.next_pred_daily_vol_pct)+'" r="4" fill="#39e0bd"/>' +
-    '<path id="cursor" stroke="#bdd3ee" stroke-dasharray="3 3"/></svg><div class="tip" hidden></div>';
+    '<button aria-pressed="'+ !hiddenSeries.has(name) +'" style="--line:'+color+'">'+name+'</button>' ).join("") + '</div>' +
+    '<svg tabindex="0" role="img" aria-label="Biến động '+escapeText(selected)+'. Dùng phím trái và phải để xem từng phiên." width="100%" height="208" fill="var(--muted)" font-size="11">' +
+    '<defs><linearGradient id="vol-fill" x2="0" y2="1"><stop stop-color="var(--forecast)" stop-opacity=".23"/><stop offset="1" stop-color="var(--forecast)" stop-opacity="0"/></linearGradient></defs>' +
+    grid.join("") + lines.join("") + (hiddenSeries.has("ST-GAT") ? "" : '<circle cx="'+right+'" cy="'+y(detail.next_pred_daily_vol_pct)+'" r="5" stroke="var(--bg-card)" stroke-width="2" fill="var(--forecast)"/>') +
+    '<path id="cursor" stroke="var(--cursor)" stroke-dasharray="3 3"/></svg><div class="tip" hidden></div>';
+  box.querySelectorAll(".legend button").forEach(btn => {
+    const name = btn.textContent;
+    btn.disabled = visible.length === 1 && !hiddenSeries.has(name);
+    btn.onclick = () => {
+      if (hiddenSeries.has(name)) hiddenSeries.delete(name);
+      else hiddenSeries.add(name);
+      drawChart();
+      [...box.querySelectorAll(".legend button")].find(b => b.textContent === name)?.focus({preventScroll:true});
+    };
+  });
   const svg = box.querySelector("svg"), tip = box.querySelector(".tip");
   let index = dates.length - 1;
   function inspect(i) {
     index = Math.max(0, Math.min(i, dates.length-1));
     el("cursor").setAttribute("d", "M"+x(index)+" 12 V"+bottom);
     tip.hidden = false;
-    tip.innerHTML = "<b>"+dateVN(dates[index])+"</b>" + series.map(([name,color,values]) =>
+    tip.innerHTML = "<b>"+dateVN(dates[index])+"</b>" + visible.map(([name,color,values]) =>
       values[index] == null ? "" : '<div style="color:'+color+'">'+name+" · "+pct(values[index])+"</div>").join("");
     tip.style.left = Math.min(w-tip.offsetWidth, Math.max(0,x(index) + (x(index)>w/2 ? -tip.offsetWidth-10 : 10)))+"px";
   }
@@ -329,14 +433,39 @@ function drawChart() {
   };
 }
 
+// Cac duong nho bieu dien toi da 60 phien gan nhat cua tung chi so.
+function sparkline(values) {
+  const data = values.slice(-60).filter(Number.isFinite);
+  if (data.length < 2) return "";
+  const low = Math.min(...data), range = Math.max(...data) - low;
+  const points = data.map((v,i) => (100*i/(data.length-1)) + "," + (range ? 38-34*(v-low)/range : 21)).join(" ");
+  return '<svg class="spark" viewBox="0 0 100 44" aria-hidden="true"><title>Diễn biến ' + data.length + ' phiên gần nhất</title><polygon points="0,44 ' +
+    points + ' 100,44" fill="currentColor" opacity=".09"/><polyline points="' + points +
+    '" stroke="currentColor" stroke-width="2" stroke-linejoin="round" fill="none"/></svg>';
+}
+
+const symbol = path => '<svg class="metric-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="'+path+'"/></svg>';
+
+function summaryCards(tab, cards) {
+  el(tab+"-summary").innerHTML = cards.map(([label,value,note,visual]) =>
+    '<div class="kpi-card"><div class="kpi-label">'+escapeText(label)+'</div><div class="kpi-value">'+
+    escapeText(value)+'</div><div class="kpi-sub">'+escapeText(note)+'</div>'+visual+'</div>').join("");
+}
+
 function renderSpilloverGraph() {
   if (!spilloverCache) return;
   const sp = spilloverCache;
-  const banner = document.getElementById("spillover-regime-banner");
-  banner.textContent = `TSI · ${dateVN(sp.target_date)} · ${pct(sp.current_tsi_pct)} · ${regimes[sp.contagion_regime]}`;
-  banner.className = `pill regime-${sp.contagion_regime}`;
-
-  if (!window.Plotly) return;
+  const sectors = [...sp.sector_summary].sort((a,b) => b.net_spillover_pct-a.net_spillover_pct);
+  const source = sectors[0], sink = sectors.at(-1);
+  const hub = sp.nodes.reduce((a,b) => a.pagerank > b.pagerank ? a : b);
+  const timeline = sp.tsi_timeline.filter(r => r.trading_date <= sp.target_date);
+  summaryCards("spillover", [
+    ["Lan truyền thị trường", pct(sp.current_tsi_pct), regimes[sp.contagion_regime]+" · "+dateVN(sp.target_date), sparkline(timeline.map(r => r.tsi_pct))],
+    ["Truyền ròng nhiều nhất", source.sector, pct(source.net_spillover_pct), symbol("M5 19 19 5M6 5h13v13")],
+    ["Nhận ròng nhiều nhất", sink.sector, pct(sink.net_spillover_pct), symbol("M19 5 5 19M5 6v13h13")],
+    ["PageRank cao nhất", hub.ticker, hub.sector+" · "+fmt(hub.pagerank,4), symbol("M12 2 21 7v10l-9 5-9-5V7zM3 7l9 5 9-5M12 12v10")]
+  ]);
+  const focus = el("focus-node").value;
   const crossOnly = document.getElementById("cross-sector-only").checked;
   const maxEdges = Number(document.getElementById("edge-limit").value || 45);
 
@@ -353,9 +482,12 @@ function renderSpilloverGraph() {
   });
 
   const filteredEdges = sp.top_edges
-    .filter((e) => (!crossOnly ? true : e.cross_sector))
+    .filter(e => (!crossOnly || e.cross_sector) && (!focus || e.source === focus || e.target === focus))
     .slice(0, maxEdges);
 
+  el("edge-count").textContent = filteredEdges.length + " liên kết" + (focus ? " · " + focus : "");
+  if (!window.Plotly) return;
+  const connected = new Set(filteredEdges.flatMap(e => [e.source,e.target]));
   const edgeX = [];
   const edgeY = [];
   filteredEdges.forEach((e) => {
@@ -372,11 +504,12 @@ function renderSpilloverGraph() {
     y: edgeY,
     mode: "lines",
     type: "scatter",
-    hoverinfo: "none",
-    line: { width: 1.15, color: "rgba(148, 163, 184, 0.35)" },
+    hoverinfo: "skip",
+    line: { width: focus ? 2 : 1.15, color: focus ? color("accent") : lightMode() ? "rgba(55,91,140,.36)" : "rgba(128, 165, 207, 0.38)" },
     showlegend: false,
   };
 
+  const sectorsPalette = sectorColors();
   const nodeTraces = secOrder.map((sec) => {
     const secNodes = grouped.filter((n) => n.sector === sec);
     return {
@@ -388,31 +521,51 @@ function renderSpilloverGraph() {
         "<b>%{text}</b> (" +
         sec +
         ")<br>PageRank: %{customdata[0]:.4f}<br>Phát rủi ro: %{customdata[1]:.3f} | Nhận: %{customdata[2]:.3f}<br>Nguồn lây chính: %{customdata[3]}<extra></extra>",
-      mode: "markers+text",
+      mode: "markers",
       type: "scatter",
       name: sec,
-      textposition: "top center",
-      textfont: { size: 10.5, color: "#f1f5f9" },
       marker: {
-        size: secNodes.map((n) => Math.max(14, Math.min(38, n.pagerank * 620))),
-        color: SECTOR_COLORS[sec] || "#38bdf8",
-        line: { width: 1.5, color: "#0f172a" },
+        opacity: secNodes.map(n => !focus || connected.has(n.ticker) || focus === n.ticker ? 1 : 0.18),
+        size: secNodes.map(n => n.ticker === focus ? 26 : Math.max(10, Math.min(24, n.pagerank * 420))),
+        color: sectorsPalette[sec] || color("blue"),
+        line: { width: 1.5, color: color("bg-card") },
       },
     };
   });
 
+  // Tach nhan khoi cac nut co kich thuoc thay doi theo PageRank.
+  const labels = {
+    type: "scatter", mode: "text", showlegend: false,
+    x: grouped.map(n => coords[n.ticker].x * 1.21),
+    y: grouped.map(n => coords[n.ticker].y * 1.15),
+    text: grouped.map(n => n.ticker),
+    textfont: { size: 10.5, color: color("title") },
+    hovertemplate: "%{text}<extra></extra>",
+  };
   Plotly.react(
     "chart-network-graph",
-    [edgeTrace, ...nodeTraces],
+    [edgeTrace, ...nodeTraces, labels],
     {
       ...plotLayout(),
-      xaxis: { visible: false },
-      yaxis: { visible: false },
-      legend: { orientation: "h", y: -0.04 },
+      xaxis: { visible: false, range: [-1.39,1.39] },
+      yaxis: { visible: false, range: [-1.23,1.23] },
+      legend: { orientation: "h", y: -0.04, itemclick:false, itemdoubleclick:false },
       margin: { l: 10, r: 10, t: 16, b: 36 },
     },
     { responsive: true, displayModeBar: false }
   );
+
+  const graph = el("chart-network-graph");
+  if (!graph.dataset.bound) {
+    graph.dataset.bound = "true";
+    graph.on("plotly_click", event => {
+      const point = event.points.find(pt => pt.data.text);
+      const code = point?.data.text[point.pointNumber];
+      if (!code) return;
+      el("focus-node").value = el("focus-node").value === code ? "" : code;
+      renderSpilloverGraph();
+    });
+  }
 
   // Heatmap 6x6 Diebold-Yilmaz
   Plotly.react(
@@ -423,13 +576,17 @@ function renderSpilloverGraph() {
         x: sp.sector_names,
         y: sp.sector_names,
         type: "heatmap",
-        colorscale: "YlOrRd",
+        colorscale: [[0,"#18283e"],[0.4,"#245678"],[0.75,"#137e85"],[1,"#22a693"]],
+        showscale: false, xgap: 3, ygap: 3,
+        texttemplate: "%{z:.1f}", textfont: {size: 11, color: "white"},
         hovertemplate: "Từ %{x} → Sang %{y}: <b>%{z:.2f}%</b><extra></extra>",
       },
     ],
     {
       ...plotLayout(),
-      margin: { l: 105, r: 16, t: 14, b: 58 },
+      margin: { l: 89, r: 8, t: 4, b: 80 },
+      xaxis: {tickangle:-42, automargin:true, ticks:""},
+      yaxis: {autorange:"reversed", automargin:true, ticks:""},
     },
     { responsive: true, displayModeBar: false }
   );
@@ -445,7 +602,7 @@ function renderSpilloverGraph() {
         type: "bar",
         orientation: "h",
         marker: {
-          color: sumSorted.map((s) => (s.net_spillover_pct >= 0 ? "#f87171" : "#38bdf8")),
+          color: sumSorted.map((s) => (s.net_spillover_pct >= 0 ? color("negative") : color("blue"))),
         },
         hovertemplate: "%{y}: <b>%{x:.2f}%</b><extra></extra>",
       },
@@ -453,40 +610,40 @@ function renderSpilloverGraph() {
     {
       ...plotLayout(),
       margin: { l: 105, r: 18, t: 10, b: 32 },
-      xaxis: { ...plotAxis(), title: "Net Spillover = To - From (%)" },
+      xaxis: { ...plotAxis(), ticksuffix:"%" }, bargap:0.4,
     },
     { responsive: true, displayModeBar: false }
   );
 
   // Chuỗi thời gian TSI
-  const tDates = sp.tsi_timeline.map((r) => r.trading_date);
-  const tVals = sp.tsi_timeline.map((r) => r.tsi_pct);
+  const tDates = timeline.map((r) => r.trading_date);
+  const tVals = timeline.map((r) => r.tsi_pct);
   Plotly.react(
     "chart-tsi-timeline",
     [
       {
         x: tDates,
         y: tVals,
-        name: "Total Spillover Index (%)",
+        name: "TSI (%)",
         type: "scatter",
         mode: "lines",
-        line: { color: "#38bdf8", width: 1.7 },
+        line: { color: color("accent"), width: 1.7 },
       },
       {
         x: [tDates[0], tDates[tDates.length - 1]],
         y: [sp.tsi_quantiles.q80, sp.tsi_quantiles.q80],
-        name: "Ngưỡng Elevated (P80)",
+        name: "Mức tăng (P80)",
         type: "scatter",
         mode: "lines",
-        line: { color: "#f59e0b", width: 1.2, dash: "dash" },
+        line: { color: color("orange"), width: 1.2, dash: "dash" },
       },
       {
         x: [tDates[0], tDates[tDates.length - 1]],
         y: [sp.tsi_quantiles.q95, sp.tsi_quantiles.q95],
-        name: "Ngưỡng Contagion Alert (P95)",
+        name: "Cảnh báo (P95)",
         type: "scatter",
         mode: "lines",
-        line: { color: "#ef4444", width: 1.2, dash: "dot" },
+        line: { color: color("negative"), width: 1.2, dash: "dot" },
       },
     ],
     {
@@ -501,6 +658,11 @@ function renderSpilloverGraph() {
 async function loadSpilloverTab(selectedDate = null) {
   const query = selectedDate ? `?date=${encodeURIComponent(selectedDate)}` : "";
   spilloverCache = await apiGet(`/api/v1/spillover/network${query}`);
+  chartRenderers.set("tab-spillover", renderSpilloverGraph);
+  const node = el("focus-node"), previous = node.value;
+  const tickers = spilloverCache.nodes.map(n => n.ticker).sort();
+  node.replaceChildren(new Option("Tất cả mã",""), ...tickers.map(t => new Option(t,t)));
+  if (tickers.includes(previous)) node.value = previous;
   const sel = el("spillover-date");
   sel.replaceChildren(...[...spilloverCache.available_dates].reverse().map(d =>
     new Option(dateVN(d), d, false, d === spilloverCache.target_date)));
@@ -534,44 +696,62 @@ async function loadBacktestAndPaperTab() {
   const btBody = document.querySelector("#backtest-table tbody");
   btBody.innerHTML = bt.metrics
     .map((m) => {
-      const hi = m.strategy.includes("T+2.5 + Turnover Ctrl") ? "row-highlight" : "";
-      const ql = m.test_vol_qlike != null ? m.test_vol_qlike.toFixed(4) : "—";
+      const ql = m.test_vol_qlike != null ? fmt(m.test_vol_qlike,4) : "—";
       return `
-      <tr class="${hi}">
+      <tr>
         <td><strong>${m.strategy}</strong></td>
         <td>${ql}</td>
-        <td class="text-pos">${m.net_sharpe_ratio.toFixed(4)}</td>
-        <td>${m.gross_sharpe_ratio.toFixed(4)}</td>
-        <td>${m.cumulative_return_pct.toFixed(2)}%</td>
-        <td>${m.cagr_pct.toFixed(2)}%</td>
-        <td>${m.annualized_vol_pct.toFixed(2)}%</td>
-        <td class="text-neg">-${m.max_drawdown_pct.toFixed(2)}%</td>
-        <td>${m.calmar_ratio.toFixed(4)}</td>
-        <td>${m.avg_daily_turnover_pct.toFixed(2)}%</td>
+        <td class="${m.net_sharpe_ratio >= 0 ? "text-pos" : "text-neg"}">${fmt(m.net_sharpe_ratio,4)}</td>
+        <td>${fmt(m.gross_sharpe_ratio,4)}</td>
+        <td>${fmt(m.cumulative_return_pct,2)}%</td>
+        <td>${fmt(m.cagr_pct,2)}%</td>
+        <td>${fmt(m.annualized_vol_pct,2)}%</td>
+        <td class="text-neg">-${fmt(m.max_drawdown_pct,2)}%</td>
+        <td>${fmt(m.calmar_ratio,4)}</td>
+        <td>${fmt(m.avg_daily_turnover_pct,2)}%</td>
         <td>${m.t25_bind_count}</td>
       </tr>`;
     })
     .join("");
 
-  if (window.Plotly) {
+  const strategy = el("strategy"), prior = strategy.value;
+  strategy.replaceChildren(...bt.metrics.map(m => new Option(m.strategy, m.strategy)));
+  if (bt.metrics.some(m => m.strategy === prior)) strategy.value = prior;
+  el("simulation-dates").textContent = dateVN(bt.first_date)+" – "+dateVN(bt.last_date)+" · "+bt.n_sessions+" phiên";
+  strategy.onchange = () => {
+    const m = bt.metrics[strategy.selectedIndex];
+    [...btBody.rows].forEach((row,i) => row.classList.toggle("row-highlight",i === strategy.selectedIndex));
+    summaryCards("portfolio", [
+      ["Lợi nhuận ròng", pct(m.cumulative_return_pct), "CAGR "+pct(m.cagr_pct), sparkline(bt.nav_series[m.strategy])],
+      ["Sụt giảm tối đa", pct(-Math.abs(m.max_drawdown_pct)), "Sau chi phí", sparkline(bt.drawdown_pct_series[m.strategy])],
+      ["Sharpe ròng", fmt(m.net_sharpe_ratio,4), "Trước phí "+fmt(m.gross_sharpe_ratio,4), symbol("M3 20h18M6 16v-5m6 5V4m6 12V8")],
+      ["Biến động năm hóa", pct(m.annualized_vol_pct), "Vòng quay "+pct(m.avg_daily_turnover_pct)+"/ngày", symbol("M2 12h5l3-9 4 18 3-9h5")]
+    ]);
+  };
+  strategy.onchange();
+  function plotPortfolio() {
+    if (!window.Plotly) return;
     const palette = {
-      "ST-GAT (T+2.5 + Turnover Ctrl)": "#38bdf8",
-      "ST-GAT (Naive Daily Rebalance)": "#f87171",
-      "GARCH(1,1) (Controlled)": "#34d399",
-      "HAR-RV (Controlled)": "#fbbf24",
-      "XGBoost (Controlled)": "#a78bfa",
-      "Equal-Weighted (1/N)": "#94a3b8",
-      "VN-Index (Benchmark)": "#64748b",
+      "ST-GAT (T+2.5 + Turnover Ctrl)": color("accent"),
+      "ST-GAT (Naive Daily Rebalance)": color("negative"),
+      "GARCH(1,1) (Controlled)": color("blue"),
+      "HAR-RV (Controlled)": color("warning"),
+      "XGBoost (Controlled)": color("purple"),
+      "Equal-Weighted (1/N)": color("actual"),
+      "VN-Index (Benchmark)": lightMode() ? "#ae287b" : "#f6aed5",
     };
 
+    const shortName = name => name.replace(" (T+2.5 + Turnover Ctrl)", " kiểm soát")
+      .replace(" (Naive Daily Rebalance)", " hằng ngày").replace(" (Controlled)", "")
+      .replace(" (Benchmark)", "").replace("Equal-Weighted (1/N)", "Chia đều");
     const navTraces = Object.entries(bt.nav_series).map(([name, vals]) => ({
       x: bt.dates,
       y: vals,
-      name,
+      name: shortName(name),
       type: "scatter",
       mode: "lines",
       line: {
-        color: palette[name] || "#e2e8f0",
+        color: palette[name] || color("text"),
         width: name.includes("T+2.5") ? 2.5 : 1.4,
         dash: name.includes("Benchmark") ? "dot" : "solid",
       },
@@ -584,14 +764,13 @@ async function loadBacktestAndPaperTab() {
     );
 
     const ddTraces = Object.entries(bt.drawdown_pct_series)
-      .filter(([n]) => n.includes("ST-GAT") || n.includes("GARCH") || n.includes("Equal"))
       .map(([name, vals]) => ({
         x: bt.dates,
         y: vals,
-        name,
+        name: shortName(name),
         type: "scatter",
         mode: "lines",
-        line: { color: palette[name] || "#e2e8f0", width: name.includes("T+2.5") ? 2.2 : 1.3 },
+        line: { color: palette[name] || color("text"), width: name.includes("T+2.5") ? 2.2 : 1.3 },
       }));
     Plotly.react(
       "chart-bt-dd",
@@ -604,6 +783,9 @@ async function loadBacktestAndPaperTab() {
       { responsive: true, displayModeBar: false }
     );
   }
+
+  chartRenderers.set("tab-portfolio", plotPortfolio);
+  plotPortfolio();
 
   // Live Paper-Trading 1B VND Account
   const s = pt.summary;
@@ -676,21 +858,34 @@ async function loadMlopsTab() {
   const dg = m.drift_gate;
   const banner = document.getElementById("drift-banner");
   const cls = dg.status === "HEALTHY" ? "pill-ok" : dg.status === "WATCH" ? "pill-warn" : "pill-danger";
-  banner.innerHTML = `<span class="pill ${cls}">${dg.status}</span> &nbsp; ${dg.message}`;
+  banner.innerHTML = `<span class="pill ${cls}">${escapeText(dg.status)}</span><span>${escapeText(dg.message)}</span>`;
 
-  if (window.Plotly) {
-    const rs = m.rolling_series;
+  const series = m.rolling_series;
+  const recent = values => values.at(-1);
+  const value = (values, unit = "") => Number.isFinite(recent(values)) ? fmt(recent(values),unit ? 2 : 4)+unit : "—";
+  const last = recent(series.dates);
+  summaryCards("mlops", [
+    ["QLIKE · ST-GAT", value(series.st_gat_qlike), "20 phiên · càng thấp càng tốt", sparkline(series.st_gat_qlike)],
+    ["QLIKE · HAR-RV", value(series.har_rv_qlike), "Đối chiếu 20 phiên", sparkline(series.har_rv_qlike)],
+    ["Biến động thực tế", value(series.market_realized_vol_pct,"%"), last ? dateVN(last) : "—", sparkline(series.market_realized_vol_pct)],
+    ["Dự báo ST-GAT", value(series.market_predicted_vol_pct,"%"), last ? dateVN(last) : "—", sparkline(series.market_predicted_vol_pct)]
+  ]);
+  const range = el("monitor-range");
+  function plotMonitoring() {
+    if (!window.Plotly) return;
+    const days = Number(range.querySelector('[aria-pressed="true"]').dataset.days);
+    const rs = Object.fromEntries(Object.entries(series).filter(([,v]) => Array.isArray(v)).map(([k,v]) => [k,v.slice(-days)]));
     Plotly.react(
       "chart-drift-qlike",
       [
-        { x: rs.dates, y: rs.st_gat_qlike, name: "ST-GAT (@champion)", type: "scatter", mode: "lines", line: { color: "#38bdf8", width: 2.2 } },
-        { x: rs.dates, y: rs.har_rv_qlike, name: "HAR-RV Baseline", type: "scatter", mode: "lines", line: { color: "#fbbf24", width: 1.5, dash: "dash" } },
-        { x: rs.dates, y: rs.garch_qlike, name: "GARCH(1,1)", type: "scatter", mode: "lines", line: { color: "#34d399", width: 1.4, dash: "dot" } },
+        { x: rs.dates, y: rs.st_gat_qlike, name: "ST-GAT", type: "scatter", mode: "lines", line: { color: color("accent"), width: 2.2 } },
+        { x: rs.dates, y: rs.har_rv_qlike, name: "HAR-RV", type: "scatter", mode: "lines", line: { color: color("warning"), width: 1.5, dash: "dash" } },
+        { x: rs.dates, y: rs.garch_qlike, name: "GARCH(1,1)", type: "scatter", mode: "lines", line: { color: color("blue"), width: 1.4, dash: "dot" } },
       ],
       {
-        ...plotLayout(),
-        legend: { orientation: "h", y: 1.15 },
-        yaxis: { ...plotAxis(), title: "Rolling 20D QLIKE (thấp hơn = tốt hơn)" },
+        ...plotLayout(days ? "%d/%m" : "%m/%y"),
+        legend: { orientation: "h", y: 1.03, yanchor:"bottom" },
+        yaxis: { ...plotAxis(), title: "QLIKE" },
       },
       { responsive: true, displayModeBar: false }
     );
@@ -698,17 +893,25 @@ async function loadMlopsTab() {
     Plotly.react(
       "chart-realized-vs-pred",
       [
-        { x: rs.dates, y: rs.market_realized_vol_pct, name: "Realized Garman-Klass TB (%)", type: "scatter", mode: "lines", line: { color: "#94a3b8", width: 1.4 } },
-        { x: rs.dates, y: rs.market_predicted_vol_pct, name: "ST-GAT Predicted TB (%)", type: "scatter", mode: "lines", line: { color: "#38bdf8", width: 2.0 } },
+        { x: rs.dates, y: rs.market_realized_vol_pct, name: "Thực tế", type: "scatter", mode: "lines", line: { color: color("actual"), width: 1.4 } },
+        { x: rs.dates, y: rs.market_predicted_vol_pct, name: "ST-GAT", type: "scatter", mode: "lines", line: { color: color("accent"), width: 2.0 } },
       ],
       {
-        ...plotLayout(),
-        legend: { orientation: "h", y: 1.15 },
+        ...plotLayout(days ? "%d/%m" : "%m/%y"),
+        legend: { orientation: "h", y: 1.03, yanchor:"bottom" },
         yaxis: { ...plotAxis(), title: "Biến động ngày (%)" },
       },
       { responsive: true, displayModeBar: false }
     );
   }
+
+  chartRenderers.set("tab-mlops", plotMonitoring);
+  range.onclick = e => {
+    if (!e.target.matches("button")) return;
+    range.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", b === e.target));
+    plotMonitoring();
+  };
+  plotMonitoring();
 
   document.querySelector("#mlflow-table tbody").innerHTML = m.mlflow_runs
     .map(
@@ -749,20 +952,25 @@ async function loadMlopsTab() {
     </div>
   `;
 
-  document.querySelector("#audit-table tbody").innerHTML = m.audit_events
-    .map((ev) => {
-      const sevCls = ev.severity === "ERROR" ? "pill-danger" : ev.severity === "WARNING" ? "pill-warn" : "pill-ok";
-      return `
-      <tr>
-        <td>${ev.created_at}</td>
-        <td><code>${ev.category}</code></td>
-        <td><span class="pill ${sevCls}">${ev.severity}</span></td>
-        <td>${ev.ticker || "—"}</td>
-        <td>${ev.trading_date || "—"}</td>
-        <td>${escapeText(ev.message)}</td>
-      </tr>`;
-    })
-    .join("");
+  const filter = el("audit-filter");
+  filter.onchange = () => {
+    const events = m.audit_events.filter(ev => !filter.value || ev.severity === filter.value);
+    el("audit-table").tBodies[0].innerHTML = events
+      .map((ev) => {
+        const sevCls = ev.severity === "ERROR" ? "pill-danger" : ev.severity === "WARNING" ? "pill-warn" : "pill-ok";
+        return `
+        <tr>
+          <td>${ev.created_at}</td>
+          <td><code>${ev.category}</code></td>
+          <td><span class="pill ${sevCls}">${ev.severity}</span></td>
+          <td>${ev.ticker || "—"}</td>
+          <td>${ev.trading_date || "—"}</td>
+          <td>${escapeText(ev.message)}</td>
+        </tr>`;
+      })
+      .join("") || '<tr><td colspan="6">Không có sự kiện phù hợp.</td></tr>';
+  };
+  filter.onchange();
 }
 
 function showSyncNotice(title, message, tone = "success") {
@@ -834,24 +1042,35 @@ function bindEvents() {
       showSyncNotice("Chưa tải được phiên", "Đang giữ phiên trước.", "error");
     } finally { select.disabled = false; }
   });
+  el("focus-node").onchange = renderSpilloverGraph;
   document.getElementById("edge-limit").addEventListener("change", renderSpilloverGraph);
   document.getElementById("cross-sector-only").addEventListener("change", renderSpilloverGraph);
 
-  document.getElementById("bt-buffer").addEventListener("input", (e) => {
-    document.getElementById("lbl-buf").textContent = `${(Number(e.target.value) * 100).toFixed(2)}%`;
-  });
-  document.getElementById("bt-alpha").addEventListener("input", (e) => {
-    document.getElementById("lbl-alpha").textContent = Number(e.target.value).toFixed(2);
-  });
-  document.getElementById("bt-cap").addEventListener("input", (e) => {
-    document.getElementById("lbl-cap").textContent = `${Math.round(Number(e.target.value) * 100)}%`;
-  });
-  el("btn-run-backtest").onclick = async e => {
-    const btn = e.currentTarget;
-    btn.disabled = true;
-    try { await loadBacktestAndPaperTab(); }
-    catch { showSyncNotice("Chưa chạy được mô phỏng", "Kiểm tra tham số rồi thử lại.", "error"); }
-    finally { btn.disabled = false; }
+  const form = el("simulation"), note = el("simulation-note");
+  function pending() {
+    el("lbl-buf").textContent = pct(el("bt-buffer").value*100);
+    el("lbl-alpha").textContent = fmt(el("bt-alpha").value);
+    el("lbl-cap").textContent = Math.round(el("bt-cap").value*100)+"%";
+    note.textContent = "Tham số đã thay đổi. Chạy mô phỏng để cập nhật kết quả.";
+    note.classList.add("pending");
+  }
+  form.oninput = pending;
+  form.onreset = () => queueMicrotask(pending);
+  form.onsubmit = async e => {
+    e.preventDefault();
+    const btn = el("btn-run-backtest");
+    btn.textContent = "Đang chạy…";
+    for (const field of form.elements) field.disabled = true;
+    try {
+      await loadBacktestAndPaperTab();
+      note.classList.remove("pending");
+      note.textContent = "Đã cập nhật kết quả kiểm thử lịch sử.";
+    } catch {
+      showSyncNotice("Chưa chạy được mô phỏng", "Kiểm tra tham số rồi thử lại.", "error");
+    } finally {
+      for (const field of form.elements) field.disabled = false;
+      btn.textContent = "Chạy mô phỏng";
+    }
   };
 
   bindSyncButton("btn-catchup", "catchup", "Đang kéo bù dữ liệu...");
@@ -869,6 +1088,7 @@ async function initAll() {
 }
 
 document.addEventListener("DOMContentLoaded", async () => {
+  setupTheme();
   setupTabs();
   bindEvents();
   await initAll();
