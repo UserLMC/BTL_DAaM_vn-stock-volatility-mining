@@ -11,8 +11,8 @@ Cài đặt đầy đủ các ràng buộc thực chiến:
 from __future__ import annotations
 
 import numpy as np
-import pandas as pd
 
+from .calendar import next_business_date
 from .config import DEFAULT_MARKET_RULES, VNMarketRules
 
 TRADING_DAYS_PER_YEAR = 252
@@ -329,13 +329,11 @@ def run_paper_trading_ledger(
         sellable_idx = day_idx + rules.settlement_lock_sessions + 1
         if sellable_idx < n_days:
             return dates[sellable_idx]
-        dt = pd.Timestamp(dates[-1])
+        settlement = dates[-1]
         steps = sellable_idx - (n_days - 1)
         for _ in range(steps):
-            dt += pd.Timedelta(days=1)
-            while dt.dayofweek >= 5:
-                dt += pd.Timedelta(days=1)
-        return dt.strftime("%Y-%m-%d")
+            settlement = next_business_date(settlement)
+        return settlement
 
     last_target_w = np.full(n_stocks, 1.0 / n_stocks, dtype=np.float64)
 

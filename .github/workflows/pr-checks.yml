@@ -1,6 +1,8 @@
 name: Pull request checks
 
 on:
+  push:
+    branches: [main]
   pull_request:
     types: [opened, synchronize, reopened]
 
@@ -8,7 +10,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: pr-checks-${{ github.event.pull_request.number }}
+  group: pr-checks-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -16,6 +18,11 @@ jobs:
     name: Python and data validation
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    env:
+      MPLBACKEND: Agg
+      OMP_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
     steps:
       - uses: actions/checkout@v4
         with:
@@ -25,12 +32,16 @@ jobs:
           python-version: "3.11"
           cache: pip
       - name: Check Python syntax
-        run: python -m compileall -q -f src
+        run: python -m compileall -q -f src tests
       - name: Install validation dependencies
         run: |
-          python -m pip install -c requirements.txt torch --index-url https://download.pytorch.org/whl/cpu
-          python -m pip install -c requirements.txt numpy pandas pyarrow matplotlib requests
-      - name: Validate market data, features and news
-        run: python -m src.evaluation.validate_week1_data
+          python -m pip install "torch>=2.5" --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -r requirements-test.txt
+          python -m pip check
+      - name: Validate both cohorts and news coverage
+        run: |
+          STOCK_COHORT=study python -m src.evaluation.validate_week1_data
+          STOCK_COHORT=preperiod python -m src.evaluation.validate_week1_data
+          python -m src.evaluation.sentiment_contract
       - name: Run regression tests on both cohorts
         run: python -m unittest discover -s tests -v

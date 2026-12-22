@@ -11,6 +11,7 @@ import numpy as np
 import pandas as pd
 
 from src.radar.api import app, get_service
+from src.radar.calendar import next_business_date
 from src.radar.config import RadarConfig, VNMarketRules
 from src.radar.mlflow_registry import HAS_MLFLOW
 from src.radar.ingestion import (
@@ -41,6 +42,15 @@ def _make_temp_config(folder: Path) -> RadarConfig:
 
 
 class QuantEngineVNTests(unittest.TestCase):
+    def test_next_session_skips_exchange_closures(self):
+        for last, expected in [
+            ("2025-01-24", "2025-02-03"), ("2025-12-31", "2026-01-05"),
+            ("2026-02-13", "2026-02-23"), ("2026-08-28", "2026-09-03"),
+            ("2026-11-23", "2026-11-25"), ("2027-02-03", "2027-02-11"),
+        ]:
+            with self.subTest(last=last):
+                self.assertEqual(next_business_date(last), expected)
+
     def test_t25_settlement_blocks_early_sell_until_t_plus_3(self):
         # 5 phiên, 2 tài sản giá đứng yên = 10 -> kiểm tra thuần túy cơ chế khóa T+2.5
         # Phiên 0: mua 100% mã A ([1, 0]).
@@ -213,6 +223,15 @@ class IngestionAndApiIntegrationTests(unittest.TestCase):
             self.assertEqual(boot["status"], "bootstrapped")
             last_d = boot["last_trading_date"]
             self.assertEqual(last_d, "2025-12-31")
+            # Tin qua kỳ nghỉ Tết Dương lịch được gán vào đúng phiên dự báo.
+            sync_news_incremental(store, custom_scraper=lambda tk, _known: [
+                dict(ticker=tk, title="Tin đầu năm", sapo="", source="test",
+                     published_at="2026-01-02 10:00:00", ingested_at="2026-01-02T10:01:00+07:00",
+                     url="https://example.com/holiday")
+            ] if tk == "FPT" else [])
+            news = store.load_news()
+            holiday = news.loc[news.url == "https://example.com/holiday", "trading_date"]
+            self.assertEqual(holiday.tolist(), ["2026-01-05"])
 
             # Mô phỏng đồng bộ thêm 1 phiên mới năm 2026 + 2 bài tin mới mà không cần mạng ngoài
             ohlcv_prev = store.load_ohlcv()

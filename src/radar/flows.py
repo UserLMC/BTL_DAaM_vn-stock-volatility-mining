@@ -11,6 +11,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 import time
 
+from .calendar import is_trading_day, next_business_date
 from .config import RadarConfig, get_radar_config
 from .features_network import build_live_panel_and_next_step
 from .ingestion import sync_market_data_incremental, sync_news_incremental
@@ -146,7 +147,7 @@ def run_scheduler_daemon(poll_seconds: int = 30) -> None:
     print("[Radar Scheduler] Đang lắng nghe lịch giao dịch HOSE (múi giờ UTC+7)...", flush=True)
     while True:
         now_vn = datetime.now(ICT)
-        if now_vn.weekday() < 5:
+        if is_trading_day(now_vn.date()):
             day_key = now_vn.strftime("%Y-%m-%d")
             hhmm = (now_vn.hour, now_vn.minute)
 
@@ -169,12 +170,14 @@ def run_scheduler_daemon(poll_seconds: int = 30) -> None:
                 executed_slots.add(post_slot)
 
             month_slot = f"{now_vn.strftime('%Y-%m')}_retrain"
-            if now_vn.day <= 3 and hhmm >= (18, 0) and hhmm < (18, 30) and month_slot not in executed_slots:
-                print(f"[Radar Scheduler] Kích hoạt Monthly Walk-Forward Retrain ({month_slot})...", flush=True)
-                try:
-                    monthly_walk_forward_retrain_flow(cfg)
-                except Exception as exc:
-                    print(f"[Radar Scheduler] Lỗi Monthly Retrain Flow: {exc}", flush=True)
-                executed_slots.add(month_slot)
+            if (18, 0) <= hhmm < (18, 30) and month_slot not in executed_slots:
+                previous_month_end = now_vn.date().replace(day=1) - timedelta(days=1)
+                if now_vn.day <= 3 or day_key == next_business_date(previous_month_end.isoformat()):
+                    print(f"[Radar Scheduler] Kích hoạt Monthly Walk-Forward Retrain ({month_slot})...", flush=True)
+                    try:
+                        monthly_walk_forward_retrain_flow(cfg)
+                    except Exception as exc:
+                        print(f"[Radar Scheduler] Lỗi Monthly Retrain Flow: {exc}", flush=True)
+                    executed_slots.add(month_slot)
 
         time.sleep(poll_seconds)

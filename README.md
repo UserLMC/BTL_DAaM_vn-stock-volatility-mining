@@ -1,6 +1,21 @@
 # BTL_DANM_vn-stock-volatility-mining
 Aspect-Based Financial Sentiment Mining and Cross-Sector Spillover Modeling for Volatility Prediction in the Vietnamese Stock Market (Khai phá quan điểm tài chính theo khía cạnh và Mô hình hóa lan truyền liên ngành nhằm dự báo độ biến động trên thị trường chứng khoán Việt Nam)
 
+## Kiểm tra trước khi commit
+
+Dùng Python 3.11 trong môi trường ảo. Từ thư mục gốc, chạy các kiểm tra giống CI trên macOS hoặc Linux.
+
+```bash
+python -m pip install -r requirements-test.txt
+python -m pip check
+STOCK_COHORT=study python -m src.evaluation.validate_week1_data
+STOCK_COHORT=preperiod python -m src.evaluation.validate_week1_data
+python -m src.evaluation.sentiment_contract
+python -m unittest discover -s tests -v
+```
+
+CI chạy khi mở, mở lại, cập nhật PR và khi push vào `main`. Test Radar dùng dữ liệu mô phỏng trong thư mục tạm. Xem [mốc so sánh và quy ước cảm xúc](reports/evaluation_protocol.md#dữ-liệu-cảm-xúc) và [lịch Radar](src/radar/README.md#lịch-giao-dịch).
+
 ## Chạy lại từ dữ liệu đã lưu
 
 Dùng Python 3.11 từ thư mục gốc. Trên máy đã cấu hình Conda có thể dùng `conda activate dev_env` trước khi chạy.
@@ -8,7 +23,6 @@ Dùng Python 3.11 từ thư mục gốc. Trên máy đã cấu hình Conda có t
 ```bash
 python -m pip install -r requirements.txt
 python -m src.pipeline
-python -m unittest discover -s tests -v
 ```
 
 Lệnh `python -m src.pipeline` đọc giá thô, bảng đối chiếu và tin đã làm sạch. Lệnh tạo lại lịch, giá, thống kê, tin căn phiên, EDA, tensor, đồ thị, lưới tham số, baseline và backtest. Mỗi rổ được kiểm tra trong thư mục tạm. Chỉ sau khi cả hai rổ chạy thành công, chương trình mới thay các tệp đầu ra và phục hồi bản cũ nếu gặp lỗi khi thay tệp.

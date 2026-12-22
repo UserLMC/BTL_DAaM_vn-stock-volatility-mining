@@ -26,6 +26,7 @@ from urllib3.util.retry import Retry
 from src.data_collection.align_and_eda import align_to_trading_day, parse_published_time
 from src.data_collection.reconcile import invalid_ohlc
 
+from .calendar import is_trading_day, next_business_date
 from .plugins import get_sentiment_plugin, normalize_vi_text
 from .storage import LiveRadarStore, atomic_write_parquet
 
@@ -268,7 +269,7 @@ def sync_market_data_incremental(
 
     vni_fetched = fetch_fn("VNINDEX", eff_count_back)
     vni_fetched = vni_fetched[
-        pd.to_datetime(vni_fetched["trading_date"]).dt.dayofweek < 5
+        pd.to_datetime(vni_fetched["trading_date"]).dt.date.map(is_trading_day)
     ].sort_values("trading_date")
     new_dates = sorted(d for d in vni_fetched["trading_date"].tolist() if d > last_date)
 
@@ -627,15 +628,15 @@ def sync_news_incremental(
     if new_df.empty:
         return {"status": "up_to_date", "new_articles": 0, "total_articles": len(existing_news)}
 
-    # Tạo trục ngày giao dịch mở rộng thêm 10 ngày làm việc tương lai để gán đúng các tin sau 14:45 cho phiên t+1
-    hist_dates = pd.to_datetime(vni_df["trading_date"]).dt.normalize().sort_values().unique()
-    future_bdays = pd.bdate_range(hist_dates[-1] + pd.Timedelta(days=1), periods=10)
-    ext_dates = sorted(list(set(hist_dates).union(set(future_bdays))))
-    ext_set = set(ext_dates)
-
     new_df["published_dt"] = new_df["published_at"].apply(parse_published_time)
     fallback_dt = pd.Timestamp(datetime.now(ICT).replace(tzinfo=None))
     new_df["published_dt"] = new_df["published_dt"].fillna(fallback_dt)
+    # Cả khi kho giá chậm nhiều phiên, tin sau giờ đóng cửa vẫn cần một phiên kế tiếp.
+    ext_dates = list(pd.to_datetime(vni_df["trading_date"]).dt.normalize().sort_values().unique())
+    latest_news = new_df["published_dt"].max().normalize()
+    while ext_dates[-1] <= latest_news:
+        ext_dates.append(pd.Timestamp(next_business_date(ext_dates[-1].date().isoformat())))
+    ext_set = set(ext_dates)
     new_df["trading_date_dt"] = new_df["published_dt"].apply(
         lambda dt: align_to_trading_day(dt, ext_dates, ext_set)
     )

@@ -36,6 +36,12 @@ python -m src.radar.cli status        # Kiểm tra sức khỏe hệ thống, DB
 
 ---
 
+## Lịch giao dịch
+
+Radar dùng [lịch tham chiếu](../../data/tv2_calendar/trading_calendar.csv) cho 2020–2025. Các phiên tiếp theo dùng ngày trong tuần và bảng nghỉ trong [calendar.py](calendar.py), áp dụng cho dự báo, căn tin, lọc giá mới, ngày được bán và lịch chạy tự động. Vẫn có thể đồng bộ thủ công vào ngày nghỉ. Khi sang năm chưa có lịch, Radar cảnh báo và tạm dùng thứ Hai đến thứ Sáu.
+
+Khi HNX điều chỉnh lịch, cập nhật `CLOSURES` và ca kiểm thử chuyển phiên. Nguồn gồm [lịch 2026](https://www.gov.hnx.vn/vi-vn/chi-tiet-lich-nghi-gd-60021971.html?_page=1), [bổ sung 02/01](https://www.gov.hnx.vn/vi-vn/chi-tiet-lich-nghi-gd-60022084.html?_page=1), [bổ sung 24/11](https://hnx.vn/vi-vn/chi-tiet-lich-nghi-gd-60023839.html?_page=1) và [lịch 2027](https://hnx.vn/vi-vn/chi-tiet-lich-nghi-gd-60024060.html?_page=1).
+
 ## 2. Cấu trúc Module (`src/radar/`)
 
 | Tệp | Chức năng cốt lõi |

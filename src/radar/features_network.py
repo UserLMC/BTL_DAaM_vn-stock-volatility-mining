@@ -15,14 +15,8 @@ from src.spillover_graph.build_spillover_graph import (
 )
 from src.spillover_graph.graph_refinement import blend_static_dynamic_graph, topk_sparsify
 
+from .calendar import next_business_date
 from .storage import LiveRadarStore
-
-
-def next_business_date(iso_date: str) -> str:
-    dt = pd.Timestamp(iso_date) + pd.Timedelta(days=1)
-    while dt.dayofweek >= 5:
-        dt += pd.Timedelta(days=1)
-    return dt.strftime("%Y-%m-%d")
 
 
 def build_live_panel_and_next_step(

@@ -40,11 +40,6 @@ Các cột `test_vol_qlike` và `test_vol_rmse` trong bảng backtest chấm d�
 biến động. Các cột Sharpe và MDD đo hiệu quả danh mục. Backtest dùng cùng bốn
 baseline giá với bảng dự báo, gồm HAR-RV, GARCH, XGBoost và GRU.
 
-Khi tích hợp cảm xúc, đối chiếu cả danh sách mã theo đúng thứ tự và ngày trong tensor.
-Tin đã căn phiên hiện thuộc rổ Study. Rổ Preperiod có thêm HAX, HT1, ITD, MBS và NLG
-so với Study. TV1 và TV3 cần thống nhất nguồn đặc trưng cảm xúc cho năm mã này
-trước khi xuất dự báo Full Model cho backtest Preperiod.
-
 Tính riêng RMSE, MAE và QLIKE cho từng tập, gộp tất cả cặp ngày–mã với trọng số bằng nhau. Cả ba chỉ số càng thấp càng tốt. Giữ các phiên có biến động bằng 0. Để khớp với hàm `compute_volatility_metrics`, đặt `eps = 1e-6` và tính trên từng cặp như sau.
 
 - Gọi `y` là biến động thực tế và `p = max(dự báo, eps)`. Tính `RMSE = sqrt(mean((y − p)²))` và `MAE = mean(|y − p|)` trên biến động ngày.
@@ -53,3 +48,41 @@ Tính riêng RMSE, MAE và QLIKE cho từng tập, gộp tất cả cặp ngày�
 Fit mô hình trên Train. Chọn siêu tham số và checkpoint có **QLIKE Validation thấp nhất**. Nếu QLIKE bằng nhau ở độ chính xác đầy đủ, ưu tiên RMSE Validation thấp hơn. Khóa cấu hình, scaler và trọng số trước khi chấm Test.
 
 Mỗi mô hình phải có đúng một dự báo hữu hạn cho từng cặp ngày–mã trong tập tương ứng. Kiểm tra khóa ngày–mã, nhãn và dự báo trước khi tính điểm. Nếu thiếu cặp, trùng cặp hoặc có NaN/Inf, sửa lần chạy trước khi ghi kết quả vào bảng so sánh.
+
+## Dữ liệu cảm xúc
+
+Chạy `python -m src.evaluation.sentiment_contract` để dựng thử hai rổ trong bộ nhớ bằng bộ chấm từ khóa. Hàm `build_sentiment` dùng cùng giao diện `build_daily_panel` với Radar. Mỗi dòng đầu ra ứng với **ngày dự báo**. Ví dụ, dự báo 03/03/2025 dùng điểm tin của 28/02/2025. Căn trễ một lần khi tạo tensor, kể cả ngày đầu tiên. Mô hình đọc trực tiếp dòng ngày dự báo.
+
+Khi xuất `sentiment_tensors_v2.pt` trong thư mục tensor từng rổ, kiểm tra bằng `validate_sentiment`. Các trường trong từ điển gồm
+
+| Trường | Kiểu và ý nghĩa |
+|---|---|
+| `cohort`, `provider` | Tên rổ và bộ chấm điểm |
+| `dates`, `tickers` | Danh sách chuỗi theo đúng thứ tự trong `market_tensors.pt` |
+| `source_dates` | Phiên giao dịch ngay trước mỗi ngày mục tiêu, định dạng YYYY-MM-DD |
+| `aspect_names` | EARNINGS, MACRO_POLICY, CORP_GOV, MARKET_SECTOR theo thứ tự |
+| `sentiment` | float32 [T, N, 4], hiện là [1438, 30, 4] |
+| `news_count`, `news_shock`, `dispersion` | float32 [T, N], số tin trực tiếp, mức bất thường và độ phân tán |
+| `has_news` | bool [T, N], đúng khi có ít nhất một tin trực tiếp. Điểm suy từ ngành hoặc quá khứ vẫn có thể khác 0 khi cờ này tắt |
+
+### Bổ sung tin cho Preperiod
+
+Ở commit `7588d80`, Study có tin cho 30/30 mã, Preperiod có 25/30. CI cho phép thiếu lịch sử của HAX, HT1, ITD, MBS và NLG trong Preperiod và báo lỗi khi mất thêm mã. Danh sách thiếu trên toàn kỳ chỉ dùng kiểm tra dữ liệu.
+
+1. Thu thập lịch sử 2020–2025 cho năm mã từ CafeF, bổ sung từ TCBS khi cần. Lưu nguồn, URL, mã, tiêu đề, sapo và thời điểm đăng vào kho riêng của Preperiod.
+2. Chuẩn hóa, loại trùng theo mã–URL và mã–tiêu đề, căn tin theo lịch chung và mốc 14h45. Ghép với 25 mã chung để tạo **đủ 30 mã** tại `data/preperiod/processed/news_aligned.parquet`. Khi chưa có tệp này, kiểm tra dùng phần giao với Study.
+3. Trước khi chạy mô hình đầy đủ, chạy `python -m src.evaluation.sentiment_contract --require-full-coverage`. Lệnh yêu cầu mỗi mã có ít nhất một tin trực tiếp trên các phiên nguồn. Kiểm tra thêm phân bố theo năm và từng tập để phát hiện khoảng trống dài. Những ngày thực sự vắng tin giữ `has_news=False`.
+
+## Mốc so sánh trước tích hợp cảm xúc
+
+QLIKE tại commit `7588d80`, làm tròn sáu chữ số. Mỗi rổ có 6.330 dự báo Validation và 6.360 dự báo Test. Dùng [Study](baseline_metrics.csv), [Preperiod](preperiod/baseline_metrics.csv) và [backtest](portfolio_backtest_metrics.csv) để đối chiếu số đầy đủ. HAR-RV là baseline giá được chọn theo Validation ở cả hai rổ.
+
+| Mô hình | Study Validation | Study Test | Preperiod Validation | Preperiod Test |
+|---|---:|---:|---:|---:|
+| HAR-RV | 0,415613 | 0,563058 | 0,434779 | 0,599630 |
+| GARCH(1,1) | 0,565646 | 0,577855 | 0,564256 | 0,605030 |
+| XGBoost | 0,418278 | 0,563133 | 0,438057 | 0,596747 |
+| GRU | 0,524721 | 0,654265 | 0,551558 | 0,684835 |
+| ST-GAT (Price + Graph) | — | — | — | 0,565409 |
+
+Dấu gạch ngang chỉ số chưa được lưu trong các bảng trên. Đối chứng ST-GAT dùng đồ thị ICB tĩnh (gamma bằng 1). Giữ cùng rổ và tập khóa khi đánh giá phần đóng góp của cảm xúc.
