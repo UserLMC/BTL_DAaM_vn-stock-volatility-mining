@@ -24,6 +24,10 @@ from src.evaluation.portfolio_backtest import SpilloverSTGAT, predict_garch11
 from src.evaluation.protocol import EPS_VOL, score_predictions, split_by_date, validation_rank_key
 from src.models.price_baselines import gru, har_rv, xgboost_price
 
+from src.models.multimodal_st_gat import (
+    FullMultimodalSTGAT, MODEL_NAME, NEWS_DIM, PROVIDER, append_news,
+)
+
 from .storage import LiveRadarStore
 
 try:
@@ -46,8 +50,9 @@ def _mlflow_export_options(model: SpilloverSTGAT) -> dict:
     from mlflow.types import Schema, TensorSpec
 
     nodes = model.stock_bias.shape[1]
+    width = model.temporal_gru.input_size + (NEWS_DIM if isinstance(model, FullMultimodalSTGAT) else 0)
     inputs = {
-        "x_seq": np.zeros((2, nodes, SEQ_LEN, model.temporal_gru.input_size), dtype=np.float32),
+        "x_seq": np.zeros((2, nodes, SEQ_LEN, width), dtype=np.float32),
         "adj": np.stack([np.eye(nodes, dtype=np.float32)] * 2),
         "har_raw": np.zeros((2, nodes, 3), dtype=np.float32),
     }
@@ -110,6 +115,10 @@ def train_st_gat_bundle(
     vol_scale = float(y_all[train][observed].mean().item())
     har_scaled = x_raw[:, :, har_cols] / vol_scale
 
+    price_dim = x_in.shape[-1]
+    multimodal = "news_features" in panel
+    if multimodal:
+        x_in = append_news(x_in, panel["news_features"])
     windows_all = x_in.unfold(0, SEQ_LEN, 1).permute(0, 1, 3, 2)
 
     def _slice_tensors(period: slice):
@@ -120,8 +129,9 @@ def train_st_gat_bundle(
     va_win, va_adj, va_har, _ = _slice_tensors(val)
     te_win, te_adj, te_har, _ = _slice_tensors(test)
 
-    model = SpilloverSTGAT(
-        n_features=x_in.shape[-1],
+    model_cls = FullMultimodalSTGAT if multimodal else SpilloverSTGAT
+    model = model_cls(
+        n_features=price_dim,
         n_nodes=x_raw.shape[1],
         hidden_dim=hidden_dim,
         dropout=dropout,
@@ -182,6 +192,7 @@ def train_st_gat_bundle(
             "har_cols": har_cols,
         },
         "hyperparams": {
+            "news_provider": PROVIDER if multimodal else "none",
             "hidden_dim": hidden_dim,
             "dropout": dropout,
             "lr": lr,
@@ -205,6 +216,9 @@ def predict_with_saved_st_gat(bundle: dict, panel: dict) -> tuple[np.ndarray, np
       - `hist_preds`: (T, N) dự báo cho mọi phiên từ chỉ số SEQ_LEN - 1 đến T - 1
       - `next_pred`: (N,) dự báo biến động cho phiên giao dịch kế tiếp T_next trước giờ mở cửa!
     """
+    for key in ("tickers", "feature_names", "cohort"):
+        if key in bundle and bundle[key] != panel[key]:
+            raise ValueError(f"Checkpoint ST-GAT không khớp {key}.")
     hp = bundle["hyperparams"]
     sc = bundle["scaler"]
     x_raw = panel["X_raw"].float()
@@ -219,14 +233,22 @@ def predict_with_saved_st_gat(bundle: dict, panel: dict) -> tuple[np.ndarray, np
     har_cols = list(sc["har_cols"])
 
     x_in = torch.cat([(x_ext - mean_stk) / std_stk, (x_ext - mean_glb) / std_glb], dim=-1)
+    price_dim = x_in.shape[-1]
+    multimodal = hp.get("news_provider", "none") != "none"
+    if multimodal:
+        if hp["news_provider"] != PROVIDER or "news_next" not in panel or "news_features" not in panel:
+            raise ValueError("Checkpoint đa phương thức cần dữ liệu PhoBERT-ABSA.")
+        news = torch.cat([panel["news_features"], panel["news_next"].unsqueeze(0)])
+        x_in = append_news(x_in, news)
     seq_len = int(hp.get("seq_len", SEQ_LEN))
     windows_ext = x_in.unfold(0, seq_len, 1).permute(0, 1, 3, 2)  # (T + 2 - L, N, L, 2F)
 
     a_ext = torch.cat([panel["A_t"].float(), panel["A_next"].float().unsqueeze(0)], dim=0)
     har_ext = x_ext[:, :, har_cols] / vol_scale
 
-    model = SpilloverSTGAT(
-        n_features=x_in.shape[-1],
+    model_cls = FullMultimodalSTGAT if multimodal else SpilloverSTGAT
+    model = model_cls(
+        n_features=price_dim,
         n_nodes=x_raw.shape[1],
         hidden_dim=int(hp["hidden_dim"]),
         dropout=float(hp["dropout"]),
@@ -385,6 +407,7 @@ class RadarModelRegistry:
 
         # Huấn luyện ứng viên Spillover-ST-GAT
         st_bundle = train_st_gat_bundle(panel, periods)
+        model_name = MODEL_NAME if "news_features" in panel else "ST-GAT (Price + Graph)"
         st_metrics = {
             "val_qlike": st_bundle["val_metrics"]["qlike"],
             "val_rmse": st_bundle["val_metrics"]["rmse"],
@@ -414,14 +437,14 @@ class RadarModelRegistry:
         existing_versions = [
             int(r.get("version", 0))
             for r in self.load_runs_history()
-            if r.get("model_name") == "ST-GAT (Price + Graph)"
+            if r.get("model_name") in ("ST-GAT (Price + Graph)", MODEL_NAME)
         ]
         next_version = (max(existing_versions) + 1) if existing_versions else 1
 
         st_params = {**common_window, **st_bundle["hyperparams"]}
         mlf_st_id = self._log_to_mlflow_if_available(
             run_name=f"ST-GAT_v{next_version}_{batch_id}",
-            model_family="SpilloverSTGAT",
+            model_family=type(st_bundle["model"]).__name__,
             params=st_params,
             metrics=st_metrics,
             tags={"role": "candidate", "alias": "champion" if should_promote else "challenger", "batch_id": batch_id},
@@ -435,7 +458,7 @@ class RadarModelRegistry:
             "mlflow_synced": mlf_st_id is not None,
             "created_at": now_iso,
             "batch_id": batch_id,
-            "model_name": "ST-GAT (Price + Graph)",
+            "model_name": model_name,
             "version": next_version,
             "role": "candidate",
             "alias": "@champion" if should_promote else "@challenger",
@@ -465,11 +488,13 @@ class RadarModelRegistry:
                     "scaler": st_bundle["scaler"],
                     "hyperparams": st_bundle["hyperparams"],
                     "tickers": panel["tickers"],
+                    "cohort": panel["cohort"],
+                    "feature_names": panel["feature_names"],
                 },
                 self.champion_dir / "checkpoint.pt",
             )
             champ_meta = {
-                "model_name": "ST-GAT (Price + Graph)",
+                "model_name": model_name,
                 "registry_name": self.store.config.mlflow_model_name,
                 "version": f"v{next_version}",
                 "alias": "@champion",

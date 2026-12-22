@@ -15,6 +15,8 @@ from src.spillover_graph.build_spillover_graph import (
 )
 from src.spillover_graph.graph_refinement import blend_static_dynamic_graph, topk_sparsify
 
+from src.models.multimodal_st_gat import news_features
+from .plugins import SCORE_COLUMNS, get_sentiment_plugin
 from .calendar import next_business_date
 from .storage import LiveRadarStore
 
@@ -130,7 +132,25 @@ def build_live_panel_and_next_step(
         a_static_norm, a_sparse_next, gamma=gamma_contagion_view, normalize=True
     )
 
+    plugin = get_sentiment_plugin()
+    news = store.load_news()
+    if plugin.is_phobert and not news.empty:
+        missing = news.reindex(columns=SCORE_COLUMNS).isna().any(axis=1)
+        if missing.any():
+            updated = plugin.annotate_news_frame(news.loc[missing])
+            news = pd.concat([news.loc[~missing], updated]).sort_index()
+    daily = plugin.build_daily_panel(news, all_dates, tickers, sectors)
+    # The final closed session supplies the next forecast. Never use target-day news.
+    aligned = {k: daily[k][w_size - 1:] for k in
+               ("sentiment", "news_count", "news_shock", "dispersion")}
+    extra = {}
+    if plugin.is_phobert:
+        features = news_features(aligned)
+        extra = {"news_features": features[:-1], "news_next": features[-1]}
+
     return {
+        **extra,
+        "sent_panel": aligned,
         "X_raw": torch.tensor(x_raw, dtype=torch.float32),
         "X_next_raw": torch.tensor(x_next_raw, dtype=torch.float32),
         "y": torch.tensor(y_vol, dtype=torch.float32),

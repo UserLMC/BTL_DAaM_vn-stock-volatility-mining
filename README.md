@@ -20,6 +20,15 @@ CI chạy khi mở, mở lại, cập nhật PR và khi push vào `main`. Test R
 
 Hai rổ có lịch sử tin riêng và tensor cảm xúc đã căn trễ một phiên. Xem [dữ liệu, nhãn, kết quả và cách chạy](reports/absa.md). Bộ test đọc được các tensor đã xuất mà không cần tải PhoBERT.
 
+## ST-GAT đa phương thức
+
+Dùng tensor PhoBERT đã xuất để huấn luyện lại cặp mô hình có và không có tin trên từng rổ. Hai lệnh này chạy riêng sau khi có đủ tensor giá, đồ thị và cảm xúc. Xem [kết quả, checkpoint và cách kiểm tra Radar](reports/multimodal.md).
+
+```bash
+STOCK_COHORT=study python -m src.evaluation.multimodal
+STOCK_COHORT=preperiod python -m src.evaluation.multimodal
+```
+
 ## Chạy lại từ dữ liệu đã lưu
 
 Dùng Python 3.11 từ thư mục gốc. Trên máy đã cấu hình Conda có thể dùng `conda activate dev_env` trước khi chạy.

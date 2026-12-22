@@ -301,6 +301,15 @@ class IngestionAndApiIntegrationTests(unittest.TestCase):
                     self.assertEqual(r_health.status_code, 200)
                     self.assertEqual(r_health.json()["last_closed_date"], "2026-01-05")
 
+                    plugins = r_health.json()["plugins"]
+                    self.assertEqual(plugins["tv3_forecaster"]["multimodal_ready"],
+                                     plugins["tv1_sentiment"]["phobert_ready"])
+                    state = svc._get_or_compute_state()
+                    # Tin sau giờ đóng cửa 05/01 thuộc phiên 06/01 và chưa được dùng.
+                    for ticker, expected in (("MBB", 0), ("FPT", 1)):
+                        idx = state["panel"]["tickers"].index(ticker)
+                        self.assertEqual(state["sent_panel"]["news_count"][-1, idx], expected)
+
                     r_radar = client.get("/api/v1/radar/latest")
                     self.assertEqual(r_radar.status_code, 200)
                     self.assertEqual(len(r_radar.json()["forecasts"]), 30)

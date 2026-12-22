@@ -1,6 +1,6 @@
 # VN Stock Risk & Contagion Radar (`src/radar/` & `dashboard/web/`)
 
-Tầng công nghiệp hóa (**Production MLOps & Quant Layer**) chuyển đổi pipeline nghiên cứu dự báo biến động & đồ thị lan truyền liên ngành thành hệ thống vận hành tự động hằng ngày, hoàn toàn **không sửa đè dữ liệu nghiên cứu gốc** (`data/reference`, `data/processed`, `data/preperiod`) và sẵn sàng tích hợp plug-in từ **TV1 (PhoBERT-ABSA)** và **TV3 (Full Multimodal ST-GAT)**.
+Tầng công nghiệp hóa (**Production MLOps & Quant Layer**) chuyển đổi pipeline nghiên cứu dự báo biến động & đồ thị lan truyền liên ngành thành hệ thống vận hành tự động hằng ngày, hoàn toàn **không sửa đè dữ liệu nghiên cứu gốc** (`data/reference`, `data/processed`, `data/preperiod`) và hỗ trợ **PhoBERT-ABSA** cùng **Full Multimodal ST-GAT**.
 
 ---
 
@@ -38,7 +38,8 @@ python -m src.radar.cli status        # Kiểm tra sức khỏe hệ thống, DB
 
 ## Chấm cảm xúc
 
-Xem [cách cài đặt PhoBERT](../../reports/absa.md) trước khi khởi động Radar. `RADAR_SENTIMENT=phobert` yêu cầu checkpoint và thư viện NLP. `keyword` dùng từ khóa. Mặc định `auto` chọn PhoBERT khi đã có đủ tệp và thư viện trên máy. Docker mặc định dùng bộ từ khóa. Xem `active_provider` trên trang giám sát. Trạng thái tensor nghiên cứu được hiển thị riêng. Dự báo biến động hiện vẫn dùng giá và đồ thị.
+Xem [cách cài đặt PhoBERT](../../reports/absa.md) trước khi khởi động Radar. `RADAR_SENTIMENT=phobert` yêu cầu checkpoint và thư viện NLP. `keyword` dùng từ khóa. Mặc định `auto` chọn PhoBERT khi đã có đủ tệp và thư viện trên máy. Docker mặc định dùng bộ từ khóa. Xem `active_provider` trên trang giám sát. Trạng thái tensor nghiên cứu được hiển thị riêng.
+Khi huấn luyện với PhoBERT, Radar đưa tin của phiên đã đóng vào dự báo phiên kế tiếp. Chế độ từ khóa giữ ST-GAT giá và đồ thị. Trang giám sát đọc loại mô hình từ checkpoint đang phục vụ. Kho có sẵn vẫn giữ mô hình cũ đến khi ứng viên được thăng hạng. Dùng `RADAR_SENTIMENT=phobert python -m src.radar.cli retrain` để đánh giá ứng viên. Nếu checkpoint đang dùng yêu cầu PhoBERT, cần duy trì bộ chấm này khi khởi động lại. Xem [đánh giá hai rổ](../../reports/multimodal.md).
 
 ## Lịch giao dịch
 

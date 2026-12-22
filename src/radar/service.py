@@ -15,7 +15,7 @@ from .mlflow_registry import (
     compute_pointwise_qlike,
     predict_with_saved_st_gat,
 )
-from .plugins import ASPECT_NAMES, SCORE_COLUMNS, get_plugin_status, get_sentiment_plugin
+from .plugins import ASPECT_NAMES, get_plugin_status
 from .quant_engine import (
     compute_capped_inverse_variance_weights,
     run_paper_trading_ledger,
@@ -74,19 +74,6 @@ class RadarService:
         hist_preds, next_pred = predict_with_saved_st_gat(bundle, panel)
         spill_latest = compute_spillover_analytics(panel, target_date=panel["next_trading_date"])
 
-        news_df = self.store.load_news()
-        sent_plugin = get_sentiment_plugin()
-        if sent_plugin.is_phobert and not news_df.empty:
-            # Kho Live cũ có thể chỉ lưu điểm từ khóa cho một phần lịch sử.
-            missing = news_df.reindex(columns=SCORE_COLUMNS).isna().any(axis=1)
-            if missing.any():
-                updated = sent_plugin.annotate_news_frame(news_df.loc[missing])
-                news_df = pd.concat([news_df.loc[~missing], updated]).sort_index()
-        ext_dates = panel["dates"] + [panel["next_trading_date"]]
-        sent_panel = sent_plugin.build_daily_panel(
-            news_df, ext_dates, panel["tickers"], panel["sectors"]
-        )
-
         # Nạp cache dự báo Baselines (nếu trục ngày dài hơn do mới sync live, tự fit nhanh HAR-RV cho phần mở rộng)
         baselines: dict[str, np.ndarray] = {}
         if self.registry.baselines_cache_path.exists():
@@ -115,7 +102,7 @@ class RadarService:
             "next_pred": next_pred,
             "baselines": baselines,
             "spill_latest": spill_latest,
-            "sent_panel": sent_panel,
+            "sent_panel": panel["sent_panel"],
         }
         self._cache_signature = sig
         return self._cached_state
@@ -155,7 +142,7 @@ class RadarService:
                         "target_date": dates[ti],
                         "ticker": tk,
                         "sector": sectors[ni],
-                        "model_name": "ST-GAT (Price + Graph)",
+                        "model_name": state["champion_meta"]["model_name"],
                         "model_version": champ_ver,
                         "pred_vol": round(pv, 6),
                         "realized_vol": round(rv, 6),
@@ -185,7 +172,7 @@ class RadarService:
                     "target_date": next_date,
                     "ticker": tk,
                     "sector": sectors[ni],
-                    "model_name": "ST-GAT (Price + Graph)",
+                    "model_name": state["champion_meta"]["model_name"],
                     "model_version": champ_ver,
                     "pred_vol": round(pv, 6),
                     "realized_vol": None,
@@ -262,7 +249,7 @@ class RadarService:
                 "experiment": self.config.mlflow_experiment,
                 "champion": state["champion_meta"],
             },
-            "plugins": get_plugin_status(self.store.live_dir),
+            "plugins": get_plugin_status(state["champion_meta"]),
         }
 
     def get_pre_market_radar(self) -> dict:
@@ -689,7 +676,7 @@ class RadarService:
             },
             "champion": state["champion_meta"],
             "mlflow_runs": list(reversed(self.registry.load_runs_history()[-20:])),
-            "plugins": get_plugin_status(self.store.live_dir),
+            "plugins": get_plugin_status(state["champion_meta"]),
             "audit_events": self.store.get_audit_events(limit=60),
             "research_evidence": research_evidence,
             "artifacts_preserved": {

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 import re
 import unicodedata
 
@@ -196,15 +195,13 @@ def get_sentiment_plugin():
     return get_production_absa_plugin()
 
 
-def get_plugin_status(live_dir: Path | None = None) -> dict:
+def get_plugin_status(champion: dict | None = None) -> dict:
     """Báo cáo trạng thái sẵn sàng của các ổ cắm tích hợp TV1 & TV3 cho API/Dashboard."""
     sentiment_plugin = get_sentiment_plugin()
     tv1_tensor = (PROJECT_ROOT / "data/tensors/sentiment_tensors_v2.pt").exists() or (
         PROJECT_ROOT / "data/tensors/sentiment_tensors.pt"
     ).exists()
-    tv3_multimodal = (PROJECT_ROOT / "src/models/multimodal_st_gat.py").exists() or (
-        live_dir is not None and (live_dir / "plugins/tv3_multimodal_preds.csv").exists()
-    )
+    tv3_multimodal = (champion or {}).get("hyperparams", {}).get("news_provider") == "phobert_absa_v2"
     return {
         "tv1_sentiment": {
             "active_provider": sentiment_plugin.plugin_name,
