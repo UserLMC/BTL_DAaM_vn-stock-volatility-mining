@@ -627,9 +627,9 @@ async function loadMlopsTab() {
   const adf = m.research_evidence?.adf_arch_summary;
   document.getElementById("plugins-panel").innerHTML = `
     <div class="plugin-card">
-      <h4>TV1 Plug-in — NLP &amp; Aspect Sentiment (ABSA)</h4>
+      <h4>Cảm xúc theo khía cạnh (ABSA)</h4>
       <p class="hint">Provider đang chạy: <strong>${p.tv1_sentiment.active_provider}</strong> &bull; Trạng thái: <span class="pill pill-ok">${p.tv1_sentiment.status}</span></p>
-      <p class="micro-hint">Ổ cắm chờ nâng cấp PhoBERT: <code>${p.tv1_sentiment.interface}</code></p>
+      <p class="micro-hint">${p.tv1_sentiment.phobert_ready ? "PhoBERT đang chấm tin mới." : "Đang chấm tin bằng từ khóa."} Tensor nghiên cứu: ${p.tv1_sentiment.research_tensor_available ? "đã có" : "chưa có"}.</p>
     </div>
     <div class="plugin-card">
       <h4>TV2 Core — Market Data &amp; Diebold–Yilmaz Spillover Graph</h4>

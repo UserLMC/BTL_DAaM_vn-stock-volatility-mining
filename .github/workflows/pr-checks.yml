@@ -42,6 +42,6 @@ jobs:
         run: |
           STOCK_COHORT=study python -m src.evaluation.validate_week1_data
           STOCK_COHORT=preperiod python -m src.evaluation.validate_week1_data
-          python -m src.evaluation.sentiment_contract
+          python -m src.evaluation.sentiment_contract --require-full-coverage
       - name: Run regression tests on both cohorts
         run: python -m unittest discover -s tests -v

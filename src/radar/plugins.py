@@ -1,17 +1,7 @@
-"""Ổ cắm tích hợp (Plug-in Interfaces) cho TV1 (PhoBERT-ABSA) và TV3 (Full Multimodal ST-GAT).
-
-Thiết kế này đảm bảo:
-1. Ngay bây giờ hệ thống hoạt động đầy đủ end-to-end với bộ chấm cảm xúc khía cạnh v1
-   (từ điển khía cạnh + từ vựng cực tính tài chính tiếng Việt + phân rã mũ lambda=0.5)
-   và mô hình dự báo biến động `Spillover-ST-GAT`.
-2. Khi TV1 hoàn thành `src/sentiment_absa/` (PhoBERT-ABSA) hoặc xuất `sentiment_tensors_v2.pt`,
-   và khi TV3 hoàn thành `FullMultimodalSTGAT`, hệ thống tự động nhận diện và nâng cấp
-   mà không cần sửa API hay Dashboard.
-"""
+"""Bộ chấm cảm xúc và trạng thái tích hợp mô hình của Radar."""
 
 from __future__ import annotations
 
-import importlib.util
 import json
 from pathlib import Path
 import re
@@ -23,6 +13,7 @@ import pandas as pd
 from .config import PROJECT_ROOT
 
 ASPECT_NAMES = ("EARNINGS", "MACRO_POLICY", "CORP_GOV", "MARKET_SECTOR")
+SCORE_COLUMNS = [f"score_{aspect}" for aspect in ASPECT_NAMES]
 
 POSITIVE_TERMS = (
     "tăng trưởng", "vượt kế hoạch", "lãi kỷ lục", "lãi ròng tăng", "lãi lớn",
@@ -136,7 +127,9 @@ class KeywordAspectSentimentV1:
             }
 
         df = news_df.copy()
-        if "aspect" not in df.columns or "sentiment_score" not in df.columns:
+        if self.is_phobert and (not set(SCORE_COLUMNS).issubset(df) or df[SCORE_COLUMNS].isna().any().any()):
+            df = self.annotate_news_frame(df)
+        elif "aspect" not in df.columns or "sentiment_score" not in df.columns:
             df = self.annotate_news_frame(df)
         df["trading_date_str"] = df["trading_date"].astype(str).str.slice(0, 10)
         df = df[df["trading_date_str"].isin(set(dates)) & df["ticker"].isin(set(tickers))]
@@ -151,9 +144,12 @@ class KeywordAspectSentimentV1:
                 ti, ni = date_idx[d_str], ticker_idx[tk]
                 counts[ti, ni] = float(len(grp))
                 dispersion[ti, ni] = float(grp["sentiment_score"].std(ddof=0) or 0.0)
-                for asp, sub in grp.groupby("aspect"):
-                    if asp in aspect_idx:
-                        panel[ti, ni, aspect_idx[asp]] = float(sub["sentiment_score"].mean())
+                if self.is_phobert:
+                    panel[ti, ni] = grp[SCORE_COLUMNS].to_numpy().mean(axis=0)
+                else:
+                    for asp, sub in grp.groupby("aspect"):
+                        if asp in aspect_idx:
+                            panel[ti, ni, aspect_idx[asp]] = float(sub["sentiment_score"].mean())
 
         # Hierarchical fallback theo ngành + phân rã mũ lambda = 0.5 theo đặc tả TV1
         sector_members: dict[str, list[int]] = {}
@@ -196,16 +192,8 @@ class KeywordAspectSentimentV1:
 
 
 def get_sentiment_plugin():
-    """Tự động phát hiện module PhoBERT-ABSA của TV1 nếu đã bàn giao, ngược lại dùng bản v1."""
-    tv1_spec = importlib.util.find_spec("src.sentiment_absa")
-    if tv1_spec is not None:
-        try:
-            module = importlib.import_module("src.sentiment_absa")
-            if hasattr(module, "get_production_absa_plugin"):
-                return module.get_production_absa_plugin()
-        except Exception:
-            pass
-    return KeywordAspectSentimentV1()
+    from src.sentiment_absa import get_production_absa_plugin
+    return get_production_absa_plugin()
 
 
 def get_plugin_status(live_dir: Path | None = None) -> dict:
@@ -220,7 +208,8 @@ def get_plugin_status(live_dir: Path | None = None) -> dict:
     return {
         "tv1_sentiment": {
             "active_provider": sentiment_plugin.plugin_name,
-            "phobert_ready": bool(sentiment_plugin.is_phobert or tv1_tensor),
+            "phobert_ready": sentiment_plugin.is_phobert,
+            "research_tensor_available": tv1_tensor,
             "interface": "src.sentiment_absa.get_production_absa_plugin() | data/tensors/sentiment_tensors_v2.pt",
             "status": "upgraded" if sentiment_plugin.is_phobert else "active_v1_fallback",
         },

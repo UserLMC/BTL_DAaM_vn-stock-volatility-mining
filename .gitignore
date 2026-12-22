@@ -6,4 +6,6 @@ TV2_tu_du_lieu_den_do_thi.ipynb
 .ipynb_checkpoints/
 /data/live/
 /mlruns/
+/data/absa/backbone/
+/data/absa/cache/
 

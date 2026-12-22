@@ -10,11 +10,15 @@ python -m pip install -r requirements-test.txt
 python -m pip check
 STOCK_COHORT=study python -m src.evaluation.validate_week1_data
 STOCK_COHORT=preperiod python -m src.evaluation.validate_week1_data
-python -m src.evaluation.sentiment_contract
+python -m src.evaluation.sentiment_contract --require-full-coverage
 python -m unittest discover -s tests -v
 ```
 
 CI chạy khi mở, mở lại, cập nhật PR và khi push vào `main`. Test Radar dùng dữ liệu mô phỏng trong thư mục tạm. Xem [mốc so sánh và quy ước cảm xúc](reports/evaluation_protocol.md#dữ-liệu-cảm-xúc) và [lịch Radar](src/radar/README.md#lịch-giao-dịch).
+
+## PhoBERT-ABSA và tin tức hai rổ
+
+Hai rổ có lịch sử tin riêng và tensor cảm xúc đã căn trễ một phiên. Xem [dữ liệu, nhãn, kết quả và cách chạy](reports/absa.md). Bộ test đọc được các tensor đã xuất mà không cần tải PhoBERT.
 
 ## Chạy lại từ dữ liệu đã lưu
 

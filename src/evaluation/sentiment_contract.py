@@ -82,11 +82,9 @@ def main():
         if market["cohort"] != cohort:
             raise ValueError(f"Sai rổ trong {folder}/tensors/market_tensors.pt")
         calendar = pd.read_csv(folder / "processed/trading_calendar.csv").trading_date.tolist()
-        news = study_news
-        if cohort == "preperiod":
-            aligned = folder / "processed/news_aligned.parquet"
-            if aligned.exists():
-                news = pd.read_parquet(aligned)
+        news = study_news if cohort == "study" else pd.read_parquet(folder / "processed/news_aligned.parquet")
+        if set(news.ticker) != set(market["tickers"]) or news.duplicated(["ticker", "url"]).any():
+            raise ValueError(f"{cohort}: sai mã hoặc trùng khóa tin.")
         bundle = build_sentiment(news, market, calendar, KeywordAspectSentimentV1())
         missing = [ticker for ticker, seen in zip(market["tickers"], bundle["has_news"].any(dim=0))
                    if not seen]
@@ -94,9 +92,13 @@ def main():
               f"{int(bundle['news_count'].sum())} tin đầu vào, thiếu lịch sử: {missing}")
         if missing:
             gaps.append(f"{cohort}: {', '.join(missing)}")
-        allowed = {"HAX", "HT1", "ITD", "MBS", "NLG"} if cohort == "preperiod" else set()
-        if set(missing) - allowed:
-            raise ValueError(f"{cohort} mất độ phủ tin: {sorted(set(missing) - allowed)}")
+        saved_path = folder / "tensors/sentiment_tensors_v2.pt"
+        if saved_path.exists() or args.require_full_coverage:
+            saved = torch.load(saved_path, weights_only=True, map_location="cpu")
+            validate_sentiment(saved, market, calendar)
+            if (saved["provider"] != "phobert_absa_v2"
+                    or not torch.equal(saved["news_count"], bundle["news_count"])):
+                raise ValueError(f"{cohort}: tensor PhoBERT lệch nguồn tin.")
     if gaps and args.require_full_coverage:
         raise SystemExit("Thiếu tin trực tiếp cho " + " / ".join(gaps))
 

@@ -27,7 +27,7 @@ from src.data_collection.align_and_eda import align_to_trading_day, parse_publis
 from src.data_collection.reconcile import invalid_ohlc
 
 from .calendar import is_trading_day, next_business_date
-from .plugins import get_sentiment_plugin, normalize_vi_text
+from .plugins import SCORE_COLUMNS, get_sentiment_plugin, normalize_vi_text
 from .storage import LiveRadarStore, atomic_write_parquet
 
 ICT = timezone(timedelta(hours=7))
@@ -601,11 +601,12 @@ def sync_news_incremental(
     else:
         eff_pages = max(int(max_pages_per_ticker), 1)
 
-    known_urls = set(existing_news["url"].dropna().astype(str).tolist())
+    known_by_ticker = {tk: set(group.url.dropna()) for tk, group in existing_news.groupby("ticker")}
     sector_map = dict(zip(tickers_df["ticker"].str.upper(), tickers_df["sector"]))
 
     collected: list[dict] = []
     for tk in tickers_df["ticker"].str.upper().tolist():
+        known_urls = known_by_ticker.get(tk, set())
         if custom_scraper is not None:
             collected.extend(custom_scraper(tk, known_urls))
         else:
@@ -623,8 +624,9 @@ def sync_news_incremental(
 
     new_df = pd.DataFrame(collected)
     new_df["ticker"] = new_df["ticker"].str.upper()
-    new_df = new_df.drop_duplicates(subset=["url"]).drop_duplicates(subset=["ticker", "title"])
-    new_df = new_df[~new_df["url"].isin(known_urls)].copy()
+    new_df = new_df.drop_duplicates(subset=["ticker", "url"]).drop_duplicates(subset=["ticker", "title"])
+    known = pd.MultiIndex.from_frame(existing_news[["ticker", "url"]])
+    new_df = new_df[~pd.MultiIndex.from_frame(new_df[["ticker", "url"]]).isin(known)].copy()
     if new_df.empty:
         return {"status": "up_to_date", "new_articles": 0, "total_articles": len(existing_news)}
 
@@ -650,10 +652,12 @@ def sync_news_incremental(
         "ticker", "sector", "source", "title", "sapo", "url",
         "published_at", "ingested_at", "trading_date", "aspect", "sentiment_score",
     ]
+    if plugin.is_phobert:
+        keep_cols.extend(SCORE_COLUMNS)
     new_df = new_df[keep_cols]
     merged = (
         pd.concat([existing_news, new_df], ignore_index=True)
-        .drop_duplicates(subset=["url"])
+        .drop_duplicates(subset=["ticker", "url"])
         .drop_duplicates(subset=["ticker", "title"])
         .reset_index(drop=True)
     )

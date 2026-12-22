@@ -18,7 +18,7 @@ import pandas as pd
 from src.data_collection.align_and_eda import align_to_trading_day, parse_published_time
 
 from .config import PROJECT_ROOT, RadarConfig, get_radar_config
-from .plugins import get_sentiment_plugin
+from .plugins import SCORE_COLUMNS, get_sentiment_plugin
 
 try:
     import duckdb  # type: ignore
@@ -195,8 +195,10 @@ class LiveRadarStore:
         atomic_write_parquet(vni_df, self.vnindex_path)
         tickers_merged.to_csv(self.tickers_path, index=False)
 
-        # Khởi tạo kho tin tức live từ news_cleaned.parquet (căn phiên + gán khía cạnh cho các mã trong rổ live)
-        news_src = PROJECT_ROOT / "data/processed/news_cleaned.parquet"
+        # Ưu tiên lịch sử đúng rổ, kể cả các mã chỉ có trong Preperiod.
+        news_src = src_dir / "news_aligned.parquet"
+        if not news_src.exists():
+            news_src = PROJECT_ROOT / "data/processed/news_cleaned.parquet"
         news_count = 0
         if news_src.exists():
             raw_news = pd.read_parquet(news_src)
@@ -228,7 +230,9 @@ class LiveRadarStore:
             for c in keep_cols:
                 if c not in annotated.columns:
                     annotated[c] = ""
-            annotated = annotated[keep_cols].drop_duplicates(subset=["url"]).reset_index(drop=True)
+            if plugin.is_phobert:
+                keep_cols.extend(SCORE_COLUMNS)
+            annotated = annotated[keep_cols].drop_duplicates(subset=["ticker", "url"]).reset_index(drop=True)
             atomic_write_parquet(annotated, self.news_path)
             news_count = len(annotated)
         else:

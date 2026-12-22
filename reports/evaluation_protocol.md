@@ -67,11 +67,7 @@ Khi xuất `sentiment_tensors_v2.pt` trong thư mục tensor từng rổ, kiểm
 
 ### Bổ sung tin cho Preperiod
 
-Ở commit `7588d80`, Study có tin cho 30/30 mã, Preperiod có 25/30. CI cho phép thiếu lịch sử của HAX, HT1, ITD, MBS và NLG trong Preperiod và báo lỗi khi mất thêm mã. Danh sách thiếu trên toàn kỳ chỉ dùng kiểm tra dữ liệu.
-
-1. Thu thập lịch sử 2020–2025 cho năm mã từ CafeF, bổ sung từ TCBS khi cần. Lưu nguồn, URL, mã, tiêu đề, sapo và thời điểm đăng vào kho riêng của Preperiod.
-2. Chuẩn hóa, loại trùng theo mã–URL và mã–tiêu đề, căn tin theo lịch chung và mốc 14h45. Ghép với 25 mã chung để tạo **đủ 30 mã** tại `data/preperiod/processed/news_aligned.parquet`. Khi chưa có tệp này, kiểm tra dùng phần giao với Study.
-3. Trước khi chạy mô hình đầy đủ, chạy `python -m src.evaluation.sentiment_contract --require-full-coverage`. Lệnh yêu cầu mỗi mã có ít nhất một tin trực tiếp trên các phiên nguồn. Kiểm tra thêm phân bố theo năm và từng tập để phát hiện khoảng trống dài. Những ngày thực sự vắng tin giữ `has_news=False`.
+Preperiod dùng `data/preperiod/processed/news_aligned.parquet` với 25 mã chung và lịch sử CafeF của HAX, HT1, ITD, MBS, NLG. Xem [báo cáo ABSA](absa.md). CI chạy `python -m src.evaluation.sentiment_contract --require-full-coverage` để kiểm tra dữ liệu và số tin theo từng cặp ngày–mã trong cả hai tensor PhoBERT. Những ngày vắng tin giữ `has_news=False`.
 
 ## Mốc so sánh trước tích hợp cảm xúc
 

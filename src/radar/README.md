@@ -36,6 +36,10 @@ python -m src.radar.cli status        # Kiểm tra sức khỏe hệ thống, DB
 
 ---
 
+## Chấm cảm xúc
+
+Xem [cách cài đặt PhoBERT](../../reports/absa.md) trước khi khởi động Radar. `RADAR_SENTIMENT=phobert` yêu cầu checkpoint và thư viện NLP. `keyword` dùng từ khóa. Mặc định `auto` chọn PhoBERT khi đã có đủ tệp và thư viện trên máy. Docker mặc định dùng bộ từ khóa. Xem `active_provider` trên trang giám sát. Trạng thái tensor nghiên cứu được hiển thị riêng. Dự báo biến động hiện vẫn dùng giá và đồ thị.
+
 ## Lịch giao dịch
 
 Radar dùng [lịch tham chiếu](../../data/tv2_calendar/trading_calendar.csv) cho 2020–2025. Các phiên tiếp theo dùng ngày trong tuần và bảng nghỉ trong [calendar.py](calendar.py), áp dụng cho dự báo, căn tin, lọc giá mới, ngày được bán và lịch chạy tự động. Vẫn có thể đồng bộ thủ công vào ngày nghỉ. Khi sang năm chưa có lịch, Radar cảnh báo và tạm dùng thứ Hai đến thứ Sáu.

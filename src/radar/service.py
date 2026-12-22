@@ -15,7 +15,7 @@ from .mlflow_registry import (
     compute_pointwise_qlike,
     predict_with_saved_st_gat,
 )
-from .plugins import ASPECT_NAMES, get_plugin_status, get_sentiment_plugin
+from .plugins import ASPECT_NAMES, SCORE_COLUMNS, get_plugin_status, get_sentiment_plugin
 from .quant_engine import (
     compute_capped_inverse_variance_weights,
     run_paper_trading_ledger,
@@ -76,6 +76,12 @@ class RadarService:
 
         news_df = self.store.load_news()
         sent_plugin = get_sentiment_plugin()
+        if sent_plugin.is_phobert and not news_df.empty:
+            # Kho Live cũ có thể chỉ lưu điểm từ khóa cho một phần lịch sử.
+            missing = news_df.reindex(columns=SCORE_COLUMNS).isna().any(axis=1)
+            if missing.any():
+                updated = sent_plugin.annotate_news_frame(news_df.loc[missing])
+                news_df = pd.concat([news_df.loc[~missing], updated]).sort_index()
         ext_dates = panel["dates"] + [panel["next_trading_date"]]
         sent_panel = sent_plugin.build_daily_panel(
             news_df, ext_dates, panel["tickers"], panel["sectors"]

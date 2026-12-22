@@ -4,5 +4,7 @@ __pycache__/
 .build-*/
 .ipynb_checkpoints/
 data/live/
+data/absa/cache/
+data/absa/backbone/
 mlruns/
 *.pdf
