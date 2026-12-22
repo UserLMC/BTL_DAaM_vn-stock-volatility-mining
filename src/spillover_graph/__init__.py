@@ -1,4 +1,4 @@
-"""Module xây dựng đặc trưng thị trường và đồ thị lan truyền biến động liên ngành (TV2)."""
+"""Module xây dựng đặc trưng thị trường và đồ thị lan truyền biến động liên ngành."""
 
 from importlib import import_module
 

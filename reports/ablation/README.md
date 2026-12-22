@@ -28,7 +28,7 @@ QLIKE trung bình ba seed, càng thấp càng tốt. In đậm cấu hình đư�
 
 **Vì sao tác động trung bình nhỏ?** Với tin trực tiếp, QLIKE giảm 0,001231 trên 1.883 cặp ngày–mã Study và 0,002357 trên 1.858 cặp Preperiod. Trên phần còn lại, QLIKE tăng lần lượt 0,000790 và 0,000588. Hai nhóm có tác động trái chiều. Điểm suy giảm từ quá khứ và ngành vẫn tồn tại khi không có tin trực tiếp. Cần thử riêng cơ chế này trên dữ liệu mới trước khi quy nguyên nhân cho nó.
 
-**Cảm xúc và cổng kết hợp.** Khi chỉ thêm bốn điểm cảm xúc vào ICB, QLIKE Test tăng nhẹ ở cả hai rổ. Trên Preperiod, chỉ dùng lượng tin đạt 0,569799 so với 0,570015 khi dùng đủ tin. Cổng học được giúp giảm QLIKE trung bình so với cộng trực tiếp ở cả hai rổ, nhưng khác biệt chưa đạt ý nghĩa thống kê. Chất lượng [nhãn ABSA](../absa.md) và số seed còn hạn chế.
+**Cảm xúc và cổng kết hợp.** Khi chỉ thêm bốn điểm cảm xúc vào ICB, QLIKE Test tăng nhẹ ở cả hai rổ. Trên Preperiod, chỉ dùng lượng tin đạt 0,569799 so với 0,570015 khi dùng đủ tin. Cổng học được giúp giảm QLIKE trung bình so với cộng trực tiếp ở cả hai rổ, nhưng khác biệt chưa đạt ý nghĩa thống kê. Chất lượng [nhãn ABSA](../absa/README.md) và số seed còn hạn chế.
 
 ![QLIKE từng seed](seeds.png)
 
@@ -52,7 +52,7 @@ Cả chín cấu hình đều nhận giá và dùng cùng kiến trúc GRU, GAT,
 
 Kênh thứ tám ngoài bốn điểm và ba biến lượng tin là độ phân tán của điểm cảm xúc. Vì thế, `full − volume` đo lợi ích bổ sung của cả cảm xúc và độ phân tán. Dùng `sentiment − static` để xem riêng bốn điểm cảm xúc. Giá trị 0 và cơ chế suy giảm điểm theo thời gian vẫn có thể phản ánh việc có tin. Đây là so sánh dự báo, không suy ra quan hệ nhân quả.
 
-Đồ thị động lấy từ `A_spillover_sparse` của từng rổ, cửa sổ 30 phiên, Top-3, có cạnh tự nối. Đây là thiết lập lưu cùng tensor v2. Khi gamma bằng 1, thứ hạng các cửa sổ và Top-k đồng hạng nên chưa thể kết luận đây là cấu hình tốt nhất cho nhánh động. Tỷ lệ 50/50 được cố định trước khi chấm. Dữ liệu giá và đồ thị kết thúc ở phiên trước. [Tensor PhoBERT](../absa.md) đã dịch trễ một phiên, được đọc trực tiếp.
+Đồ thị động lấy từ `A_spillover_sparse` của từng rổ, cửa sổ 30 phiên, Top-3, có cạnh tự nối. Đây là thiết lập lưu cùng tensor v2. Khi gamma bằng 1, thứ hạng các cửa sổ và Top-k đồng hạng nên chưa thể kết luận đây là cấu hình tốt nhất cho nhánh động. Tỷ lệ 50/50 được cố định trước khi chấm. Dữ liệu giá và đồ thị kết thúc ở phiên trước. [Tensor PhoBERT](../absa/README.md) đã dịch trễ một phiên, được đọc trực tiếp.
 
 ## Cách đọc số liệu
 

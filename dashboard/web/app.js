@@ -730,12 +730,12 @@ async function loadMlopsTab() {
   document.getElementById("plugins-panel").innerHTML = `
     <div class="plugin-card">
       <h4>Cảm xúc theo khía cạnh (ABSA)</h4>
-      <p class="hint">Đang dùng: <strong>${p.tv1_sentiment.active_provider}</strong> &bull; Trạng thái: <span class="pill pill-ok">${p.tv1_sentiment.status}</span></p>
-      <p class="micro-hint">${p.tv1_sentiment.phobert_ready ? "PhoBERT đang chấm tin mới." : "Đang chấm tin bằng từ khóa."} Tensor nghiên cứu: ${p.tv1_sentiment.research_tensor_available ? "đã có" : "chưa có"}.</p>
+      <p class="hint">Đang dùng: <strong>${p.sentiment.active_provider}</strong> &bull; Trạng thái: <span class="pill pill-ok">${p.sentiment.status}</span></p>
+      <p class="micro-hint">${p.sentiment.phobert_ready ? "PhoBERT đang chấm tin mới." : "Đang chấm tin bằng từ khóa."} Tensor nghiên cứu: ${p.sentiment.research_tensor_available ? "đã có" : "chưa có"}.</p>
     </div>
     <div class="plugin-card">
       <h4>Đồ thị lan truyền Diebold–Yilmaz</h4>
-      <p class="hint">Đang dùng: <strong>${p.tv2_spillover_graph.active_provider}</strong> &bull; Trạng thái: <span class="pill pill-ok">${p.tv2_spillover_graph.status}</span></p>
+      <p class="hint">Đang dùng: <strong>${p.spillover_graph.active_provider}</strong> &bull; Trạng thái: <span class="pill pill-ok">${p.spillover_graph.status}</span></p>
       ${
         adf
           ? `<p class="micro-hint">Bằng chứng kiểm định lịch sử (2020–2025): ${adf.return_stationary_count}/${adf.total_series} chuỗi dừng lợi suất (ADF p&lt;0.05), ${adf.arch_effect_count}/${adf.total_series} chuỗi có hiệu ứng cụm biến động ARCH.</p>`
@@ -744,8 +744,8 @@ async function loadMlopsTab() {
     </div>
     <div class="plugin-card">
       <h4>Mô hình dự báo biến động</h4>
-      <p class="hint">Đang dùng: <strong>${p.tv3_forecaster.active_provider}</strong> &bull; Trạng thái: <span class="pill pill-ok">${p.tv3_forecaster.status}</span></p>
-      <p class="micro-hint">Giao diện tích hợp: <code>${p.tv3_forecaster.interface}</code></p>
+      <p class="hint">Đang dùng: <strong>${p.forecaster.active_provider}</strong> &bull; Trạng thái: <span class="pill pill-ok">${p.forecaster.status}</span></p>
+      <p class="micro-hint">Giao diện tích hợp: <code>${p.forecaster.interface}</code></p>
     </div>
   `;
 

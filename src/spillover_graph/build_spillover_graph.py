@@ -1,4 +1,4 @@
-"""Xây dựng đồ thị tĩnh ICB và đồ thị lan truyền biến động động Diebold-Yilmaz (Tuần 2 - TV2).
+"""Xây dựng đồ thị tĩnh ICB và đồ thị lan truyền biến động động Diebold-Yilmaz.
 
 Chạy từ thư mục gốc dự án:
     python -m src.spillover_graph.build_spillover_graph
@@ -157,7 +157,7 @@ def main():
     payload = {
         "A_t": torch.tensor(a_dynamic, dtype=torch.float32),                 # (T, N, N) đồ thị lan truyền động
         "A_static": torch.tensor(a_static, dtype=torch.float32),             # (N, N) đồ thị ngành tĩnh (row-norm)
-        "A_static_binary": torch.tensor(a_static_bin, dtype=torch.float32),  # (N, N) nhị phân 0/1 cho Tuần 3
+        "A_static_binary": torch.tensor(a_static_bin, dtype=torch.float32),  # (N, N) nhị phân 0/1
         "sector_spillover": torch.tensor(sector_spillover, dtype=torch.float32),  # (T, 6, 6) Diebold-Yilmaz
         "dates": valid_dates,
         "tickers": tickers,
@@ -174,7 +174,7 @@ def main():
     # In tóm tắt nghiệm thu
     mean_sp = sector_spillover.mean(axis=0)
     total_spillover_index = float((mean_sp.sum() - np.trace(mean_sp)) / K * 100.0)
-    print("--- HOÀN THÀNH XÂY DỰNG ĐỒ THỊ LAN TRUYỀN (TUẦN 2 - TV2) ---")
+    print("--- HOÀN THÀNH XÂY DỰNG ĐỒ THỊ LAN TRUYỀN ---")
     print(f"File đầu ra           : {out_path}")
     print(f"Shape A_t             : {tuple(payload['A_t'].shape)}")
     print(f"Shape A_static        : {tuple(payload['A_static'].shape)}")

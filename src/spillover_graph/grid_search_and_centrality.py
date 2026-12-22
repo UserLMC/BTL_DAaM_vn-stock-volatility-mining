@@ -1,4 +1,4 @@
-"""Grid Search siêu tham số đồ thị (gamma, Top-k, W) và phân tích Centrality / PageRank (Tuần 3 - TV2).
+"""Grid Search siêu tham số đồ thị (gamma, Top-k, W) và phân tích Centrality / PageRank.
 
 Chạy từ thư mục gốc dự án:
     python -m src.spillover_graph.grid_search_and_centrality
@@ -193,7 +193,7 @@ def run_hyperparameter_grid_search(market_df: pd.DataFrame, market_tensors: dict
     std = np.where(std < 1e-6, 1.0, std)
     x_eval_norm = (x_eval_raw - mean) / std
 
-    # 1. Đánh giá 2 mốc tham chiếu: Không dùng đồ thị (A_t = I) và Đồ thị dày đặc Tuần 2 (W={WINDOW_SIZE}, không cắt tỉa)
+    # 1. Đánh giá 2 mốc tham chiếu: Không dùng đồ thị (A_t = I) và Đồ thị dày đặc (W={WINDOW_SIZE}, không cắt tỉa)
     eye_seq = np.broadcast_to(np.eye(n_stocks, dtype=np.float32), (t_eval, n_stocks, n_stocks)).copy()
     no_graph_res = evaluate_graph_on_validation(eye_seq, x_eval_norm, y_eval, n_train, n_val, observed)
 
@@ -300,7 +300,7 @@ def compute_centrality_statistics(
         for j_src, src in enumerate(tickers):
             w_val = float(mean_adj_stock[i_dst, j_src])
             if i_dst != j_src and w_val > 1e-6:
-                # Quy ước đồng nhất với Tuần 2: A[i, j] là mức lan truyền từ j (src) sang i (dst)
+                # Quy ước hướng cạnh: A[i, j] là mức lan truyền từ j (src) sang i (dst)
                 g_stock.add_edge(src, dst, weight=w_val)
 
     in_deg_bin = {tickers[idx]: float(daily_in_deg[idx]) for idx in range(n_stocks)}
@@ -469,7 +469,7 @@ def plot_grid_search_results(grid_df: pd.DataFrame, baselines_info: dict):
     dense_q = baselines_info["dense_reference"]["val_qlike"]
     fig.suptitle(
         f"Grid Search Siêu tham số Nhánh Đồ thị trên tập Validation (Độ đo QLIKE — càng thấp càng tốt)\n"
-        f"Tham chiếu: Không đồ thị = {no_g_q:.4f} | Đồ thị đầy đủ Tuần 2 = {dense_q:.4f} | "
+        f"Tham chiếu: Không đồ thị = {no_g_q:.4f} | Đồ thị đầy đủ = {dense_q:.4f} | "
         f"Tối ưu (*) W={int(best['window_size'])}, Top-{int(best['top_k'])}, $\\gamma$={best['gamma']:.2f} "
         f"(QLIKE = {best['val_qlike']:.4f})",
         fontsize=11.5,
@@ -652,13 +652,13 @@ def main():
         sector_cent_df, a_final_opt, opt_seq["tickers"], opt_seq["sectors"], best
     )
 
-    print("\n================ BÁO CÁO NGHIỆM THU TUẦN 3 - TV2 ================")
+    print("\n================ BÁO CÁO NGHIỆM THU ĐỒ THỊ ================")
     print(f"Khoảng ngày Grid Search đồng bộ : {baselines_info['eval_dates_range'][0]} -> {baselines_info['eval_dates_range'][1]}")
     n_tr, n_va, n_te = baselines_info["split_sizes"]
     print(f"Chia tập Time-series Split      : Train={n_tr} | Val={n_va} | Test={n_te} (chỉ chọn trên Val)")
     print(f"Baseline Không đồ thị (A_t = I) : Val QLIKE = {baselines_info['no_graph']['val_qlike']:.6f} | RMSE = {baselines_info['no_graph']['val_rmse']:.6f}")
-    print(f"Đồ thị dày đặc Tuần 2 (W={WINDOW_SIZE})    : Val QLIKE = {baselines_info['dense_reference']['val_qlike']:.6f} | RMSE = {baselines_info['dense_reference']['val_rmse']:.6f}")
-    print(f"Đồ thị Tối ưu Tuần 3            : W={best_w}, Top-{best_k}, gamma={best_gamma:.2f}")
+    print(f"Đồ thị dày đặc (W={WINDOW_SIZE})    : Val QLIKE = {baselines_info['dense_reference']['val_qlike']:.6f} | RMSE = {baselines_info['dense_reference']['val_rmse']:.6f}")
+    print(f"Đồ thị Tối ưu            : W={best_w}, Top-{best_k}, gamma={best_gamma:.2f}")
     print(f"  -> Kết quả Validation         : Val QLIKE = {best['val_qlike']:.6f} | RMSE = {best['val_rmse']:.6f} | MAE = {best['val_mae']:.6f}")
     print(f"  -> Cấu trúc ma trận tối ưu    : Láng giềng TB = {opt_stats['avg_neighbors_per_node']:.2f}/nút | Độ thưa = {opt_stats['off_diag_sparsity_pct']:.1f}% | Max|sum-1| = {opt_stats['max_row_sum_error']:.2e}")
     print("\n--- TOP 10 CẤU HÌNH ĐỒ THỊ TỐT NHẤT TRÊN VALIDATION ---")

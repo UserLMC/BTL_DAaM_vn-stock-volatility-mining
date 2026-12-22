@@ -77,7 +77,7 @@ def main():
     audit["previous_date"] = audit.published_dt.map(lambda dt: align_to_trading_day(dt, old_days, old_set))
     audit[audit.previous_date != audit.trading_date].to_csv(PROCESSED_DIR / "news_reassigned.csv", index=False)
 
-    # Lưu bản tin đã căn chỉnh (dùng trực tiếp cho Tuần 2)
+    # Lưu bản tin đã căn chỉnh
     valid_news.to_parquet(PROCESSED_DIR / "news_aligned.parquet", index=False)
 
     # 3. Xuất bảng tần suất tin tức theo ngày & mã cổ phiếu (news_frequency.parquet)

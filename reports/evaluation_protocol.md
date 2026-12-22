@@ -67,7 +67,7 @@ Khi xuất `sentiment_tensors_v2.pt` trong thư mục tensor từng rổ, kiểm
 
 ### Bổ sung tin cho Preperiod
 
-Preperiod dùng `data/preperiod/processed/news_aligned.parquet` với 25 mã chung và lịch sử CafeF của HAX, HT1, ITD, MBS, NLG. Xem [báo cáo ABSA](absa.md). CI chạy `python -m src.evaluation.sentiment_contract --require-full-coverage` để kiểm tra dữ liệu và số tin theo từng cặp ngày–mã trong cả hai tensor PhoBERT. Những ngày vắng tin giữ `has_news=False`.
+Preperiod dùng `data/preperiod/processed/news_aligned.parquet` với 25 mã chung và lịch sử CafeF của HAX, HT1, ITD, MBS, NLG. Xem [báo cáo ABSA](absa/README.md). CI chạy `python -m src.evaluation.sentiment_contract --require-full-coverage` để kiểm tra dữ liệu và số tin theo từng cặp ngày–mã trong cả hai tensor PhoBERT. Những ngày vắng tin giữ `has_news=False`.
 
 ## Mốc so sánh trước tích hợp cảm xúc
 

@@ -1,5 +1,26 @@
-# BTL_DANM_vn-stock-volatility-mining
+# VN Stock Volatility Mining
+
 Aspect-Based Financial Sentiment Mining and Cross-Sector Spillover Modeling for Volatility Prediction in the Vietnamese Stock Market (Khai phá quan điểm tài chính theo khía cạnh và Mô hình hóa lan truyền liên ngành nhằm dự báo độ biến động trên thị trường chứng khoán Việt Nam)
+
+## Cấu trúc dự án
+
+| Thành phần | Đường dẫn | Mục đích |
+|---|---|---|
+| Dữ liệu đầu vào | [data/reference](data/reference), [data/calendar](data/calendar), [data/raw](data/raw) | Nguồn đối chiếu, lịch giao dịch và tin gốc |
+| Dữ liệu nghiên cứu | [data/processed](data/processed), [data/tensors](data/tensors), [data/preperiod](data/preperiod) | Hai thư mục đầu dành cho Study. Preperiod có dữ liệu và tensor riêng |
+| Thu thập và xử lý | [src/data_collection](src/data_collection) | Làm sạch giá, căn phiên tin, đối chiếu lịch |
+| Phân tích cảm xúc | [src/sentiment_absa](src/sentiment_absa), [data/absa](data/absa) | PhoBERT-ABSA, nhãn và trọng số |
+| Đồ thị và mô hình | [src/spillover_graph](src/spillover_graph), [src/models](src/models) | Đặc trưng thị trường, đồ thị lan truyền, baseline và ST-GAT |
+| Đánh giá | [src/evaluation](src/evaluation), [reports](reports) | [Notebook EDA](reports/market_news_eda.ipynb), [báo cáo ABSA](reports/absa/README.md), [thực nghiệm đối chứng](reports/ablation/README.md) và backtest |
+| Radar | [src/radar](src/radar/README.md), [dashboard/web](dashboard/web) | API, đồng bộ dữ liệu và giao diện VN Radar |
+| Kiểm thử | [tests](tests), [.github/workflows](.github/workflows) | Kiểm thử tự động và lịch chạy GitHub Actions |
+
+### Quy ước đặt tên
+
+- Dùng tiếng Anh và `snake_case` cho thư mục, mô-đun Python và tệp dữ liệu. Đặt tên theo chức năng, tránh mã thành viên và số tuần.
+- Lệnh xử lý bắt đầu bằng động từ như `audit_calendar.py`, `validate_data.py`. Tệp kiểm thử dùng `test_<chức_năng>.py`.
+- Tên tệp kết quả dùng tên mô hình và loại kết quả, ví dụ [naive_random_walk_metrics.csv](reports/naive_random_walk_metrics.csv). Khi thư mục đã xác định thí nghiệm, dùng tên ngắn như [absa/metrics.csv](reports/absa/metrics.csv).
+- Giữ tên theo quy ước công cụ như `README.md`, `Dockerfile`, `requirements-*.txt` và tên workflow. Giữ hậu tố phiên bản tensor khi các phiên bản có ý nghĩa khác nhau.
 
 ## Kiểm tra trước khi commit
 
@@ -8,8 +29,8 @@ Dùng Python 3.11 trong môi trường ảo. Từ thư mục gốc, chạy các 
 ```bash
 python -m pip install -r requirements-test.txt
 python -m pip check
-STOCK_COHORT=study python -m src.evaluation.validate_week1_data
-STOCK_COHORT=preperiod python -m src.evaluation.validate_week1_data
+STOCK_COHORT=study python -m src.evaluation.validate_data
+STOCK_COHORT=preperiod python -m src.evaluation.validate_data
 python -m src.evaluation.sentiment_contract --require-full-coverage
 python -m unittest discover -s tests -v
 ```
@@ -18,7 +39,7 @@ CI chạy khi mở, mở lại, cập nhật PR và khi push vào `main`. Test R
 
 ## PhoBERT-ABSA và tin tức hai rổ
 
-Hai rổ có lịch sử tin riêng và tensor cảm xúc đã căn trễ một phiên. Xem [dữ liệu, nhãn, kết quả và cách chạy](reports/absa.md). Bộ test đọc được các tensor đã xuất mà không cần tải PhoBERT.
+Hai rổ có lịch sử tin riêng và tensor cảm xúc đã căn trễ một phiên. Xem [dữ liệu, nhãn, kết quả và cách chạy](reports/absa/README.md). Bộ test đọc được các tensor đã xuất mà không cần tải PhoBERT.
 
 ## ST-GAT đa phương thức
 
@@ -51,13 +72,13 @@ Lệnh `python -m src.pipeline` đọc giá Vietcap từ `data/reference/candida
 
 - `python -m src.pipeline --check` chạy đủ các bước và bỏ kết quả tạm.
 - `python -m src.pipeline --config pipeline.toml` dùng [cấu hình](pipeline.toml) cho đường dẫn đầu vào, khoảng chọn rổ, ngưỡng thanh khoản, cửa sổ đồ thị, lưới và tỷ lệ chia tập. Đường dẫn dữ liệu tính từ thư mục gốc.
-- `python -m src.data_collection.audit_tv2_calendar` đối chiếu Vietcap với lịch DNSE và cập nhật hai báo cáo `missing_sessions.csv`, `ohlc_review.csv` trong `data/tv2_calendar`. Dùng bảng giá đã xử lý trong `data/processed` hoặc `data/preperiod/processed` theo rổ.
+- `python -m src.data_collection.audit_calendar` đối chiếu Vietcap với lịch DNSE và cập nhật hai báo cáo `missing_sessions.csv`, `ohlc_review.csv` trong `data/calendar`. Dùng bảng giá đã xử lý trong `data/processed` hoặc `data/preperiod/processed` theo rổ.
 
 ## Dữ liệu và quyết định xử lý
 
 | Hạng mục | Cách xử lý |
 |---|---|
-| Lịch | Đối chiếu VNINDEX với [lịch tham chiếu 1.499 phiên](data/tv2_calendar/trading_calendar.csv). [Lịch DNSE 1.466 phiên](data/reference/dnse_calendar.csv) chỉ dùng để kiểm tra độ phủ và tính lại ngày tin cũ. [33 phiên bổ sung](data/tv2_calendar/missing_sessions.csv) có đủ 990 giá. [164 tin đổi phiên](data/processed/news_reassigned.csv) có cả ngày cũ và ngày mới. |
+| Lịch | Đối chiếu VNINDEX với [lịch tham chiếu 1.499 phiên](data/calendar/trading_calendar.csv). [Lịch DNSE 1.466 phiên](data/reference/dnse_calendar.csv) chỉ dùng để kiểm tra độ phủ và tính lại ngày tin cũ. [33 phiên bổ sung](data/calendar/missing_sessions.csv) có đủ 990 giá. [164 tin đổi phiên](data/processed/news_reassigned.csv) có cả ngày cũ và ngày mới. |
 | OHLC | [Nhật ký sửa 7 dòng](data/processed/ohlc_corrections.csv) lưu cả ba nguồn. Nhân OHLC CafeF với tỷ số đóng cửa Vietcap/CafeF và làm tròn 2 chữ số. Giữ đóng cửa và khối lượng Vietcap. Sai khác cho phép so với DNSE là 0,5% cho đóng cửa và 0,6% cho OHLC. Ngoài ngưỡng thì dừng. Rổ trước kỳ có [9 dòng cần sửa](data/preperiod/processed/ohlc_corrections.csv), gồm 3 dòng MBS và không có PLC. Riêng giá mở MBS 15/05/2025 dùng Vietcap vì khớp DNSE trong 0,1% và khác CafeF. |
 | Chuyển sàn | [Nhật ký 12 ngày–mã](data/processed/nontrading_sessions.csv) ghi nguồn xác minh. VND chuyển [sang HNX](https://thoibaonganhang.vn/vndirect-chuyen-san-sang-giao-dich-tren-hnx-113308.html) và [về HOSE](https://www.vndirect.com.vn/tin_vndirect/tb-chuyen-giao-dich-co-phieu-cong-ty-cp-chung-khoan-vndirect-ma-ck-vnd/). [CTR chuyển từ UPCoM sang HOSE](https://cafef.vn/viettel-construction-ctr-chuyen-niem-yet-hose-trong-thang-2-chot-gia-chao-san-85400-dong-co-phieu-20220215151004956.chn). Có 7 dòng vắng và 5 dòng CTR lặp trong khoảng ngừng giao dịch. Giá mang sang chỉ giữ trục thời gian. Loại nhãn này khi fit và kiểm định. Giá thiếu ngoài khoảng đã xác minh khiến quy trình dừng. |
 | Ngành | [ICB cấp 2](data/reference/icb.csv) lấy từ trường `icbCode2` của [Vietcap](https://trading.vietcap.com.vn/api/price/symbols/getAll). Đồ thị tĩnh nối các mã cùng ICB. Sáu nhóm của [đề tài](src/data_collection/universe.py) dùng để lấy mẫu, tổng hợp tin và tính VAR. Rổ khảo sát có 11 mã ngành ICB phân biệt. |

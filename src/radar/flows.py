@@ -13,7 +13,7 @@ import time
 
 from .calendar import is_trading_day, next_business_date
 from .config import RadarConfig, get_radar_config
-from .features_network import build_live_panel_and_next_step
+from .market_graph import build_live_panel_and_next_step
 from .ingestion import sync_market_data_incremental, sync_news_incremental
 from .service import RadarService
 

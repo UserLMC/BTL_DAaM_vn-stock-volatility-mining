@@ -1,4 +1,4 @@
-"""Trích xuất 5 đặc trưng kỹ thuật trễ (HAR, Abnormal Volume, RSI-14) và đóng gói market_tensors.pt (Tuần 2 - TV2).
+"""Trích xuất 5 đặc trưng kỹ thuật trễ (HAR, Abnormal Volume, RSI-14) và đóng gói market_tensors.pt.
 
 Chạy từ thư mục gốc dự án:
     python -m src.spillover_graph.build_market_features
@@ -115,7 +115,7 @@ def main():
     out_path = f"{TENSORS_DIR}/market_tensors.pt"
     torch.save(payload, out_path)
 
-    print("--- HOÀN THÀNH ĐÓNG GÓI MARKET TENSORS (TUẦN 2 - TV2) ---")
+    print("--- HOÀN THÀNH ĐÓNG GÓI MARKET TENSORS ---")
     print(f"File đầu ra    : {out_path}")
     print(f"Shape X        : {tuple(payload['X'].shape)} (T={T}, N={N}, F={F})")
     print(f"Shape y        : {tuple(payload['y'].shape)}")

@@ -1,4 +1,4 @@
-"""Quy ước TV3 trong reports/evaluation_protocol.md. Chỉ cần thư viện chuẩn."""
+"""Quy ước đánh giá trong reports/evaluation_protocol.md. Chỉ cần thư viện chuẩn."""
 
 from datetime import date
 from math import fsum, isfinite, log, sqrt

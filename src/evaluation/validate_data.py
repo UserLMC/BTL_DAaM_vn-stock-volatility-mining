@@ -1,4 +1,4 @@
-"""Từ thư mục gốc: python -m src.evaluation.validate_week1_data"""
+"""Từ thư mục gốc: python -m src.evaluation.validate_data"""
 
 import numpy as np
 import pandas as pd

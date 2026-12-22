@@ -1,4 +1,4 @@
-"""Căn chỉnh dữ liệu OHLCV theo lịch HOSE, tính Log-Return, biến động Garman-Klass và kiểm định ADF / ARCH-LM (Tuần 1 - TV2).
+"""Căn chỉnh dữ liệu OHLCV theo lịch HOSE, tính Log-Return, biến động Garman-Klass và kiểm định ADF / ARCH-LM.
 
 Chạy từ thư mục gốc dự án:
     python -m src.data_collection.process_market_data

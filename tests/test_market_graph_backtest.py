@@ -37,7 +37,7 @@ class MarketTests(unittest.TestCase):
 
     def test_truncated_calendar_never_writes(self):
         history = pd.read_parquet(REF / "candidates.parquet")
-        added = pd.read_csv(DATA / "tv2_calendar/missing_sessions.csv").trading_date
+        added = pd.read_csv(DATA / "calendar/missing_sessions.csv").trading_date
         truncated = history[~((history.ticker == "VNINDEX") & history.time.isin(added))]
         with patch("pandas.read_parquet", return_value=truncated), \
                 patch.object(pd.DataFrame, "to_parquet") as save, \
@@ -116,7 +116,7 @@ class BacktestTests(unittest.TestCase):
             market = torch.load(DATA / folder / "tensors/market_tensors.pt", weights_only=True)
             splits = split_by_date(market["dates"])
             for file, models in (("baseline_metrics.csv", set(BASELINE_MODELS)),
-                                 ("week1_naive_metrics.csv", {"Naive Random Walk"})):
+                                 ("naive_random_walk_metrics.csv", {"Naive Random Walk"})):
                 metrics = pd.read_csv(reports / folder / file)
                 self.assertEqual(set(metrics.cohort), {cohort})
                 self.assertEqual(set(metrics.split), {"validation", "test"})

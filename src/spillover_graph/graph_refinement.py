@@ -1,4 +1,4 @@
-"""Module lọc cạnh (Thresholding / Top-k Sparsification) và pha trộn đồ thị tĩnh - động (Tuần 3 - TV2).
+"""Module lọc cạnh (Thresholding / Top-k Sparsification) và pha trộn đồ thị tĩnh - động.
 
 Chạy kiểm thử từ thư mục gốc dự án:
     python -m src.spillover_graph.graph_refinement
@@ -116,7 +116,7 @@ def blend_static_dynamic_graph(
     normalize: bool = True,
 ) -> np.ndarray:
     """
-    Pha trộn đồ thị ngành tĩnh và đồ thị lan truyền động theo công thức Tuần 3:
+    Pha trộn đồ thị ngành tĩnh và đồ thị lan truyền động theo công thức:
         A_t^{final} = gamma * A_static + (1 - gamma) * A_t^{spillover}
     Trong đó:
     - a_static: (N, N) ma trận đồ thị phân ngành ICB đã chuẩn hóa hàng.
@@ -263,7 +263,7 @@ if __name__ == "__main__":
     seq = compute_raw_spillover_sequence(market_df, window_size=WINDOW_SIZE, start_offset=WINDOW_SIZE)
     a_raw, a_static = seq["a_raw"], seq["a_static"]
 
-    print("--- KIỂM THỬ MODULE TỐI ƯU HÓA CẤU TRÚC ĐỒ THỊ (NGÀY 15-18 - TV2) ---")
+    print("--- KIỂM THỬ MODULE TỐI ƯU HÓA CẤU TRÚC ĐỒ THỊ ---")
     a_thresh = threshold_sparsify(a_raw, quantile=0.75, add_self_loop=True, normalize=True)
     st_th = summarize_graph_properties(a_thresh)
     print(

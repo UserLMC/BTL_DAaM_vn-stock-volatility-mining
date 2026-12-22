@@ -26,7 +26,7 @@ Ví dụ dự báo sáng thứ Hai 03/03/2025 dùng điểm tin của phiên th�
 3. Mô hình học trọng số từ 0 đến 1 cho từng đặc trưng giá. Mỗi trọng số điều chỉnh phần tín hiệu tin được cộng vào đặc trưng đó. Phép chiếu tin khởi tạo bằng 0. Khi cả tám đầu vào tin bằng 0, phần cộng thêm luôn bằng 0.
 4. GRU đọc chuỗi đã kết hợp. Hai lớp GAT truyền tín hiệu qua đồ thị v2. Lớp cuối dùng cả đầu ra GRU, GAT, các mốc biến động 1, 5 và 22 phiên cùng hệ số riêng từng mã để dự báo biến động ngày. Cả hai rổ dùng đồ thị ICB tĩnh theo cấu hình đã chọn (gamma = 1).
 
-[Chương trình so sánh](../src/evaluation/multimodal.py) dùng chung [hàm huấn luyện Radar](../src/radar/mlflow_registry.py) cho hai kiến trúc. Giữ nguyên khởi tạo nhánh giá, thứ tự batch và dropout. Dùng Adam, tốc độ học 0,003, batch 32 ngày, MSE + 0,04 × QLIKE, bỏ nhãn thiếu theo mặt nạ observed. Tối đa 60 epoch, dừng sau 10 epoch không cải thiện. Cả bốn lần huấn luyện chọn epoch 34 theo [quy ước Validation](evaluation_protocol.md). Tập Test từ 03/03 đến 31/12/2025 chỉ dùng sau khi chọn trọng số. Các giới hạn về nhãn do AI gán và dữ liệu nội mẫu trước 25/04/2024 được ghi trong [báo cáo PhoBERT](absa.md).
+[Chương trình so sánh](../src/evaluation/multimodal.py) dùng chung [hàm huấn luyện Radar](../src/radar/mlflow_registry.py) cho hai kiến trúc. Giữ nguyên khởi tạo nhánh giá, thứ tự batch và dropout. Dùng Adam, tốc độ học 0,003, batch 32 ngày, MSE + 0,04 × QLIKE, bỏ nhãn thiếu theo mặt nạ observed. Tối đa 60 epoch, dừng sau 10 epoch không cải thiện. Cả bốn lần huấn luyện chọn epoch 34 theo [quy ước Validation](evaluation_protocol.md). Tập Test từ 03/03 đến 31/12/2025 chỉ dùng sau khi chọn trọng số. Các giới hạn về nhãn do AI gán và dữ liệu nội mẫu trước 25/04/2024 được ghi trong [báo cáo PhoBERT](absa/README.md).
 
 ## Tái lập và kiểm tra
 
@@ -44,7 +44,7 @@ python -m unittest discover -s tests -p test_multimodal.py -v
 
 ## Radar
 
-Radar dùng kho checkpoint riêng. Để kiểm tra độc lập sau khi [cài PhoBERT](absa.md), chạy trong thư mục gốc với kho tạm. Lệnh này huấn luyện từ snapshot trong kho riêng.
+Radar dùng kho checkpoint riêng. Để kiểm tra độc lập sau khi [cài PhoBERT](absa/README.md), chạy trong thư mục gốc với kho tạm. Lệnh này huấn luyện từ snapshot trong kho riêng.
 
 ```bash
 demo_dir="$(mktemp -d)"
@@ -52,4 +52,4 @@ RADAR_LIVE_DIR="$demo_dir" MLFLOW_TRACKING_URI="sqlite:///$demo_dir/mlflow.db" \
   RADAR_SENTIMENT=phobert python -m src.radar.cli bootstrap
 ```
 
-Với kho đang vận hành, xem [cách đăng ký ứng viên](../src/radar/README.md#chấm-cảm-xúc). Kiểm tra `tv3_forecaster.active_provider` để biết mô hình phục vụ. Checkpoint giá và đồ thị cũ vẫn dùng được. Nếu thiếu đầu vào PhoBERT cho checkpoint đa phương thức, Radar báo lỗi để tránh dự báo với dữ liệu sai.
+Với kho đang vận hành, xem [cách đăng ký ứng viên](../src/radar/README.md#chấm-cảm-xúc). Kiểm tra `forecaster.active_provider` để biết mô hình phục vụ. Checkpoint giá và đồ thị cũ vẫn dùng được. Nếu thiếu đầu vào PhoBERT cho checkpoint đa phương thức, Radar báo lỗi để tránh dự báo với dữ liệu sai.

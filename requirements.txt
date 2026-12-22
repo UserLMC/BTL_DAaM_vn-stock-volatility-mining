@@ -1,5 +1,5 @@
 # Python 3.11. Từ thư mục gốc: python -m pip install -r requirements.txt
-# Dữ liệu tuần 1, kiểm định và notebook
+# Xử lý dữ liệu, kiểm định và notebook
 # Bộ phiên bản đã chạy trên macOS Intel (Python 3.11).
 numpy==1.26.4; sys_platform == "darwin" and platform_machine == "x86_64"
 pyarrow==17.0.0; sys_platform == "darwin" and platform_machine == "x86_64"

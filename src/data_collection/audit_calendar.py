@@ -1,6 +1,6 @@
-"""Đối chiếu lịch riêng của TV2, chỉ ghi trong data/tv2_calendar.
+"""Đối chiếu lịch giao dịch Vietcap và DNSE, chỉ ghi trong data/calendar.
 
-Chạy từ thư mục gốc bằng python -m src.data_collection.audit_tv2_calendar.
+Chạy từ thư mục gốc bằng python -m src.data_collection.audit_calendar.
 """
 
 import pandas as pd
@@ -10,7 +10,7 @@ from src.settings import INPUT, PROJECT
 from .reconcile import REF, dnse_calendar, invalid_ohlc
 
 DATA = PROJECT / "data"
-TV2 = DATA / "tv2_calendar"
+CALENDAR_DIR = DATA / "calendar"
 
 
 def main():
@@ -60,8 +60,8 @@ def main():
         verified = pd.read_parquet(DATA / "processed" / name)
         if sorted(verified.trading_date.unique()) != days.tolist()[1:] or invalid_ohlc(verified).any():
             raise ValueError("Chạy lại src.pipeline trước khi đối chiếu.")
-    added.to_csv(TV2 / "missing_sessions.csv", index=False)
-    invalid.to_csv(TV2 / "ohlc_review.csv", index=False)
+    added.to_csv(CALENDAR_DIR / "missing_sessions.csv", index=False)
+    invalid.to_csv(CALENDAR_DIR / "ohlc_review.csv", index=False)
     print(f"{len(days)} phiên, thêm {len(added)}, đổi ngày {len(moved)} tin. "
           f"{len(invalid)} hàng OHLC gốc cần đối chiếu.")
 

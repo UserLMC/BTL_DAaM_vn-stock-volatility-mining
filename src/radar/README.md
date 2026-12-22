@@ -31,19 +31,23 @@ uvicorn src.radar.api:app --host 0.0.0.0 --port 8000 --reload
 python -m src.radar.cli pre-market    # 08:00 T2-T6: Quét tin mới, ABSA 4 khía cạnh & dự báo phiên sắp mở cửa
 python -m src.radar.cli post-market   # 15:45 T2-T6: Kéo OHLCV cuối phiên, đối chiếu đa nguồn & chấm Live Drift
 python -m src.radar.cli retrain       # Hàng tháng: Walk-Forward Retrain, log MLflow & xét duyệt @champion
-python -m src.radar.cli status        # Kiểm tra sức khỏe hệ thống, DB, MLflow và trạng thái Plug-in TV1/TV3
+python -m src.radar.cli status        # Kiểm tra sức khỏe hệ thống, DB, MLflow và trạng thái các thành phần
 ```
 
 ---
 
+## Tên thành phần trong API
+
+Trong `plugins` của `/api/v1/health` và `/api/v1/monitoring/overview`, dùng `sentiment` cho bộ chấm tin, `spillover_graph` cho đồ thị và `forecaster` cho mô hình dự báo. API v1 vẫn trả về ba bí danh cũ `tv1_sentiment`, `tv2_spillover_graph`, `tv3_forecaster` với cùng nội dung để các ứng dụng hiện có tiếp tục hoạt động.
+
 ## Chấm cảm xúc
 
-Xem [cách cài đặt PhoBERT](../../reports/absa.md) trước khi khởi động Radar. `RADAR_SENTIMENT=phobert` yêu cầu checkpoint và thư viện NLP. `keyword` dùng từ khóa. Mặc định `auto` chọn PhoBERT khi đã có đủ tệp và thư viện trên máy. Docker mặc định dùng bộ từ khóa. Xem `active_provider` trên trang giám sát. Trạng thái tensor nghiên cứu được hiển thị riêng.
+Xem [cách cài đặt PhoBERT](../../reports/absa/README.md) trước khi khởi động Radar. `RADAR_SENTIMENT=phobert` yêu cầu checkpoint và thư viện NLP. `keyword` dùng từ khóa. Mặc định `auto` chọn PhoBERT khi đã có đủ tệp và thư viện trên máy. Docker mặc định dùng bộ từ khóa. Xem `active_provider` trên trang giám sát. Trạng thái tensor nghiên cứu được hiển thị riêng.
 Khi huấn luyện với PhoBERT, Radar đưa tin của phiên đã đóng vào dự báo phiên kế tiếp. Chế độ từ khóa giữ ST-GAT giá và đồ thị. Trang giám sát đọc loại mô hình từ checkpoint đang phục vụ. Kho có sẵn vẫn giữ mô hình cũ đến khi ứng viên được thăng hạng. Dùng `RADAR_SENTIMENT=phobert python -m src.radar.cli retrain` để đánh giá ứng viên. Nếu checkpoint đang dùng yêu cầu PhoBERT, cần duy trì bộ chấm này khi khởi động lại. Xem [đánh giá hai rổ](../../reports/multimodal.md).
 
 ## Lịch giao dịch
 
-Radar dùng [lịch tham chiếu](../../data/tv2_calendar/trading_calendar.csv) cho 2020–2025. Các phiên tiếp theo dùng ngày trong tuần và bảng nghỉ trong [calendar.py](calendar.py), áp dụng cho dự báo, căn tin, lọc giá mới, ngày được bán và lịch chạy tự động. Vẫn có thể đồng bộ thủ công vào ngày nghỉ. Khi sang năm chưa có lịch, Radar cảnh báo và tạm dùng thứ Hai đến thứ Sáu.
+Radar dùng [lịch tham chiếu](../../data/calendar/trading_calendar.csv) cho 2020–2025. Các phiên tiếp theo dùng ngày trong tuần và bảng nghỉ trong [calendar.py](calendar.py), áp dụng cho dự báo, căn tin, lọc giá mới, ngày được bán và lịch chạy tự động. Vẫn có thể đồng bộ thủ công vào ngày nghỉ. Khi sang năm chưa có lịch, Radar cảnh báo và tạm dùng thứ Hai đến thứ Sáu.
 
 Khi HNX điều chỉnh lịch, cập nhật `CLOSURES` và ca kiểm thử chuyển phiên. Nguồn gồm [lịch 2026](https://www.gov.hnx.vn/vi-vn/chi-tiet-lich-nghi-gd-60021971.html?_page=1), [bổ sung 02/01](https://www.gov.hnx.vn/vi-vn/chi-tiet-lich-nghi-gd-60022084.html?_page=1), [bổ sung 24/11](https://hnx.vn/vi-vn/chi-tiet-lich-nghi-gd-60023839.html?_page=1) và [lịch 2027](https://hnx.vn/vi-vn/chi-tiet-lich-nghi-gd-60024060.html?_page=1).
 
@@ -54,8 +58,8 @@ Khi HNX điều chỉnh lịch, cập nhật `CLOSURES` và ca kiểm thử chuy
 | `config.py` | Cấu hình đường dẫn `data/live/`, thông số MLflow và quy tắc vi cấu trúc TTCK Việt Nam (`T+2.5`, lô 100, phí mua 15 bps, phí bán + thuế 25 bps, trần/sàn ±7%). |
 | `storage.py` | **Live Operational Store** (`DuckDB/PyArrow + Parquet` kết hợp `SQLite WAL`) lưu giá live, tin live, sổ cái dự báo, sổ lệnh Paper-Trading và Audit Log. |
 | `ingestion.py` | Thu thập tăng dần giá Vietcap + đối chiếu DNSE/cách ly nến lỗi tự động + phát hiện điều chỉnh hồi tố (cổ tức/chia tách) + cào tin CafeF/TCBS chống trùng. |
-| `plugins.py` | Ổ cắm chuẩn cho **TV1** (`src.sentiment_absa.get_production_absa_plugin()`) và **TV3** (`MLflow Registry` / `--custom-preds`), kèm bản chạy ngay `KeywordAspectSentimentV1`. |
-| `features_network.py` | Tạo đặc trưng live + lát cắt dự báo phiên kế tiếp `T_next`, tính chuỗi **Total Spillover Index (TSI)**, ma trận Diebold–Yilmaz `6x6` và **PageRank** tâm chấn rủi ro. |
+| `plugins.py` | Giao diện **phân tích cảm xúc** (`src.sentiment_absa.get_production_absa_plugin()`) và **dự báo biến động** (`MLflow Registry` / `--custom-preds`), kèm bản chạy ngay `KeywordAspectSentimentV1`. |
+| `market_graph.py` | Tạo đặc trưng live + lát cắt dự báo phiên kế tiếp `T_next`, tính chuỗi **Total Spillover Index (TSI)**, ma trận Diebold–Yilmaz `6x6` và **PageRank** tâm chấn rủi ro. |
 | `mlflow_registry.py` | Huấn luyện Walk-Forward đồng bộ `ST-GAT` & 4 Baselines, log MLflow + Local Deterministic Mirror (`weights_only=True`), tự động kiểm duyệt thăng hạng `@champion`. |
 | `quant_engine.py` | Mô phỏng danh mục thực chiến có khóa thanh toán **T+2.5**, khóa trần/sàn ±7%, kiểm soát đảo danh mục (**No-trade buffer + EWMA smoothing**) và sổ cái **1 tỷ VND lô chẵn 100 cp**. |
 | `flows.py` & `cli.py` | Các Prefect Flows (`@flow`, `@task`) và bộ lập lịch tự động theo múi giờ `Asia/Ho_Chi_Minh`. |

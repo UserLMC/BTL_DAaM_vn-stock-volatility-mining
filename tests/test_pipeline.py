@@ -45,7 +45,7 @@ class ReviewTests(unittest.TestCase):
     def test_calendar_news_and_transfers(self):
         processed = DATA / "processed"
         calendar = pd.read_csv(processed / "trading_calendar.csv")
-        missing = pd.read_csv(DATA / "tv2_calendar/missing_sessions.csv")
+        missing = pd.read_csv(DATA / "calendar/missing_sessions.csv")
         old = pd.read_csv(REF / "dnse_calendar.csv").trading_date
         self.assertEqual(len(old), 1466)
         self.assertTrue(old.isin(calendar.trading_date).all())

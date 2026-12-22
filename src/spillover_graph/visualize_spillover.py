@@ -1,4 +1,4 @@
-"""Trực quan hóa chỉ số lan truyền biến động liên ngành Diebold-Yilmaz (Tuần 2 - TV2).
+"""Trực quan hóa chỉ số lan truyền biến động liên ngành Diebold-Yilmaz.
 
 Chạy từ thư mục gốc dự án:
     python -m src.spillover_graph.visualize_spillover

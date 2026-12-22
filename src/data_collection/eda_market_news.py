@@ -1,4 +1,4 @@
-"""Phân tích tương quan EDA giữa tần suất tin tức (TV1) và các đợt tăng vọt biến động thị trường (Tuần 1 - TV2).
+"""Phân tích tương quan EDA giữa tần suất tin tức và các đợt tăng vọt biến động thị trường.
 
 Chạy từ thư mục gốc dự án:
     python -m src.data_collection.eda_market_news
@@ -14,7 +14,7 @@ from src.settings import PROCESSED_DIR, FIGURES_DIR
 
 
 def load_and_merge_data():
-    """Đọc dữ liệu thị trường (TV2) và tần suất tin tức (TV1), chuẩn hóa cột ngày."""
+    """Đọc dữ liệu thị trường và tần suất tin tức, chuẩn hóa cột ngày."""
     market_df = pd.read_parquet(f"{PROCESSED_DIR}/market_ohlcv_vol.parquet")
     vni_df = pd.read_parquet(f"{PROCESSED_DIR}/vnindex_ohlcv_vol.parquet")
     news_df = pd.read_parquet(f"{PROCESSED_DIR}/news_frequency.parquet")
@@ -210,7 +210,7 @@ def main():
     plot_market_news_vs_volatility(daily_market, corr_df)
     plot_sector_and_regime(panel_df, corr_df)
 
-    print("--- TỔNG HỢP TƯƠNG QUAN TIN TỨC & BIẾN ĐỘNG (TUẦN 1 - TV2) ---")
+    print("--- TỔNG HỢP TƯƠNG QUAN TIN TỨC & BIẾN ĐỘNG ---")
     print(corr_df.to_string(index=False))
     print(f"\nĐã lưu bảng tương quan: {PROCESSED_DIR}/news_vol_corr.csv")
     print(f"Đã lưu 2 biểu đồ EDA tại: {FIGURES_DIR}/")

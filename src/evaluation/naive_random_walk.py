@@ -39,7 +39,7 @@ def evaluate(market):
 
 def main():
     results = evaluate(load_market())
-    path = REPORTS / "week1_naive_metrics.csv"
+    path = REPORTS / "naive_random_walk_metrics.csv"
     with path.open("w", newline="", encoding="utf-8") as stream:
         writer = csv.DictWriter(stream, fieldnames=results[0], lineterminator="\n")
         writer.writeheader()

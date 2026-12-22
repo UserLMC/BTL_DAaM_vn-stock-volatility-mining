@@ -40,8 +40,8 @@ jobs:
           python -m pip check
       - name: Validate both cohorts and news coverage
         run: |
-          STOCK_COHORT=study python -m src.evaluation.validate_week1_data
-          STOCK_COHORT=preperiod python -m src.evaluation.validate_week1_data
+          STOCK_COHORT=study python -m src.evaluation.validate_data
+          STOCK_COHORT=preperiod python -m src.evaluation.validate_data
           python -m src.evaluation.sentiment_contract --require-full-coverage
       - name: Run regression tests on both cohorts
         run: python -m unittest discover -s tests -v

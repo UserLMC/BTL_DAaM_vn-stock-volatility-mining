@@ -7,8 +7,8 @@ import pandas as pd
 
 from src.evaluation.protocol import EPS_VOL, split_by_date
 
-from .config import DEFAULT_MARKET_RULES, PROJECT_ROOT, RadarConfig, get_radar_config
-from .features_network import build_live_panel_and_next_step, compute_spillover_analytics
+from .config import DEFAULT_MARKET_RULES, RadarConfig, get_radar_config
+from .market_graph import build_live_panel_and_next_step, compute_spillover_analytics
 from .mlflow_registry import (
     HAS_MLFLOW,
     RadarModelRegistry,
@@ -680,10 +680,7 @@ class RadarService:
             "audit_events": self.store.get_audit_events(limit=60),
             "research_evidence": research_evidence,
             "artifacts_preserved": {
-                "notebooks": [
-                    str((PROJECT_ROOT / "reports/week1_eda.ipynb").relative_to(PROJECT_ROOT)),
-                    str((PROJECT_ROOT / "reports/TV2_tu_du_lieu_den_do_thi.ipynb").relative_to(PROJECT_ROOT)),
-                ],
+                "notebooks": ["reports/market_news_eda.ipynb"],
                 "protocol": "reports/evaluation_protocol.md",
             },
         }

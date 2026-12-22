@@ -1,9 +1,9 @@
-"""Backtest chiến lược Volatility Timing / Minimum Variance Portfolio (Tuần 4 - TV2).
+"""Backtest chiến lược Volatility Timing / Minimum Variance Portfolio.
 
 Chạy từ thư mục gốc dự án:
     python -m src.evaluation.portfolio_backtest
 
-Hỗ trợ nạp thêm file dự báo ngoài (ví dụ Full Multimodal ST-GAT của TV3) qua cờ:
+Hỗ trợ nạp thêm file dự báo ngoài (ví dụ Full Multimodal ST-GAT) qua cờ:
     python -m src.evaluation.portfolio_backtest --custom-preds path/to/predictions.csv
 Định dạng CSV dự báo ngoài: trading_date,ticker,pred_vol (trên tập test rổ trước kỳ).
 """
@@ -110,7 +110,7 @@ def predict_garch11(market: dict, periods: dict) -> np.ndarray:
 
         return fit_arch_garch(market, periods)
     except ImportError:
-        print("Cảnh báo: dùng GARCH PyTorch thay cho arch, điểm có thể khác baseline TV3.")
+        print("Cảnh báo: dùng GARCH PyTorch thay cho arch, điểm có thể khác baseline giá.")
         returns_pct = market["log_return"].numpy().astype(np.float64) * 100.0
         train = periods["train"]
         observed = market["observed"][train].numpy()
@@ -558,7 +558,7 @@ def plot_metrics_and_sector_weights(
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Portfolio Backtesting - Volatility Timing (TV2)")
+    parser = argparse.ArgumentParser(description="Portfolio Backtesting - Volatility Timing")
     parser.add_argument(
         "--custom-preds",
         type=str,

@@ -13,7 +13,7 @@ def build():
     import torch
     from src.settings import COHORT, REPORTS, TENSORS_DIR, PROCESSED_DIR, SETTINGS
     from src.data_collection import process_market_data, align_and_eda, eda_market_news
-    from src.evaluation import naive_random_walk, validate_week1_data, portfolio_backtest
+    from src.evaluation import naive_random_walk, validate_data, portfolio_backtest
     from src.evaluation.protocol import split_by_date
     from src.models import price_baselines
     from src.spillover_graph import (build_market_features, build_spillover_graph,
@@ -26,7 +26,7 @@ def build():
         align_and_eda.main()
         eda_market_news.main()
     build_market_features.main()
-    summary = validate_week1_data.validate()
+    summary = validate_data.validate()
     build_spillover_graph.main()
     visualize_spillover.main()
     grid_search_and_centrality.main()

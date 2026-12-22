@@ -302,8 +302,11 @@ class IngestionAndApiIntegrationTests(unittest.TestCase):
                     self.assertEqual(r_health.json()["last_closed_date"], "2026-01-05")
 
                     plugins = r_health.json()["plugins"]
-                    self.assertEqual(plugins["tv3_forecaster"]["multimodal_ready"],
-                                     plugins["tv1_sentiment"]["phobert_ready"])
+                    for old, key in (("tv1_sentiment", "sentiment"), ("tv2_spillover_graph", "spillover_graph"),
+                                     ("tv3_forecaster", "forecaster")):
+                        self.assertEqual(plugins[old], plugins[key])
+                    self.assertEqual(plugins["forecaster"]["multimodal_ready"],
+                                     plugins["sentiment"]["phobert_ready"])
                     state = svc._get_or_compute_state()
                     # Tin sau giờ đóng cửa 05/01 thuộc phiên 06/01 và chưa được dùng.
                     for ticker, expected in (("MBB", 0), ("FPT", 1)):

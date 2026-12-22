@@ -92,11 +92,12 @@ def evaluate(frame, features, splits, model):
                 for label, counts in zip(CLASSES, matrix):
                     matrices.append(dict(model=name, split=split, aspect=aspect, actual=label,
                                          **dict(zip(CLASSES, counts))))
-    report = PROJECT / "reports"
+    report = PROJECT / "reports/absa"
+    report.mkdir(parents=True, exist_ok=True)
     results = pd.DataFrame(metrics)
-    results.to_csv(report / "absa_metrics.csv", index=False)
-    pd.DataFrame(matrices).to_csv(report / "absa_confusion.csv", index=False)
-    pd.concat(predictions_by_title).to_csv(report / "absa_predictions.csv", index=False)
+    results.to_csv(report / "metrics.csv", index=False)
+    pd.DataFrame(matrices).to_csv(report / "confusion.csv", index=False)
+    pd.concat(predictions_by_title).to_csv(report / "predictions.csv", index=False)
     print(results[results.aspect == "ALL"].to_string(index=False))
 
 

@@ -27,15 +27,15 @@ Mỗi tiêu đề có bốn nhãn độc lập. Gán `absent` khi khía cạnh v
 
 Ví dụ “Lợi nhuận tăng mạnh nhưng chủ tịch bị khởi tố” được gán EARNINGS tích cực và CORP_GOV tiêu cực. Hai khía cạnh còn lại vắng mặt.
 
-Gộp hai rổ, giữ lần xuất hiện đầu của mỗi văn bản đã tách từ. Tập huấn luyện 2020–2023 gồm 9.195 tiêu đề gán nhãn yếu theo từ khóa và cực tính từng mệnh đề trong [labels.py](../src/sentiment_absa/labels.py). Các nhãn được lưu trong `data/absa/weak_train.parquet`.
+Gộp hai rổ, giữ lần xuất hiện đầu của mỗi văn bản đã tách từ. Tập huấn luyện 2020–2023 gồm 9.195 tiêu đề gán nhãn yếu theo từ khóa và cực tính từng mệnh đề trong [labels.py](../../src/sentiment_absa/labels.py). Các nhãn được lưu trong `data/absa/weak_train.parquet`.
 
-[Bộ đối chiếu](../data/absa/review.csv) gồm 80 tiêu đề Validation từ 01/01 đến 24/04/2024 và 80 tiêu đề Test từ 03/03 đến 31/12/2025. Mỗi tập chọn 14 tiêu đề theo mỗi nhóm từ khóa, 8 tiêu đề ngẫu nhiên và 16 tiêu đề giàu tín hiệu tăng, giảm hoặc bất lợi. AI đọc và gán nhãn riêng cho bốn khía cạnh trước khi huấn luyện. Mẫu nhỏ, chọn có chủ đích và chưa được chuyên gia thẩm định, nên điểm số chỉ dùng cho đánh giá sơ bộ.
+[Bộ đối chiếu](../../data/absa/review.csv) gồm 80 tiêu đề Validation từ 01/01 đến 24/04/2024 và 80 tiêu đề Test từ 03/03 đến 31/12/2025. Mỗi tập chọn 14 tiêu đề theo mỗi nhóm từ khóa, 8 tiêu đề ngẫu nhiên và 16 tiêu đề giàu tín hiệu tăng, giảm hoặc bất lợi. AI đọc và gán nhãn riêng cho bốn khía cạnh trước khi huấn luyện. Mẫu nhỏ, chọn có chủ đích và chưa được chuyên gia thẩm định, nên điểm số chỉ dùng cho đánh giá sơ bộ.
 
 Khởi tạo từ [PhoBERT tiếng Việt của wonrax](https://huggingface.co/wonrax/phobert-base-vietnamese-sentiment/tree/9076a5896971b5d551588fe8a51c722c89731d36). Giữ cố định các khối attention, tinh chỉnh hệ số và độ lệch của LayerNorm cuối cùng cùng bộ phân loại bốn khía cạnh. Lấy trung bình theo token thực, giới hạn 128 token. Phép biến đổi affine cuối được thực hiện sau trung bình vì hai phép toán này giao hoán. Thống kê chuẩn hóa chỉ lấy trên Train. Dùng AdamW, seed 42, batch 128, chọn epoch có Macro-F1 Validation cao nhất trong 30 epoch.
 
-Mỗi khía cạnh dự báo bốn lớp. Điểm đưa vào tensor là xác suất tích cực trừ xác suất tiêu cực, đặt 0 khi dự báo trung lập hoặc vắng mặt. Tổng hợp trung bình từng khía cạnh theo ngày–mã rồi dùng cùng quy tắc suy giảm và tín hiệu ngành của Radar. Xem [quy ước tensor](evaluation_protocol.md#dữ-liệu-cảm-xúc).
+Mỗi khía cạnh dự báo bốn lớp. Điểm đưa vào tensor là xác suất tích cực trừ xác suất tiêu cực, đặt 0 khi dự báo trung lập hoặc vắng mặt. Tổng hợp trung bình từng khía cạnh theo ngày–mã rồi dùng cùng quy tắc suy giảm và tín hiệu ngành của Radar. Xem [quy ước tensor](../evaluation_protocol.md#dữ-liệu-cảm-xúc).
 
-Macro-F1 tính trung bình F1 của ba lớp có khía cạnh. Dự báo sai giữa `absent` và một trong ba lớp này vẫn tạo lỗi. Dòng ALL gộp 320 cặp tiêu đề–khía cạnh cho mỗi tập. Đối chứng từ khóa v1 chọn một khía cạnh chính. Xem [điểm](absa_metrics.csv), [ma trận nhầm lẫn, hàng là nhãn tham chiếu](absa_confusion.csv) và [dự báo theo URL](absa_predictions.csv).
+Macro-F1 tính trung bình F1 của ba lớp có khía cạnh. Dự báo sai giữa `absent` và một trong ba lớp này vẫn tạo lỗi. Dòng ALL gộp 320 cặp tiêu đề–khía cạnh cho mỗi tập. Đối chứng từ khóa v1 chọn một khía cạnh chính. Xem [điểm](metrics.csv), [ma trận nhầm lẫn, hàng là nhãn tham chiếu](confusion.csv) và [dự báo theo URL](predictions.csv).
 
 ## Kết quả trên bộ đối chiếu
 

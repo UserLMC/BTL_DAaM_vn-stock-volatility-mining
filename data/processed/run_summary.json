@@ -10,7 +10,7 @@
   "settings": {
     "data": {
       "reference": "data/reference",
-      "calendar": "data/tv2_calendar/trading_calendar.csv",
+      "calendar": "data/calendar/trading_calendar.csv",
       "news": "data/processed/news_cleaned.parquet",
       "study": "data/reference/study_tickers.csv",
       "selection_start": "2019-01-01",
