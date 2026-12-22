@@ -9,3 +9,6 @@ TV2_tu_du_lieu_den_do_thi.ipynb
 /data/absa/backbone/
 /data/absa/cache/
 
+
+/reports/ablation/runs/
+/reports/preperiod/ablation/runs/

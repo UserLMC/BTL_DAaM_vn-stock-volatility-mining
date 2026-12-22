@@ -29,6 +29,15 @@ STOCK_COHORT=study python -m src.evaluation.multimodal
 STOCK_COHORT=preperiod python -m src.evaluation.multimodal
 ```
 
+## Ablation Study và kiểm định thực nghiệm
+
+[Báo cáo Giai đoạn 4](reports/ablation/README.md) so sánh 9 cấu hình trên hai rổ, mỗi cấu hình dùng 3 seed. Xem [điểm tổng hợp](reports/ablation/summary.csv), [kiểm định theo cặp](reports/ablation/comparisons.csv) và [biểu đồ chênh lệch](reports/ablation/effects.png). Có thể tính lại kết quả từ dự báo đã lưu mà không huấn luyện lại.
+
+```bash
+python -m src.evaluation.ablation_stats
+MPLBACKEND=Agg python -m src.evaluation.ablation_plots
+```
+
 ## Chạy lại từ dữ liệu đã lưu
 
 Dùng Python 3.11 từ thư mục gốc. Trên máy đã cấu hình Conda có thể dùng `conda activate dev_env` trước khi chạy.

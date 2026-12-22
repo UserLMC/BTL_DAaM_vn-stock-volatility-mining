@@ -1,5 +1,7 @@
 # Giai đoạn 3 • Dự báo biến động với ST-GAT và PhoBERT
 
+Xem thêm [thực nghiệm Giai đoạn 4](ablation/README.md) để đối chiếu kết quả một seed dưới đây với ba seed và các biến thể đồ thị, lượng tin, cảm xúc và cổng kết hợp.
+
 ## Kết quả
 
 Thêm tin tức giúp QLIKE Test giảm khoảng 0,047% trên Study và 0,093% trên Preperiod so với đối chứng huấn luyện cùng lần. Trên Validation, QLIKE tăng nhẹ ở cả hai rổ. Với tiêu chí chọn mô hình theo Validation, **giá + đồ thị vẫn đứng trước**. Một lần chạy với seed 42 chưa đủ để kết luận tin tức cải thiện dự báo ổn định.

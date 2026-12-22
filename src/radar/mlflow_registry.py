@@ -88,10 +88,13 @@ def train_st_gat_bundle(
     lr: float = 3e-3,
     loss_beta: float = 0.04,
     max_epochs: int = 60,
+    *,
+    seed: int = SEED,
+    model_factory: type[SpilloverSTGAT] | None = None,
 ) -> dict:
     """Huấn luyện SpilloverSTGAT và trả về đầy đủ state_dict + scaler để lưu trữ & suy luận live."""
-    torch.manual_seed(SEED)
-    np.random.seed(SEED)
+    torch.manual_seed(seed)
+    np.random.seed(seed)
     torch.set_num_threads(1)
 
     train, val, test = periods["train"], periods["validation"], periods["test"]
@@ -130,7 +133,7 @@ def train_st_gat_bundle(
     te_win, te_adj, te_har, _ = _slice_tensors(test)
 
     model_cls = FullMultimodalSTGAT if multimodal else SpilloverSTGAT
-    model = model_cls(
+    model = (model_factory or model_cls)(
         n_features=price_dim,
         n_nodes=x_raw.shape[1],
         hidden_dim=hidden_dim,
