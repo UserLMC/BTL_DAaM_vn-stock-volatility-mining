@@ -20,6 +20,21 @@ DATA = PROJECT / "data"
 
 
 class ReviewTests(unittest.TestCase):
+    def test_dnse_reference_covers_both_cohorts(self):
+        keys = ["ticker", "time"]
+        cols = ["open", "high", "low", "close"]
+        expected = pd.concat([
+            pd.read_csv(folder / "processed/ohlc_corrections.csv")
+            for folder in (DATA, DATA / "preperiod")
+        ])[keys + ["dnse_" + col for col in cols]].drop_duplicates()
+        expected.columns = keys + cols
+        evidence = pd.read_csv(REF / "dnse_ohlc.csv")
+        pd.testing.assert_frame_equal(
+            evidence.set_index(keys, verify_integrity=True).sort_index(),
+            expected.set_index(keys, verify_integrity=True).sort_index(),
+            check_exact=True,
+        )
+
     def test_unverified_price_and_missing_bar_fail(self):
         bad = pd.DataFrame([dict(ticker="A", time="2020-01-02", open=10, high=8, low=7, close=8)])
         with self.assertRaises(ValueError):
@@ -31,8 +46,10 @@ class ReviewTests(unittest.TestCase):
         processed = DATA / "processed"
         calendar = pd.read_csv(processed / "trading_calendar.csv")
         missing = pd.read_csv(DATA / "tv2_calendar/missing_sessions.csv")
-        old = pd.read_parquet(DATA / "raw/vnindex_ohlcv_raw.parquet")
-        added = calendar.trading_date[~calendar.trading_date.isin(old.time)]
+        old = pd.read_csv(REF / "dnse_calendar.csv").trading_date
+        self.assertEqual(len(old), 1466)
+        self.assertTrue(old.isin(calendar.trading_date).all())
+        added = calendar.trading_date[~calendar.trading_date.isin(old)]
         self.assertEqual(added.tolist(), missing.trading_date.tolist())
         self.assertEqual(len(added), 33)
         moved = pd.read_csv(processed / "news_reassigned.csv")

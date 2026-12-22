@@ -10,7 +10,7 @@ import pandas as pd
 import torch
 
 from src.data_collection.process_market_data import align_and_compute_metrics
-from src.data_collection.vnstock_loader import extract_trading_calendar
+from src.data_collection.reconcile import REF, prepare
 from src.evaluation.naive_random_walk import load_market
 from src.evaluation.portfolio_backtest import evaluate_portfolio_performance, load_custom_predictions
 from src.evaluation.protocol import split_by_date
@@ -30,17 +30,21 @@ class MarketTests(unittest.TestCase):
             self.assertEqual(compute_rsi(prices).iloc[-1], expected)
 
     def test_duplicate_or_missing_first_price(self):
-        raw = pd.read_parquet(DATA / "raw/vnindex_ohlcv_raw.parquet").head(3)
+        raw = pd.read_parquet(REF / "candidates.parquet").query("ticker == 'VNINDEX'").head(3)
         for bad in (raw.iloc[1:], pd.concat([raw, raw.iloc[:1]])):
             with self.assertRaises(ValueError):
                 align_and_compute_metrics(bad, raw.time, "VNINDEX", "Market Index")
 
     def test_truncated_calendar_never_writes(self):
-        raw = pd.read_parquet(DATA / "raw/vnindex_ohlcv_raw.parquet")
-        with patch("src.data_collection.vnstock_loader.fetch_ohlcv", return_value=(raw, "fixture")), \
-                patch.object(pd.DataFrame, "to_parquet") as save:
-            with self.assertRaisesRegex(ValueError, "thiếu 33 phiên"):
-                extract_trading_calendar("2020-01-01", "2025-12-31", "unused", "unused")
+        history = pd.read_parquet(REF / "candidates.parquet")
+        added = pd.read_csv(DATA / "tv2_calendar/missing_sessions.csv").trading_date
+        truncated = history[~((history.ticker == "VNINDEX") & history.time.isin(added))]
+        with patch("pandas.read_parquet", return_value=truncated), \
+                patch.object(pd.DataFrame, "to_parquet") as save, \
+                patch.object(pd.DataFrame, "to_csv") as save_csv:
+            with self.assertRaisesRegex(ValueError, "VNINDEX lệch lịch"):
+                prepare()
+            save_csv.assert_not_called()
             save.assert_not_called()
 
     def test_scaler_only_uses_training_dates(self):

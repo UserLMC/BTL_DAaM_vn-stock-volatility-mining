@@ -6,7 +6,6 @@ from src.settings import COHORT, INPUT, PROJECT, PROCESSED_DIR
 from .universe import CANDIDATE_POOL
 
 REF = PROJECT / INPUT["reference"]
-DNSE = PROJECT / INPUT["dnse"]
 OHLC = ["open", "high", "low", "close"]
 KEY = ["ticker", "time"]
 GROUPS = {t: group for group, members in CANDIDATE_POOL.items() for t in members}
@@ -102,6 +101,14 @@ def check_transfers(prices, tickers, days, transfers):
     return panel.reset_index(), log
 
 
+def dnse_calendar():
+    """Frozen dates for the coverage check and news reassignment audit only."""
+    days = pd.read_csv(REF / "dnse_calendar.csv").trading_date
+    if days.empty or not days.is_unique or not days.is_monotonic_increasing:
+        raise ValueError("Lịch đối chứng DNSE không hợp lệ.")
+    return days
+
+
 def prepare():
     PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
     history = pd.read_parquet(REF / "candidates.parquet")
@@ -113,8 +120,7 @@ def prepare():
     index = history[history.ticker == "VNINDEX"]
     if index.time[index.time.between(days.iloc[0], days.iloc[-1])].tolist() != days.tolist():
         raise ValueError("VNINDEX lệch lịch tham chiếu.")
-    legacy = pd.read_parquet(DNSE / "vnindex_ohlcv_raw.parquet").assign(ticker="VNINDEX")
-    if not legacy.time.isin(days).all():
+    if not dnse_calendar().isin(days).all():
         raise ValueError("Lịch mới làm mất phiên đã có.")
     calendar = pd.DataFrame(dict(trading_date=days, day_of_week=dates.dt.day_name(),
                                  session_idx=range(len(days))))
@@ -138,8 +144,7 @@ def prepare():
     if (not np.isfinite(prices[OHLC + ["volume"]]).all().all()
             or (prices[OHLC] <= 0).any().any() or (prices.volume < 0).any()):
         raise ValueError("OHLCV không hữu hạn hoặc sai dấu.")
-    dnse = pd.concat([legacy, pd.read_parquet(DNSE / "ohlcv_30_tickers_raw.parquet"),
-                      pd.read_csv(REF / "mbs_dnse.csv")], ignore_index=True)
+    dnse = pd.read_csv(REF / "dnse_ohlc.csv")
     quote = pd.read_csv(REF / "cafef.csv").rename(columns={
         "Symbol": "ticker", "GiaMoCua": "open", "GiaCaoNhat": "high",
         "GiaThapNhat": "low", "GiaDongCua": "close"})

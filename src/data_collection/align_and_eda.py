@@ -3,6 +3,9 @@ import bisect
 import pandas as pd
 import matplotlib.pyplot as plt
 
+from .reconcile import dnse_calendar
+
+
 def parse_published_time(val):
     """Chuyển đổi chuỗi thời gian CafeF (vd: '15/05/2024 14:30') sang datetime."""
     if pd.isna(val):
@@ -68,8 +71,7 @@ def main():
 
     if valid_news.sector.isna().any():
         raise ValueError("Tin ngoài rổ nghiên cứu.")
-    legacy = pd.read_parquet(PROJECT / INPUT["dnse"] / "vnindex_ohlcv_raw.parquet")
-    old_days = list(pd.to_datetime(legacy.time))
+    old_days = list(pd.to_datetime(dnse_calendar()))
     old_set = set(old_days)
     audit = valid_news[["ticker", "url", "published_dt", "trading_date"]].copy()
     audit["previous_date"] = audit.published_dt.map(lambda dt: align_to_trading_day(dt, old_days, old_set))

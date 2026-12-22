@@ -47,17 +47,17 @@ python -m pip install -r requirements.txt
 python -m src.pipeline
 ```
 
-Lệnh `python -m src.pipeline` đọc giá thô, bảng đối chiếu và tin đã làm sạch. Lệnh tạo lại lịch, giá, thống kê, tin căn phiên, EDA, tensor, đồ thị, lưới tham số, baseline và backtest. Mỗi rổ được kiểm tra trong thư mục tạm. Chỉ sau khi cả hai rổ chạy thành công, chương trình mới thay các tệp đầu ra và phục hồi bản cũ nếu gặp lỗi khi thay tệp.
+Lệnh `python -m src.pipeline` đọc giá Vietcap từ `data/reference/candidates.parquet`, bảng đối chiếu và tin đã làm sạch. Lệnh tạo lại lịch, giá, thống kê, tin căn phiên, EDA, tensor, đồ thị, lưới tham số, baseline và backtest. Mỗi rổ được kiểm tra trong thư mục tạm. Chỉ sau khi cả hai rổ chạy thành công, chương trình mới thay các tệp đầu ra và phục hồi bản cũ nếu gặp lỗi khi thay tệp.
 
 - `python -m src.pipeline --check` chạy đủ các bước và bỏ kết quả tạm.
 - `python -m src.pipeline --config pipeline.toml` dùng [cấu hình](pipeline.toml) cho đường dẫn đầu vào, khoảng chọn rổ, ngưỡng thanh khoản, cửa sổ đồ thị, lưới và tỷ lệ chia tập. Đường dẫn dữ liệu tính từ thư mục gốc.
-- `python -m src.data_collection.audit_tv2_calendar` đối chiếu bản TV2 với DNSE và đồng bộ bản sao giá đã xử lý trong `data/tv2_calendar`. Bộ tải DNSE cũ xuất riêng vào `data/download`.
+- `python -m src.data_collection.audit_tv2_calendar` đối chiếu Vietcap với lịch DNSE và cập nhật hai báo cáo `missing_sessions.csv`, `ohlc_review.csv` trong `data/tv2_calendar`. Dùng bảng giá đã xử lý trong `data/processed` hoặc `data/preperiod/processed` theo rổ.
 
 ## Dữ liệu và quyết định xử lý
 
 | Hạng mục | Cách xử lý |
 |---|---|
-| Lịch | Đối chiếu VNINDEX với [lịch tham chiếu 1.499 phiên](data/tv2_calendar/trading_calendar.csv). Giữ nguyên DNSE trong `data/raw` để tái kiểm tra. [33 phiên bổ sung](data/tv2_calendar/missing_sessions.csv) có đủ 990 giá. [164 tin đổi phiên](data/processed/news_reassigned.csv) có cả ngày cũ và ngày mới. |
+| Lịch | Đối chiếu VNINDEX với [lịch tham chiếu 1.499 phiên](data/tv2_calendar/trading_calendar.csv). [Lịch DNSE 1.466 phiên](data/reference/dnse_calendar.csv) chỉ dùng để kiểm tra độ phủ và tính lại ngày tin cũ. [33 phiên bổ sung](data/tv2_calendar/missing_sessions.csv) có đủ 990 giá. [164 tin đổi phiên](data/processed/news_reassigned.csv) có cả ngày cũ và ngày mới. |
 | OHLC | [Nhật ký sửa 7 dòng](data/processed/ohlc_corrections.csv) lưu cả ba nguồn. Nhân OHLC CafeF với tỷ số đóng cửa Vietcap/CafeF và làm tròn 2 chữ số. Giữ đóng cửa và khối lượng Vietcap. Sai khác cho phép so với DNSE là 0,5% cho đóng cửa và 0,6% cho OHLC. Ngoài ngưỡng thì dừng. Rổ trước kỳ có [9 dòng cần sửa](data/preperiod/processed/ohlc_corrections.csv), gồm 3 dòng MBS và không có PLC. Riêng giá mở MBS 15/05/2025 dùng Vietcap vì khớp DNSE trong 0,1% và khác CafeF. |
 | Chuyển sàn | [Nhật ký 12 ngày–mã](data/processed/nontrading_sessions.csv) ghi nguồn xác minh. VND chuyển [sang HNX](https://thoibaonganhang.vn/vndirect-chuyen-san-sang-giao-dich-tren-hnx-113308.html) và [về HOSE](https://www.vndirect.com.vn/tin_vndirect/tb-chuyen-giao-dich-co-phieu-cong-ty-cp-chung-khoan-vndirect-ma-ck-vnd/). [CTR chuyển từ UPCoM sang HOSE](https://cafef.vn/viettel-construction-ctr-chuyen-niem-yet-hose-trong-thang-2-chot-gia-chao-san-85400-dong-co-phieu-20220215151004956.chn). Có 7 dòng vắng và 5 dòng CTR lặp trong khoảng ngừng giao dịch. Giá mang sang chỉ giữ trục thời gian. Loại nhãn này khi fit và kiểm định. Giá thiếu ngoài khoảng đã xác minh khiến quy trình dừng. |
 | Ngành | [ICB cấp 2](data/reference/icb.csv) lấy từ trường `icbCode2` của [Vietcap](https://trading.vietcap.com.vn/api/price/symbols/getAll). Đồ thị tĩnh nối các mã cùng ICB. Sáu nhóm của [đề tài](src/data_collection/universe.py) dùng để lấy mẫu, tổng hợp tin và tính VAR. Rổ khảo sát có 11 mã ngành ICB phân biệt. |
@@ -71,6 +71,6 @@ Việc chọn rổ trước kỳ loại ảnh hưởng trực tiếp của thanh
 
 ### Nguồn và tái lập
 
-Tệp `data/reference/candidates.parquet` lưu OHLCV của VNINDEX và 47 mã theo [API Vietcap](https://trading.vietcap.com.vn/api/chart/OHLCChart/gap-chart) từ 2019 đến hết 2025. Có thể tải riêng giá và ICB bằng `python -m src.data_collection.fetch_reference data/new_snapshot` vào thư mục chưa tồn tại. So sánh trước khi đổi cấu hình. Cần giữ các bảng đối chứng cùng thư mục tham chiếu gồm `transfers.csv`, [CafeF](data/reference/cafef.csv) và [DNSE bổ sung cho MBS](data/reference/mbs_dnse.csv). Các dòng đối chứng lấy từ [lịch sử CafeF](https://cafef.vn/du-lieu/Ajax/PageNew/DataHistory/PriceHistory.ashx) và [DNSE](https://services.entrade.com.vn/chart-api/v2/ohlcs/stock), giá DNSE trong tệp tính bằng đồng.
+Tệp `data/reference/candidates.parquet` lưu OHLCV của VNINDEX và 47 mã theo [API Vietcap](https://trading.vietcap.com.vn/api/chart/OHLCChart/gap-chart) từ 2019 đến hết 2025. Có thể tải riêng giá và ICB bằng `python -m src.data_collection.fetch_reference data/new_snapshot` vào thư mục chưa tồn tại. So sánh trước khi đổi cấu hình. Cần giữ các bảng đối chứng cùng thư mục tham chiếu gồm `transfers.csv`, [CafeF](data/reference/cafef.csv) và [10 dòng OHLC đối chứng DNSE của cả hai rổ](data/reference/dnse_ohlc.csv). Các dòng đối chứng lấy từ [lịch sử CafeF](https://cafef.vn/du-lieu/Ajax/PageNew/DataHistory/PriceHistory.ashx) và [DNSE](https://services.entrade.com.vn/chart-api/v2/ohlcs/stock), giá DNSE trong tệp tính bằng đồng.
 
 Xem [quy ước đánh giá](reports/evaluation_protocol.md) và [đặc tả đồ thị](src/spillover_graph/README.md).
