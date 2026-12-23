@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/vievolatility-3d.png" width="180" alt="Logo VieVolatility" />
+    <img src="docs/assets/vievolatility-3d.png" width="180" alt="Logo VieVolatility" />
 </p>
 
 <h1 align="center">VieVolatility</h1>
