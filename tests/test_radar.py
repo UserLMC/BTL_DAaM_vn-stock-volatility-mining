@@ -1,8 +1,9 @@
-"""Kiểm thử toàn diện cho tầng công nghiệp hóa VN Stock Risk & Contagion Radar (`src/radar/`)."""
+"""Kiểm thử toàn diện cho tầng công nghiệp hóa VieVolatility (`src/radar/`)."""
 
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -15,7 +16,8 @@ import pandas as pd
 from src.radar.api import app, get_service
 from src.radar.calendar import next_business_date
 from src.radar.config import RadarConfig, VNMarketRules
-from src.radar.mlflow_registry import HAS_MLFLOW
+from src.radar import flows
+from src.radar.mlflow_registry import RadarModelRegistry
 from src.radar.ingestion import (
     compute_dynamic_count_back,
     detect_corporate_action_restatement,
@@ -41,6 +43,43 @@ def _make_temp_config(folder: Path) -> RadarConfig:
         mlflow_experiment="test_radar_exp",
         mlflow_model_name="test_stgat",
     )
+
+
+class InferenceOnlyTests(unittest.TestCase):
+    def test_dashboard_stays_available_without_checkpoint(self):
+        with TemporaryDirectory() as folder, patch.dict("os.environ", RADAR_SYNC_ON_STARTUP="false"):
+            svc = RadarService(_make_temp_config(Path(folder)))
+            with (patch.dict(app.dependency_overrides, {get_service: lambda: svc}),
+                  patch.object(svc.store, "bootstrap_from_research", return_value={}),
+                  patch.object(svc.registry, "train_and_register_walk_forward") as train):
+                with TestClient(app) as client:
+                    self.assertIn("VieVolatility", client.get("/").text)
+                    self.assertEqual(client.get("/static/vievolatility.svg").status_code, 200)
+                    self.assertEqual(client.get("/api/v1/health").json()["status"], "checkpoint_missing")
+                    for path in ("ready", "radar/latest", "radar/ticker/FPT", "portfolio/paper-trading",
+                                 "portfolio/backtest", "monitoring/overview", "spillover/network"):
+                        response = client.get("/api/v1/" + path)
+                        self.assertEqual(response.status_code, 503, path)
+                        self.assertIn("checkpoint.pt", response.json()["detail"])
+                    svc.registry.champion_dir.mkdir(exist_ok=True)
+                    (svc.registry.champion_dir / "checkpoint.pt").touch()
+                    self.assertIn("metadata.json", client.get("/api/v1/ready").json()["detail"])
+                train.assert_not_called()
+
+    def test_sync_never_trains_even_after_many_sessions(self):
+        with TemporaryDirectory() as folder:
+            cfg = _make_temp_config(Path(folder))
+            refresh = getattr(flows.task_refresh_serving_state, "fn", flows.task_refresh_serving_state)
+            with (patch.object(LiveRadarStore, "bootstrap_from_research", return_value={}),
+                  patch.object(flows, "task_sync_market", return_value={"new_sessions": 60}),
+                  patch.object(flows, "task_sync_news", return_value={"new_articles": 2}),
+                  patch.object(flows, "task_refresh_serving_state", refresh),
+                  patch.object(RadarModelRegistry, "train_and_register_walk_forward") as train):
+                for flow in (flows.catchup_and_refresh_flow, flows.pre_market_forecast_flow,
+                             flows.post_market_sync_flow, flows.bootstrap_radar_flow):
+                    result = getattr(flow, "fn", flow)(cfg)
+                    self.assertEqual(result.get("state", result)["status"], "checkpoint_missing")
+                train.assert_not_called()
 
 
 class RegistryTests(unittest.TestCase):
@@ -310,34 +349,51 @@ class IngestionAndApiIntegrationTests(unittest.TestCase):
             self.assertEqual(news_res["new_articles"], 2)
 
             svc = RadarService(cfg)
+            # Stand-in predictions exercise the real API and ledger without any training.
+            graph = json.loads((cfg.research_data_dir / "processed/run_summary.json").read_text())["graph"]
+            hp = {key: graph[key] for key in ("gamma", "fevd_horizon", "window_size", "top_k")}
+            metadata = dict(alias="@champion", run_id="fixture", model_name="ST-GAT",
+                            version="v1", hyperparams=hp)
+            svc.registry.champion_dir.mkdir(exist_ok=True)
+            (svc.registry.champion_dir / "metadata.json").write_text(json.dumps(metadata))
+            (svc.registry.champion_dir / "checkpoint.pt").touch()
+
+            def predict(_bundle, panel):
+                days, tickers = panel["y"].shape
+                preds = 0.02 + 0.005 * np.sin(np.arange(days)[:, None] + np.arange(tickers))
+                return preds, preds[-1]
+
+            bundles = ({"metadata": metadata, "hyperparams": hp}, None)
+            load = self.enterContext(patch.object(svc.registry, "load_active_bundles", return_value=bundles))
+            self.enterContext(patch("src.radar.service.predict_with_saved_st_gat", side_effect=predict))
+            self.enterContext(patch.dict("os.environ", RADAR_SYNC_ON_STARTUP="false"))
+            train = self.enterContext(patch.object(svc.registry, "train_and_register_walk_forward",
+                                                   side_effect=AssertionError("unexpected training")))
             ready = svc.ensure_ready()
             self.assertEqual(ready["last_closed_date"], "2026-01-05")
             self.assertEqual(ready["next_trading_date"], "2026-01-06")
-            if HAS_MLFLOW:
-                runs = svc.registry.load_runs_history()
-                self.assertEqual(len(runs), 5)
-                self.assertTrue(all(run["mlflow_synced"] for run in runs))
+            train.assert_not_called()
 
             app.dependency_overrides[get_service] = lambda: svc
             try:
                 with TestClient(app) as client:
                     r_root = client.get("/")
                     self.assertEqual(r_root.status_code, 200)
-                    self.assertIn("VN Stock Risk", r_root.text)
+                    self.assertIn("VieVolatility", r_root.text)
                     for path in ("/static/app.js", "/static/styles.css"):
                         self.assertEqual(client.get(path).status_code, 200)
 
                     # Khi tin mới đến và cache giá cũ, các request phải dùng chung một lần tính.
                     svc.store.news_path.touch()
                     np.savez(svc.registry.baselines_cache_path, dates=["2025-12-31"])
-                    with patch.object(svc.registry, "load_active_bundles", wraps=svc.registry.load_active_bundles) as load:
-                        self.assertEqual(client.get("/api/v1/ready").status_code, 200)
-                        load.assert_not_called()
-                        with ThreadPoolExecutor(max_workers=4) as pool:
-                            states = list(pool.map(lambda _: svc._get_or_compute_state(), range(4)))
-                        load.assert_called_once()
-                        self.assertTrue(all(s is states[0] for s in states))
-                    with patch.object(svc.registry, "has_champion", return_value=False):
+                    load.reset_mock()
+                    self.assertEqual(client.get("/api/v1/ready").status_code, 200)
+                    load.assert_not_called()
+                    with ThreadPoolExecutor(max_workers=4) as pool:
+                        states = list(pool.map(lambda _: svc._get_or_compute_state(), range(4)))
+                    load.assert_called_once()
+                    self.assertTrue(all(s is states[0] for s in states))
+                    with patch.object(svc.registry, "missing_champion_files", return_value=["checkpoint.pt"]):
                         self.assertEqual(client.get("/api/v1/ready").status_code, 503)
                     r_health = client.get("/api/v1/health")
                     self.assertEqual(r_health.status_code, 200)
@@ -347,8 +403,7 @@ class IngestionAndApiIntegrationTests(unittest.TestCase):
                     for old, key in (("tv1_sentiment", "sentiment"), ("tv2_spillover_graph", "spillover_graph"),
                                      ("tv3_forecaster", "forecaster")):
                         self.assertEqual(plugins[old], plugins[key])
-                    self.assertEqual(plugins["forecaster"]["multimodal_ready"],
-                                     plugins["sentiment"]["phobert_ready"])
+                    self.assertFalse(plugins["forecaster"]["multimodal_ready"])
                     state = svc._get_or_compute_state()
                     for key in ("gamma", "fevd_horizon", "window_size", "top_k"):
                         self.assertEqual(state["panel"][key], state["champion_meta"]["hyperparams"][key])
@@ -366,7 +421,8 @@ class IngestionAndApiIntegrationTests(unittest.TestCase):
                     r_tk = client.get("/api/v1/radar/ticker/FPT")
                     self.assertEqual(r_tk.status_code, 200)
                     self.assertEqual(r_tk.json()["ticker"], "FPT")
-                    self.assertEqual(set(state["baselines"]), {"HAR-RV"})
+                    self.assertEqual(r_tk.json()["har_rv_pred_daily_vol_pct"], [])
+                    self.assertEqual(state["baselines"], {})
 
                     r_sp = client.get("/api/v1/spillover/network")
                     self.assertEqual(r_sp.status_code, 200)
@@ -382,7 +438,8 @@ class IngestionAndApiIntegrationTests(unittest.TestCase):
                         m for m in bt_data["metrics"] if m["strategy"] == "ST-GAT (Naive Daily Rebalance)"
                     )
                     self.assertLess(ctrl_row["avg_daily_turnover_pct"], naive_row["avg_daily_turnover_pct"])
-                    self.assertGreater(ctrl_row["net_sharpe_ratio"], naive_row["net_sharpe_ratio"])
+                    self.assertEqual(len(bt_data["missing_baselines"]), 3)
+                    self.assertTrue(np.isfinite(ctrl_row["net_sharpe_ratio"]))
 
                     r_pt = client.get("/api/v1/portfolio/paper-trading")
                     self.assertEqual(r_pt.status_code, 200)
@@ -394,7 +451,15 @@ class IngestionAndApiIntegrationTests(unittest.TestCase):
                     selected = r_mon.json()["research_evidence"]["top_graph_configs"][0]
                     for key, value in r_mon.json()["forecast_graph"].items():
                         self.assertEqual(value, selected[key])
-                    self.assertIn(r_mon.json()["drift_gate"]["status"], {"HEALTHY", "WATCH", "RETRAIN_RECOMMENDED"})
+                    self.assertEqual(r_mon.json()["drift_gate"]["status"], "BASELINE_UNAVAILABLE")
+                    panel = state["panel"]
+                    values = np.full(tuple(panel["y"].shape), 0.02)
+                    np.savez(svc.registry.baselines_cache_path, dates=panel["dates"], tickers=panel["tickers"],
+                             har_rv=values, garch=values, xgboost=values)
+                    restored = client.get("/api/v1/monitoring/overview").json()
+                    self.assertIn(restored["drift_gate"]["status"], {"HEALTHY", "WATCH", "RETRAIN_RECOMMENDED"})
+                    self.assertEqual(client.get("/api/v1/portfolio/backtest").json()["missing_baselines"], [])
+                    train.assert_not_called()
             finally:
                 app.dependency_overrides.clear()
 

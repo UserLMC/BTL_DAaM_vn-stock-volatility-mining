@@ -290,10 +290,12 @@ class RadarModelRegistry:
         self.baselines_cache_path = self.registry_dir / "baselines_predictions.npz"
         self.registry_dir.mkdir(parents=True, exist_ok=True)
 
+    def missing_champion_files(self) -> list[str]:
+        return [name for name in ("checkpoint.pt", "metadata.json")
+                if not (self.champion_dir / name).is_file()]
+
     def has_champion(self) -> bool:
-        return (self.champion_dir / "checkpoint.pt").exists() and (
-            self.champion_dir / "metadata.json"
-        ).exists()
+        return not self.missing_champion_files()
 
     def load_runs_history(self) -> list[dict]:
         if not self.runs_path.exists():
@@ -323,7 +325,7 @@ class RadarModelRegistry:
 
     def load_champion_bundle(self) -> dict:
         if not self.has_champion():
-            raise FileNotFoundError("Chưa có model @champion trong Registry. Hãy chạy train_and_register trước.")
+            raise FileNotFoundError("Chưa có model @champion trong Registry. Hãy khôi phục checkpoint.pt và metadata.json.")
         payload = torch.load(
             self.champion_dir / "checkpoint.pt", map_location="cpu", weights_only=True
         )

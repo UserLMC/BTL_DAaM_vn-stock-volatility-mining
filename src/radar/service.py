@@ -31,6 +31,10 @@ _state_lock = Lock()
 _baseline_lock = Lock()
 
 
+class CheckpointUnavailable(RuntimeError):
+    """Radar can still serve the dashboard and sync raw data."""
+
+
 class RadarService:
     """Quản lý bộ nhớ đệm thông minh theo mtime và phục vụ dữ liệu cho FastAPI / CLI / Dashboard."""
 
@@ -46,16 +50,25 @@ class RadarService:
         news_m = self.store.news_path.stat().st_mtime_ns if self.store.news_path.exists() else 0
         files = [folder / name for folder in (self.registry.champion_dir, self.registry.challenger_dir)
                  for name in ("checkpoint.pt", "metadata.json")]
+        files.append(self.registry.baselines_cache_path)
         return (ohlcv_m, news_m, *(p.stat().st_mtime_ns if p.exists() else 0 for p in files))
 
-    def ensure_ready(self, force_retrain: bool = False) -> dict:
+    def require_checkpoint(self) -> None:
+        missing = self.registry.missing_champion_files()
+        if missing:
+            raise CheckpointUnavailable(
+                f"Thiếu {', '.join(missing)} trong registry/champion của kho {self.config.cohort}. "
+                "Hãy khôi phục bộ checkpoint và metadata cùng phiên bản rồi nhấn Thử lại. "
+                "VieVolatility không tự huấn luyện."
+            )
+
+    def ensure_ready(self) -> dict:
         boot = self.store.bootstrap_from_research(force=False)
-        train_summary = None
-        if force_retrain or not self.registry.has_champion():
-            panel = build_live_panel_and_next_step(self.store)
-            train_summary = self.registry.train_and_register_walk_forward(panel, force_promote=not self.registry.has_champion())
-            self._cache_signature = None
-        state = self._get_or_compute_state()
+        try:
+            state = self._get_or_compute_state()
+        except CheckpointUnavailable as exc:
+            return {"status": "checkpoint_missing", "message": str(exc), "bootstrap": boot,
+                    "training": None}
         issued = False
         scored = score_forecasts(self.store, state["panel"])
         if state["challenger_meta"]:
@@ -65,7 +78,7 @@ class RadarService:
         self._materialize_ledgers(state)
         return {
             "bootstrap": boot,
-            "training": train_summary,
+            "status": "ready", "training": None,
             "last_closed_date": state["panel"]["last_closed_date"],
             "next_trading_date": state["panel"]["next_trading_date"],
             "champion_version": state["champion_meta"].get("version", "v1"),
@@ -79,11 +92,9 @@ class RadarService:
             return self._load_state()
 
     def _load_state(self) -> dict:
-        if not self.store.is_bootstrapped() or not self.registry.has_champion():
+        self.require_checkpoint()
+        if not self.store.is_bootstrapped():
             self.store.bootstrap_from_research(force=False)
-            panel = build_live_panel_and_next_step(self.store)
-            if not self.registry.has_champion():
-                self.registry.train_and_register_walk_forward(panel, force_promote=True)
 
         sig = self._current_signature()
         if self._cached_state is not None and self._cache_signature == sig:
@@ -124,27 +135,29 @@ class RadarService:
         self._cache_signature = sig
         return self._cached_state
 
-    def _baseline(self, state: dict, name: str) -> np.ndarray:
-        """Chỉ tính mô hình đối chiếu được yêu cầu, tối đa một lần cho mỗi bộ dữ liệu."""
-        from src.evaluation.portfolio_backtest import predict_garch11
-        from src.models.price_baselines import har_rv, xgboost_price
-
+    def _baseline(self, state: dict, name: str) -> np.ndarray | None:
+        """Only use saved predictions aligned with the current price snapshot."""
         with _baseline_lock:
             values = state["baselines"]
             if name in values:
                 return values[name]
             panel = state["panel"]
             cache = self.registry.baselines_cache_path
-            if not values and cache.exists() and cache.stat().st_mtime_ns >= state["price_mtime"]:
-                with np.load(cache, allow_pickle=False) as npz:
-                    if (npz["dates"].tolist() == panel["dates"]
-                            and npz["tickers"].tolist() == panel["tickers"]):
-                        values.update({"HAR-RV": npz["har_rv"], "GARCH(1,1)": npz["garch"],
-                                       "XGBoost": npz["xgboost"]})
-            if name not in values:
-                fit = {"HAR-RV": har_rv, "GARCH(1,1)": predict_garch11, "XGBoost": xgboost_price}
-                values[name] = fit[name](panel, split_by_date(panel["dates"]))
-            return values[name]
+            if not cache.is_file() or cache.stat().st_mtime_ns < state["price_mtime"]:
+                return None
+            key = {"HAR-RV": "har_rv", "GARCH(1,1)": "garch", "XGBoost": "xgboost"}[name]
+            with np.load(cache, allow_pickle=False) as data:
+                if ("dates" not in data or "tickers" not in data or key not in data
+                        or data["dates"].tolist() != panel["dates"]
+                        or data["tickers"].tolist() != panel["tickers"]):
+                    return None
+                preds = data[key]
+                # Warm-up and training dates can legitimately have no predictions.
+                test = split_by_date(panel["dates"])["test"]
+                if preds.shape != tuple(panel["y"].shape) or not np.isfinite(preds[test]).all():
+                    return None
+                values[name] = preds
+                return preds
 
     def _materialize_ledgers(self, state: dict) -> None:
         """Cập nhật bảng forecast_ledger và sổ cái Paper-Trading 1 tỷ VND trong SQLite."""
@@ -271,11 +284,14 @@ class RadarService:
         return panel_px[:, :, 0], panel_px[:, :, 1], prev_close_vec
 
     def get_health(self) -> dict:
-        state = self._get_or_compute_state()
+        try:
+            state = self._get_or_compute_state()
+        except CheckpointUnavailable as exc:
+            return {"status": "checkpoint_missing", "service": "VieVolatility", "message": str(exc)}
         panel = state["panel"]
         return {
             "status": "ok",
-            "service": "VN Stock Risk & Contagion Radar",
+            "service": "VieVolatility",
             "cohort": self.config.cohort,
             "last_closed_date": panel["last_closed_date"],
             "next_trading_date": panel["next_trading_date"],
@@ -390,7 +406,10 @@ class RadarService:
         dates = panel["dates"][-lookback:]
         realized = (panel["y"].numpy()[-lookback:, ni] * 100.0).round(4).tolist()
         predicted = (state["hist_preds"][-lookback:, ni] * 100.0).round(4).tolist()
-        har_pred = (self._baseline(state, "HAR-RV")[-lookback:, ni] * 100.0).round(4).tolist()
+        har = self._baseline(state, "HAR-RV")
+        har_pred = []
+        if har is not None and np.isfinite(har[-lookback:, ni]).all():
+            har_pred = (har[-lookback:, ni] * 100.0).round(4).tolist()
 
         news_df = self.store.load_news()
         tk_news = []
@@ -472,9 +491,10 @@ class RadarService:
         ]
 
         for b_name in ("GARCH(1,1)", "HAR-RV", "XGBoost"):
-            b_targets = compute_capped_inverse_variance_weights(
-                self._baseline(state, b_name)[test_sl], max_weight=max_weight
-            )
+            baseline = self._baseline(state, b_name)
+            if baseline is None:
+                continue
+            b_targets = compute_capped_inverse_variance_weights(baseline[test_sl], max_weight=max_weight)
             sim_configs.append(
                 (
                     f"{b_name} (Controlled)",
@@ -514,9 +534,7 @@ class RadarService:
         for label, arr in [
             ("ST-GAT (T+2.5 + Turnover Ctrl)", st_preds),
             ("ST-GAT (Naive Daily Rebalance)", st_preds),
-            ("GARCH(1,1) (Controlled)", state["baselines"]["GARCH(1,1)"][test_sl]),
-            ("HAR-RV (Controlled)", state["baselines"]["HAR-RV"][test_sl]),
-            ("XGBoost (Controlled)", state["baselines"]["XGBoost"][test_sl]),
+            *((f"{name} (Controlled)", preds[test_sl]) for name, preds in state["baselines"].items()),
         ]:
             yt = np.maximum(y_test, EPS_VOL)
             yp = np.maximum(arr, EPS_VOL)
@@ -596,6 +614,8 @@ class RadarService:
                 "sell_cost_bps": sell_cost_bps,
             },
             "metrics": metrics_table,
+            "missing_baselines": [name for name in ("HAR-RV", "GARCH(1,1)", "XGBoost")
+                                  if name not in state["baselines"]],
             "dates": test_dates,
             "nav_series": nav_series,
             "drawdown_pct_series": dd_series,
@@ -603,6 +623,7 @@ class RadarService:
         }
 
     def get_paper_trading_summary(self) -> dict:
+        self.require_checkpoint()
         pt = self.store.get_paper_trading_state(max_orders=150)
         if not pt["nav_history"]:
             self.ensure_ready()
@@ -644,24 +665,23 @@ class RadarService:
         dates_oos = panel["dates"][test_sl]
         y_oos = np.maximum(panel["y"].numpy()[test_sl], EPS_VOL)
         st_oos = np.maximum(state["hist_preds"][test_sl], EPS_VOL)
-        har_oos = np.maximum(self._baseline(state, "HAR-RV")[test_sl], EPS_VOL)
-        gar_oos = np.maximum(self._baseline(state, "GARCH(1,1)")[test_sl], EPS_VOL)
 
-        def _daily_qlike(yt: np.ndarray, yp: np.ndarray) -> np.ndarray:
-            r = (yt ** 2) / (yp ** 2)
-            return np.mean(r - np.log(r) - 1.0, axis=1)
+        def rolling(predictions):
+            if predictions is None:
+                return []
+            ratio = (y_oos / np.maximum(predictions[test_sl], EPS_VOL)) ** 2
+            daily = np.mean(ratio - np.log(ratio) - 1.0, axis=1)
+            return pd.Series(daily).rolling(rolling_window, min_periods=5).mean().bfill().round(4).tolist()
 
-        q_st = _daily_qlike(y_oos, st_oos)
-        q_har = _daily_qlike(y_oos, har_oos)
-        q_gar = _daily_qlike(y_oos, gar_oos)
-
-        s_st = pd.Series(q_st).rolling(rolling_window, min_periods=5).mean().bfill().round(4).tolist()
-        s_har = pd.Series(q_har).rolling(rolling_window, min_periods=5).mean().bfill().round(4).tolist()
-        s_gar = pd.Series(q_gar).rolling(rolling_window, min_periods=5).mean().bfill().round(4).tolist()
-
-        latest_st_q = float(s_st[-1])
-        latest_har_q = float(s_har[-1])
-        if latest_st_q <= latest_har_q:
+        s_st = rolling(state["hist_preds"])
+        s_har = rolling(self._baseline(state, "HAR-RV"))
+        s_gar = rolling(self._baseline(state, "GARCH(1,1)"))
+        latest_st_q = s_st[-1]
+        latest_har_q = s_har[-1] if s_har else None
+        if latest_har_q is None:
+            drift_status = "BASELINE_UNAVAILABLE"
+            drift_msg = "Chưa có dự báo HAR-RV khớp dữ liệu hiện tại. Chưa thể đánh giá độ lệch."
+        elif latest_st_q <= latest_har_q:
             drift_status = "HEALTHY"
             drift_msg = (
                 f"ST-GAT đang dẫn đầu: Rolling {rolling_window}D QLIKE = {latest_st_q:.4f} "
@@ -706,8 +726,8 @@ class RadarService:
                 "status": drift_status,
                 "rolling_window_days": rolling_window,
                 "latest_st_gat_qlike": round(latest_st_q, 4),
-                "latest_har_rv_qlike": round(latest_har_q, 4),
-                "latest_garch_qlike": round(float(s_gar[-1]), 4),
+                "latest_har_rv_qlike": latest_har_q,
+                "latest_garch_qlike": s_gar[-1] if s_gar else None,
                 "message": drift_msg,
             },
             "rolling_series": {

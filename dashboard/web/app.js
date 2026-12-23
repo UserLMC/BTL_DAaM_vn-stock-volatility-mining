@@ -65,6 +65,11 @@ let spilloverCache = null;
 
 async function apiGet(path) {
   const res = await fetch(path, { signal: AbortSignal.timeout(30000) });
+  if (res.status === 503) {
+    const error = await res.json();
+    if (error.code === "checkpoint_missing") throw Object.assign(new Error(error.detail), {code:error.code});
+    throw new Error("Service unavailable");
+  }
   if (!res.ok) throw new Error(`API error ${res.status}: ${await res.text()}`);
   return res.json();
 }
@@ -128,11 +133,21 @@ async function showPage(id) {
   document.querySelectorAll(".tab-panel").forEach(p => p.classList.toggle("active", p.id === id));
   el("page-title").textContent = pages[id][0];
   const status = el("status");
+  status.classList.remove("checkpoint");
+  el(id).hidden = false;
   status.hidden = loaded.has(id);
   status.textContent = "Đang tải dữ liệu…";
   try {
     if (!loaded.has(id)) {
       if (id !== "tab-radar") {
+        if (!radarCache) {
+          const health = await apiGet("/api/v1/health");
+          if (request !== viewRequest) return;
+          if (health.status === "checkpoint_missing") {
+            throw Object.assign(new Error(health.message), {code:health.status});
+          }
+          setSession(health);
+        }
         await chartsReady().catch(() => showSyncNotice("Không tải được biểu đồ", "Kiểm tra kết nối và thử lại.", "warning"));
         if (request !== viewRequest) return;
       }
@@ -148,6 +163,25 @@ async function showPage(id) {
     return true;
   } catch (err) {
     if (request !== viewRequest) return;
+    if (err.code === "checkpoint_missing") {
+      loaded.clear();
+      radarCache = null;
+      el(id).hidden = true;
+      el("health-pill").className = "";
+      el("health-pill").textContent = "Thiếu checkpoint";
+      el("as-of").textContent = "";
+      el("session").textContent = "";
+      status.hidden = false;
+      status.classList.add("checkpoint");
+      const title = document.createElement("strong");
+      title.textContent = "Chưa có mô hình dự báo";
+      const retry = document.createElement("button");
+      retry.className = "btn btn-primary";
+      retry.textContent = "Thử lại";
+      retry.onclick = initAll;
+      status.replaceChildren(title, err.message, retry);
+      return false;
+    }
     if (!radarCache && id === "tab-radar") el("health-pill").textContent = "Chưa kết nối";
     status.hidden = false;
     const message = err.name === "TimeoutError" ? "Máy chủ chưa phản hồi sau 30 giây." :
@@ -375,6 +409,8 @@ function drawChart() {
   const box = el("chart-ticker-vol");
   if (!detail || !box.clientWidth) return;
   const count = Number(el("periods").querySelector('[aria-pressed="true"]').textContent);
+  const hasHar = detail.har_rv_pred_daily_vol_pct.length > 0;
+  if (!hasHar && hiddenSeries.has("Thực tế")) hiddenSeries.delete("ST-GAT");
   const dates = detail.dates.slice(-count);
   if (!hiddenSeries.has("ST-GAT")) dates.push(detail.next_trading_date);
   const series = [
@@ -382,13 +418,14 @@ function drawChart() {
     ["HAR-RV", "var(--baseline)", detail.har_rv_pred_daily_vol_pct.slice(-count)],
     ["ST-GAT", "var(--forecast)", [...detail.st_gat_pred_daily_vol_pct.slice(-count), detail.next_pred_daily_vol_pct]]
   ];
-  const visible = series.filter(([name]) => !hiddenSeries.has(name));
+  const available = series.filter(([, , values]) => values.length);
+  const visible = available.filter(([name]) => !hiddenSeries.has(name));
   const w = box.clientWidth, top = 15, bottom = 177, left = 34, right = w - 18;
   const max = Math.max(2, Math.ceil(Math.max(...visible.flatMap(s => s[2])) / 2) * 2);
   const x = i => left + (right-left) * i / Math.max(1, dates.length - 1);
   const y = value => bottom - (bottom-top) * value / max;
   const lines = series.map(([name,color,values], i) => {
-    if (hiddenSeries.has(name)) return "";
+    if (!values.length || hiddenSeries.has(name)) return "";
     const points = values.map((v,j) => x(j)+","+y(v)).join(" ");
     const area = i === 2 ? '<polygon fill="url(#vol-fill)" points="' + left + ',' + bottom + ' ' + points + ' ' + right + ',' + bottom + '"/>' : "";
     return area + '<polyline fill="none" stroke="' + color + '" stroke-width="' + (i===2 ? 2.5 : 1.5) +
@@ -399,7 +436,7 @@ function drawChart() {
     return '<path stroke="var(--border)" d="M'+left+' '+h+' H'+right+'"/><text y="'+(h+4)+'">'+String(v).replace(".",",")+'%</text>' +
       '<text text-anchor="middle" x="'+x(j)+'" y="199">'+dateVN(dates[j]).slice(0,5)+'</text>';
   });
-  box.innerHTML = '<div class="legend">' + series.map(([name,color]) =>
+  box.innerHTML = '<div class="legend">' + available.map(([name,color]) =>
     '<button aria-pressed="'+ !hiddenSeries.has(name) +'" style="--line:'+color+'">'+name+'</button>' ).join("") + '</div>' +
     '<svg tabindex="0" role="img" aria-label="Biến động '+escapeText(selected)+'. Dùng phím trái và phải để xem từng phiên." width="100%" height="208" fill="var(--muted)" font-size="11">' +
     '<defs><linearGradient id="vol-fill" x2="0" y2="1"><stop stop-color="var(--forecast)" stop-opacity=".23"/><stop offset="1" stop-color="var(--forecast)" stop-opacity="0"/></linearGradient></defs>' +
@@ -415,6 +452,12 @@ function drawChart() {
       [...box.querySelectorAll(".legend button")].find(b => b.textContent === name)?.focus({preventScroll:true});
     };
   });
+  if (!hasHar) {
+    const note = document.createElement("p");
+    note.className = "hint";
+    note.textContent = "Chưa có dự báo HAR-RV khớp dữ liệu hiện tại.";
+    box.append(note);
+  }
   const svg = box.querySelector("svg"), tip = box.querySelector(".tip");
   let index = dates.length - 1;
   function inspect(i) {
@@ -695,6 +738,9 @@ async function loadBacktestAndPaperTab() {
     apiGet("/api/v1/portfolio/paper-trading"),
   ]);
 
+  const missing = bt.missing_baselines || [];
+  el("baseline-note").hidden = !missing.length;
+  el("baseline-note").textContent = "Chưa có dự báo đối chứng khớp dữ liệu cho " + missing.join(", ") + ".";
   const btBody = document.querySelector("#backtest-table tbody");
   btBody.innerHTML = bt.metrics
     .map((m) => {
@@ -859,7 +905,7 @@ async function loadMlopsTab() {
   const m = await apiGet("/api/v1/monitoring/overview");
   const dg = m.drift_gate;
   const banner = document.getElementById("drift-banner");
-  const cls = dg.status === "HEALTHY" ? "pill-ok" : dg.status === "WATCH" ? "pill-warn" : "pill-danger";
+  const cls = dg.status === "HEALTHY" ? "pill-ok" : ["WATCH", "BASELINE_UNAVAILABLE"].includes(dg.status) ? "pill-warn" : "pill-danger";
   banner.innerHTML = `<span class="pill ${cls}">${escapeText(dg.status)}</span><span>${escapeText(dg.message)}</span>`;
 
   const series = m.rolling_series;
@@ -883,7 +929,7 @@ async function loadMlopsTab() {
         { x: rs.dates, y: rs.st_gat_qlike, name: "ST-GAT", type: "scatter", mode: "lines", line: { color: color("accent"), width: 2.2 } },
         { x: rs.dates, y: rs.har_rv_qlike, name: "HAR-RV", type: "scatter", mode: "lines", line: { color: color("warning"), width: 1.5, dash: "dash" } },
         { x: rs.dates, y: rs.garch_qlike, name: "GARCH(1,1)", type: "scatter", mode: "lines", line: { color: color("blue"), width: 1.4, dash: "dot" } },
-      ],
+      ].filter(trace => trace.y.length),
       {
         ...plotLayout(days ? "%d/%m" : "%m/%y"),
         legend: { orientation: "h", y: 1.03, yanchor:"bottom" },
@@ -1001,7 +1047,7 @@ function showSyncNotice(title, message, tone = "success") {
   setTimeout(() => notice.remove(), 7000);
 }
 
-function syncSummary(job, { market, news, state, auto_retrained }) {
+function syncSummary(job, { market, news, state }) {
   const date = (iso) => iso.split("-").reverse().join("/");
   if (job === "pre_market") {
     const articles = news.new_articles ? `${news.new_articles} tin mới` : "Không có tin mới";
@@ -1015,7 +1061,7 @@ function syncSummary(job, { market, news, state, auto_retrained }) {
   if (market.new_sessions) added.push(`${market.new_sessions} phiên`);
   if (news.new_articles) added.push(`${news.new_articles} tin`);
   const summary = added.length ? `Đã bổ sung ${added.join(" và ")}.` : "Không có phiên hoặc tin mới.";
-  return auto_retrained ? `${summary} Đã huấn luyện lại mô hình.` : summary;
+  return summary;
 }
 
 function bindSyncButton(id, job, pendingLabel, body = {}) {
@@ -1024,12 +1070,17 @@ function bindSyncButton(id, job, pendingLabel, body = {}) {
   btn.addEventListener("click", async () => {
     const buttons = document.querySelectorAll("#sync-menu button");
     buttons.forEach(b => b.disabled = true);
-    el("sync-menu").querySelector("summary").firstChild.textContent = pendingLabel;
+    el("sync-label").textContent = "Đang tải…";
     btn.textContent = pendingLabel;
     try {
       const result = await apiPost(`/api/v1/jobs/${job}`, body);
       try {
-        if (!await initAll()) throw new Error("refresh");
+        const refreshed = await initAll();
+        if (result.state?.status === "checkpoint_missing") {
+          showSyncNotice("Đã đồng bộ dữ liệu", "Thiếu checkpoint nên chưa cập nhật dự báo.", "warning");
+          return;
+        }
+        if (!refreshed) throw new Error("refresh");
       } catch (err) {
         console.error(err);
         showSyncNotice(`${label} đã hoàn tất`, "Chưa tải lại được dữ liệu. Hãy làm mới trang.", "warning");
@@ -1041,7 +1092,7 @@ function bindSyncButton(id, job, pendingLabel, body = {}) {
       showSyncNotice(`${label} chưa hoàn tất`, "Không thể đồng bộ dữ liệu. Vui lòng thử lại.", "error");
     } finally {
       buttons.forEach(b => b.disabled = false);
-      el("sync-menu").querySelector("summary").firstChild.textContent = "Đồng bộ ";
+      el("sync-label").textContent = "Đồng bộ";
       btn.textContent = label;
     }
   });
@@ -1098,10 +1149,7 @@ function bindEvents() {
 
 async function initAll() {
   loaded.clear();
-  if (current !== "tab-radar") apiGet("/api/v1/health").then(setSession).catch(() => {
-    el("health-pill").textContent = "Chưa kết nối";
-    el("health-pill").className = "";
-  });
+  radarCache = null;
   return showPage(current);
 }
 

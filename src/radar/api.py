@@ -1,4 +1,4 @@
-"""FastAPI Serving Layer + Interactive Dashboard Host cho VN Stock Risk & Contagion Radar.
+"""FastAPI Serving Layer + Interactive Dashboard Host cho VieVolatility.
 
 Chạy local:
     uvicorn src.radar.api:app --host 0.0.0.0 --port 8000 --reload
@@ -21,11 +21,10 @@ from .config import DEFAULT_MARKET_RULES, PROJECT_ROOT, get_radar_config
 from .flows import (
     bootstrap_radar_flow,
     catchup_and_refresh_flow,
-    monthly_walk_forward_retrain_flow,
     post_market_sync_flow,
     pre_market_forecast_flow,
 )
-from .service import RadarService
+from .service import CheckpointUnavailable, RadarService
 
 DASHBOARD_DIR = PROJECT_ROOT / "dashboard/web"
 
@@ -43,7 +42,9 @@ def get_service() -> RadarService:
 async def lifespan(_app: FastAPI):
     provider = _app.dependency_overrides.get(get_service, get_service)
     svc = provider()
-    svc.ensure_ready(force_retrain=False)
+    state = svc.ensure_ready()
+    if state["status"] == "checkpoint_missing":
+        print(state["message"], flush=True)
     # Nếu bật cờ RADAR_SYNC_ON_STARTUP=true, chạy ngầm luồng kéo bù dữ liệu mới nhất ngay khi mở server
     if os.environ.get("RADAR_SYNC_ON_STARTUP", "").lower() in {"1", "true", "yes"}:
         threading.Thread(target=catchup_and_refresh_flow, args=(svc.config,), daemon=True).start()
@@ -51,7 +52,7 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(
-    title="VN Stock Risk & Contagion Radar API",
+    title="VieVolatility API",
     description=(
         "Hệ thống MLOps & Định lượng dự báo biến động Garman-Klass, phân tích mạng lan truyền rủi ro "
         "liên ngành Diebold-Yilmaz, và mô phỏng danh mục Paper-Trading T+2.5 có kiểm soát Turnover."
@@ -68,8 +69,12 @@ app.add_middleware(
 )
 
 
+@app.exception_handler(CheckpointUnavailable)
+async def missing_checkpoint(_request, exc):
+    return JSONResponse(status_code=503, content={"code": "checkpoint_missing", "detail": str(exc)})
+
+
 class JobTriggerRequest(BaseModel):
-    force: bool = Field(default=False, description="Bắt buộc retrain hoặc promote khi gọi job.")
     max_news_pages: int = Field(default=1, ge=1, le=5, description="Số trang tin quét mỗi mã.")
 
 
@@ -82,7 +87,8 @@ def _verify_admin_token(x_radar_token: str | None = Header(default=None)) -> Non
 @app.get("/api/v1/ready", tags=["System"])
 def api_ready(service: RadarService = Depends(get_service)):
     """Sau lifespan, Docker chỉ cần kiểm tra kho dữ liệu và checkpoint còn sẵn sàng."""
-    if not service.store.is_bootstrapped() or not service.registry.has_champion():
+    service.require_checkpoint()
+    if not service.store.is_bootstrapped():
         raise HTTPException(status_code=503, detail="Thiếu dữ liệu hoặc mô hình Radar.")
     return {"status": "ready"}
 
@@ -184,22 +190,20 @@ def api_monitoring_overview(
 
 @app.post("/api/v1/jobs/{job_name}", tags=["Orchestration"])
 def api_trigger_job(
-    job_name: Literal["bootstrap", "catchup", "pre_market", "post_market", "retrain"],
+    job_name: Literal["bootstrap", "catchup", "pre_market", "post_market"],
     body: JobTriggerRequest = JobTriggerRequest(),
     _auth: None = Depends(_verify_admin_token),
     service: RadarService = Depends(get_service),
 ):
     cfg = service.config
     if job_name == "bootstrap":
-        return bootstrap_radar_flow(cfg, force_retrain=body.force)
+        return bootstrap_radar_flow(cfg)
     if job_name == "catchup":
         return catchup_and_refresh_flow(cfg)
     if job_name == "pre_market":
         return pre_market_forecast_flow(cfg, max_news_pages=body.max_news_pages)
     if job_name == "post_market":
         return post_market_sync_flow(cfg)
-    if job_name == "retrain":
-        return monthly_walk_forward_retrain_flow(cfg, force_promote=body.force)
     raise HTTPException(status_code=400, detail=f"Job không hỗ trợ: {job_name}")
 
 
@@ -212,4 +216,4 @@ def serve_dashboard_root():
     index_file = DASHBOARD_DIR / "index.html"
     if index_file.exists():
         return FileResponse(index_file)
-    return JSONResponse({"message": "VN Stock Risk & Contagion Radar API đang hoạt động. Xem /docs."})
+    return JSONResponse({"message": "VieVolatility API đang hoạt động. Xem /docs."})

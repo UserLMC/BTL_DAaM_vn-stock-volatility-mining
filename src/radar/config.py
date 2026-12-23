@@ -1,4 +1,4 @@
-"""Cấu hình tập trung cho hệ thống Risk & Contagion Radar (Production Layer)."""
+"""Cấu hình tập trung cho hệ thống VieVolatility (Production Layer)."""
 
 from __future__ import annotations
 

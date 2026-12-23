@@ -1,4 +1,4 @@
-name: Daily Risk & Contagion Radar Sync
+name: VieVolatility Daily Sync
 
 on:
   schedule:
@@ -16,7 +16,6 @@ on:
         options:
           - pre-market
           - post-market
-          - retrain
           - bootstrap
 
 permissions:

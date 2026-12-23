@@ -3,24 +3,21 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>VN Stock Risk &amp; Contagion Radar — MLOps &amp; Quant Terminal</title>
+  <link rel="icon" type="image/svg+xml" href="/static/vievolatility.svg" />
+  <title>VieVolatility — Dự báo biến động cổ phiếu Việt Nam</title>
   <script>
     // Chon giao dien truoc khi trinh duyet ve trang.
     try {
       if (localStorage.getItem("radar.theme") === "light") document.documentElement.dataset.theme = "light";
     } catch {}
   </script>
-  <link rel="stylesheet" href="/static/styles.css?v=8" />
+  <link rel="stylesheet" href="/static/styles.css?v=9" />
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
-      <svg viewBox="0 0 40 40" width="38" height="38" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-        <circle cx="20" cy="20" r="17"/><circle cx="20" cy="20" r="11" opacity=".5"/>
-        <path d="M20 20 32 8A17 17 0 0 0 13 4.5Z" fill="currentColor" opacity=".35"/>
-        <path d="M20 20 32 8"/><circle cx="20" cy="20" r="2" fill="currentColor"/><circle cx="11" cy="25" r="2" fill="currentColor"/>
-      </svg>
-      <strong>VN <span>Radar</span></strong>
+      <img src="/static/vievolatility.svg" width="38" height="38" alt="" />
+      <strong>Vie<span>Volatility</span></strong>
     </div>
     <nav class="nav-tabs" aria-label="Chức năng">
       <button class="tab-btn active" data-tab="tab-radar" aria-current="page"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></svg>Tổng quan</button>
@@ -37,11 +34,11 @@
         </svg>
       </button>
       <details id="sync-menu">
-        <summary class="btn btn-primary"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M21 10A9 9 0 0 0 5 6L3 9m0-6v6h6M3 14a9 9 0 0 0 16 4l2-3m0 6v-6h-6"/></svg>Đồng bộ <span aria-hidden="true">⌄</span></summary>
+        <summary class="btn btn-primary"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M21 10A9 9 0 0 0 5 6L3 9m0-6v6h6M3 14a9 9 0 0 0 16 4l2-3m0 6v-6h-6"/></svg><span id="sync-label">Đồng bộ</span> <span aria-hidden="true">⌄</span></summary>
         <div>
           <button id="btn-sync-pre">Quét tin trước phiên</button>
           <button id="btn-sync-post">Cập nhật giá đóng cửa</button>
-          <button id="btn-catchup" title="Tự huấn luyện lại nếu có ít nhất 22 phiên mới">Bù dữ liệu và cập nhật mô hình</button>
+          <button id="btn-catchup" title="Giữ nguyên mô hình hiện tại">Bù giá và tin còn thiếu</button>
           <a href="/docs" target="_blank" rel="noopener">Tài liệu API ↗</a>
         </div>
       </details>
@@ -235,6 +232,7 @@
             <p class="hint">Dòng được tô sáng tương ứng với chiến lược ở đầu trang.</p>
           </div>
         </div>
+        <p class="hint" id="baseline-note" hidden></p>
         <div class="table-wrap">
           <table id="backtest-table">
             <thead>

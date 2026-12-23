@@ -1,8 +1,8 @@
-# VN Stock Volatility Mining
+# <img src="dashboard/web/vievolatility.svg" width="42" alt="" /> VieVolatility
 
 **Dự báo biến động cổ phiếu Việt Nam trước giờ mở cửa bằng dữ liệu giá, cảm xúc từ tin tức và đồ thị lan truyền liên ngành.**
 
-**Tiến độ** · Đã hoàn thành Giai đoạn 1–4. Giai đoạn 5 đang triển khai. Dashboard có [bốn tab tương tác](#hướng-dẫn-sử-dụng-dashboard), hỗ trợ giao diện sáng và tối trên máy tính và điện thoại. Việc tiếp theo là backtest cấu hình đồ thị hỗn hợp đã chọn trên rổ Preperiod.
+**Tiến độ** · Đã hoàn thành Giai đoạn 1–4. Giai đoạn 5 đang triển khai. Dashboard có [bốn tab tương tác](#hướng-dẫn-sử-dụng-dashboard), hỗ trợ giao diện sáng và tối trên máy tính và điện thoại. Đã có backtest Preperiod. Cần xác nhận bản triển khai dùng đúng mô hình và hoàn tất [kế hoạch bàn giao](reports/project_review.md).
 
 [Mô tả đề tài](#mô-tả-đề-tài) · [Tiến độ](#tiến-độ) · [Chạy thử](#chạy-thử) · [Hướng dẫn Dashboard](#hướng-dẫn-sử-dụng-dashboard) · [Luồng xử lý](#luồng-xử-lý) · [Kết quả](#kết-quả) · [Cấu trúc](#cấu-trúc-dự-án) · [Tái lập](#tái-lập-thực-nghiệm) · [Kiểm thử](#kiểm-tra-trước-khi-commit)
 
@@ -30,9 +30,9 @@ Mô hình **ST-GAT** kết hợp diễn biến theo thời gian với thông tin
 
 ### Đầu ra và cách diễn giải
 
-Trước phiên **03/03/2025**, hệ thống dùng dữ liệu đến hết phiên **28/02/2025** để đưa ra một dự báo cho mỗi mã. Nếu VN Radar hiển thị **2,8%** ở cột *Dự báo ngày*, con số này ước lượng độ biến động trong phiên. Nó không cho biết chiều tăng giảm hay giới hạn dao động của giá.
+Trước phiên **03/03/2025**, hệ thống dùng dữ liệu đến hết phiên **28/02/2025** để đưa ra một dự báo cho mỗi mã. Nếu VieVolatility hiển thị **2,8%** ở cột *Dự báo ngày*, con số này ước lượng độ biến động trong phiên. Nó không cho biết chiều tăng giảm hay giới hạn dao động của giá.
 
-Sau khi phiên kết thúc, hệ thống dùng giá mở cửa, cao nhất, thấp nhất và đóng cửa để tính biến động thực tế theo công thức Garman–Klass và chấm sai số dự báo. Người dùng có thể xem kết quả trên [VN Radar](#chạy-thử), đối chiếu với tin tức của từng mã và thử nghiệm cách phân bổ vốn trong danh mục mô phỏng.
+Sau khi phiên kết thúc, hệ thống dùng giá mở cửa, cao nhất, thấp nhất và đóng cửa để tính biến động thực tế theo công thức Garman–Klass và chấm sai số dự báo. Người dùng có thể xem kết quả trên [VieVolatility](#chạy-thử), đối chiếu với tin tức của từng mã và thử nghiệm cách phân bổ vốn trong danh mục mô phỏng.
 
 ## Tiến độ
 
@@ -42,7 +42,7 @@ Sau khi phiên kết thúc, hệ thống dùng giá mở cửa, cao nhất, th�
 | 2 · PhoBERT-ABSA | Hoàn thành | Bổ sung 2.015 tin cho HAX, HT1, ITD, MBS, NLG. Cả hai rổ đều có lịch sử tin cho 30/30 mã. Đã xuất [nhãn, điểm đánh giá và tensor cảm xúc](reports/absa/README.md). |
 | 3 · ST-GAT đa phương thức | Hoàn thành | Kết hợp giá, đồ thị và tin tức. Đã lưu trọng số, dự báo và [đối chứng có và không có tin](reports/multimodal.md). Radar hỗ trợ cả hai kiến trúc. |
 | 4 · Thực nghiệm loại bỏ thành phần | Hoàn thành | [9 cấu hình × 3 seed × 2 rổ](reports/ablation/README.md), 54 lượt huấn luyện và 22 phép kiểm định theo cặp. |
-| 5 · Backtest và demo | Đang thực hiện | Đã có [backtest cơ sở](reports/portfolio_backtest_metrics.csv), danh mục mô phỏng và [VN Radar](src/radar/README.md). Backtest đã có cả hai mô hình dùng đồ thị được chọn. Còn kiểm tra triển khai PhoBERT và chốt kịch bản demo. |
+| 5 · Backtest và demo | Đang thực hiện | Đã có [backtest cơ sở](reports/portfolio_backtest_metrics.csv), danh mục mô phỏng và [VieVolatility](src/radar/README.md). Backtest đã có cả hai mô hình dùng đồ thị được chọn. Còn kiểm tra triển khai PhoBERT và chốt kịch bản demo. |
 | 6 · Bàn giao | Chưa hoàn tất | Đã có báo cáo từng phần. Còn tổng hợp báo cáo cuối kỳ, slide, nội dung bảo vệ và hướng dẫn tái lập cho bản nộp. |
 
 ### Việc ưu tiên cho Giai đoạn 5
@@ -61,6 +61,21 @@ Sau khi phiên kết thúc, hệ thống dùng giá mở cửa, cao nhất, th�
 
 ### Mở Dashboard bằng Python
 
+> **Radar chỉ suy luận từ mô hình đã lưu.** Khi thiếu checkpoint, trang vẫn mở và hiển thị tên tệp cần bổ sung. Khởi động, mở tab, đồng bộ, bù dữ liệu và lịch nền đều không huấn luyện. Không cần chạy pipeline nghiên cứu để mở giao diện.
+
+**Chuẩn bị mô hình.** Với rổ mặc định `preperiod`, khôi phục bộ tệp cùng phiên bản từ một bản xuất Radar tin cậy vào kho vận hành. Thư mục này được Git bỏ qua, nên một bản clone mới chưa có mô hình phục vụ.
+
+```text
+data/live/registry/
+├── champion/
+│   ├── checkpoint.pt
+│   └── metadata.json
+├── challenger/                 # Tùy chọn, cần cả hai tệp như champion
+└── baselines_predictions.npz   # Tùy chọn, dự báo đối chứng khớp dữ liệu
+```
+
+Nếu dùng `RADAR_LIVE_DIR`, đặt `registry/` trong thư mục đó. Chọn bộ tệp đúng rổ, mã, đặc trưng và cấu hình PhoBERT. Tệp nghiên cứu `multimodal_st_gat.pt` đứng riêng chưa đủ để thay cho bộ tệp Radar. Sau khi bổ sung, nhấn **Thử lại**. Xem [hướng dẫn vận hành](src/radar/README.md) nếu dùng Docker.
+
 Các lệnh dưới đây dùng Python 3.11 và terminal macOS/Linux. Nếu đã có repo, bắt đầu từ thư mục chứa `pipeline.toml` và bỏ qua hai lệnh đầu.
 
 ```bash
@@ -72,7 +87,7 @@ python -m pip install -r requirements-prod.txt
 python -m uvicorn src.radar.api:app --host 127.0.0.1 --port 8000
 ```
 
-Đợi máy chủ khởi động xong rồi mở **[VN Radar](http://127.0.0.1:8000/)**. Lần đầu Radar tạo kho `data/live/` từ dữ liệu nghiên cứu và huấn luyện mô hình nếu chưa có phiên bản phục vụ. Dừng bằng `Ctrl+C`. Trình duyệt cần truy cập Plotly CDN để hiển thị biểu đồ ở ba tab ngoài Tổng quan.
+Đợi máy chủ khởi động xong rồi mở **[VieVolatility](http://127.0.0.1:8000/)**. Lần đầu Radar tạo kho `data/live/` từ dữ liệu nghiên cứu và tìm mô hình đã lưu. Dừng bằng `Ctrl+C`. Trình duyệt cần truy cập Plotly CDN để hiển thị biểu đồ ở ba tab ngoài Tổng quan.
 
 **Chạy lại ở những lần sau.** Từ thư mục gốc của dự án, dùng môi trường đã cài ở trên.
 
@@ -90,7 +105,7 @@ python -m uvicorn src.radar.api:app --host 127.0.0.1 --port 8000
 
 **Kiểm tra phiên dữ liệu trước khi demo.** Dữ liệu nghiên cứu kết thúc ngày 31/12/2025. Radar có thể hiển thị ngày mới hơn nếu kho vận hành đã đồng bộ. Xem [trạng thái API](http://127.0.0.1:8000/api/v1/health) để kiểm tra `last_closed_date`, `next_trading_date`, `plugins.sentiment.active_provider` và `plugins.forecaster.active_provider`. Tài liệu tương tác nằm tại [Swagger UI](http://127.0.0.1:8000/docs).
 
-Chế độ `RADAR_SENTIMENT=auto` chọn PhoBERT khi đủ thư viện và trọng số, nếu thiếu sẽ dùng từ khóa. Việc cài thêm PhoBERT không tự thay checkpoint đang phục vụ. Xem [hướng dẫn chấm cảm xúc](src/radar/README.md#chấm-cảm-xúc) để đăng ký ứng viên mới. Chỉ dùng các lệnh đồng bộ khi muốn cập nhật kho vận hành.
+Chế độ `RADAR_SENTIMENT=auto` chọn PhoBERT khi đủ thư viện và trọng số, nếu thiếu sẽ dùng từ khóa. Việc cài thêm PhoBERT không tự thay checkpoint đang phục vụ. Xem [hướng dẫn chấm cảm xúc](src/radar/README.md#chấm-cảm-xúc) để kiểm tra cấu hình suy luận. Chỉ dùng các lệnh đồng bộ khi muốn cập nhật kho vận hành.
 
 ### Chạy bằng Docker Compose
 
@@ -108,7 +123,7 @@ Mở [Dashboard](http://localhost:8000/) hoặc [MLflow](http://localhost:5000/)
 
 [**Tổng quan**](#tổng-quan) · [**Lan truyền**](#lan-truyền) · [**Danh mục**](#danh-mục) · [**Giám sát**](#giám-sát) · [**Đồng bộ**](#đồng-bộ-dữ-liệu) · [**Xử lý sự cố**](#xử-lý-sự-cố)
 
-Mở [VN Radar](http://127.0.0.1:8000/) sau khi [khởi động máy chủ](#mở-dashboard-bằng-python). Để thử cả bốn tab với dữ liệu đã lưu, làm theo các ví dụ bên dưới. Có thể bỏ qua **Đồng bộ** trong lúc demo.
+Mở [VieVolatility](http://127.0.0.1:8000/) sau khi [khởi động máy chủ](#mở-dashboard-bằng-python). Để thử cả bốn tab với dữ liệu đã lưu, làm theo các ví dụ bên dưới. Có thể bỏ qua **Đồng bộ** trong lúc demo.
 
 ### Thanh điều hướng và giao diện
 
@@ -181,6 +196,7 @@ Các chiến lược đối chứng có quy tắc riêng. Ví dụ, ST-GAT tái 
 
 | Trạng thái | So sánh QLIKE trượt gần nhất |
 |---|---|
+| `BASELINE_UNAVAILABLE` | Thiếu dự báo HAR-RV phù hợp. Chưa thể kết luận về độ lệch của mô hình. |
 | `HEALTHY` | ST-GAT thấp hơn hoặc bằng HAR-RV. |
 | `WATCH` | ST-GAT cao hơn HAR-RV tối đa 5%. |
 | `RETRAIN_RECOMMENDED` | ST-GAT cao hơn HAR-RV trên 5%. Đây là khuyến nghị kiểm tra và huấn luyện lại. |
@@ -193,13 +209,15 @@ Các tác vụ trong **Đồng bộ** cần kết nối tới nguồn dữ liệ
 |---|---|
 | **Quét tin trước phiên** | Lấy tin mới và cập nhật dự báo phiên kế tiếp. |
 | **Cập nhật giá đóng cửa** | Bổ sung dữ liệu thị trường sau phiên và cập nhật kết quả theo giá mới. |
-| **Bù dữ liệu và cập nhật mô hình** | Bù giá và tin bị thiếu. Hệ thống có thể huấn luyện lại khi chưa có mô hình phục vụ hoặc có ít nhất 22 phiên mới sau mốc dữ liệu của mô hình hiện tại. |
+| **Bù giá và tin còn thiếu** | Bổ sung giá và tin, giữ nguyên mô hình. Nếu thiếu checkpoint, tác vụ vẫn có thể lưu dữ liệu và báo chưa cập nhật dự báo. |
 | **Tài liệu API** | Mở [Swagger UI](http://127.0.0.1:8000/docs) để xem tham số và cấu trúc dữ liệu. |
 
 ### Xử lý sự cố
 
 | Hiện tượng | Cách kiểm tra |
 |---|---|
+| **Chưa có mô hình dự báo** | Kiểm tra `registry/champion/` theo [hướng dẫn chuẩn bị](#mở-dashboard-bằng-python). API trạng thái báo `checkpoint_missing`. API dự báo và `/api/v1/ready` trả HTTP 503. |
+| Thiếu đường HAR-RV, GARCH hoặc XGBoost | Kiểm tra `registry/baselines_predictions.npz`. Sau đồng bộ, các chuỗi đối chứng có thể hết hạn. Radar bỏ qua chuỗi thiếu thay vì tự khớp lại mô hình. |
 | `No module named uvicorn` | Kích hoạt lại môi trường ảo đã tạo, chạy `python -m pip install -r requirements-prod.txt` rồi khởi động bằng `python -m uvicorn` như [hướng dẫn](#mở-dashboard-bằng-python). |
 | Không mở được Dashboard | Giữ terminal chạy máy chủ, kiểm tra [API trạng thái](http://127.0.0.1:8000/api/v1/health) và đối chiếu cổng với lệnh khởi động. |
 | Tổng quan hoạt động nhưng ba tab còn lại thiếu biểu đồ | Kiểm tra trình duyệt có tải được Plotly từ `cdn.plot.ly` rồi nhấn **Thử lại**. |
@@ -223,7 +241,7 @@ flowchart LR
     T --> Y
     X --> Y
     Y --> E["Đánh giá ngoài mẫu"]
-    Y --> V["VN Radar và danh mục mô phỏng"]
+    Y --> V["VieVolatility và danh mục mô phỏng"]
 ```
 
 Sơ đồ mô tả các nhánh của mô hình đa phương thức. Mỗi thí nghiệm có thể tắt một số nhánh. Radar dùng cấu hình của checkpoint đang phục vụ.
@@ -368,6 +386,8 @@ MPLBACKEND=Agg python -m src.evaluation.ablation_plots
 ```
 
 ### 2. Dựng lại dữ liệu, chọn đồ thị và huấn luyện mô hình
+
+> **Phạm vi nghiên cứu.** Các bước 2–4 bên dưới có thể huấn luyện trên CPU, kể cả `src.pipeline --check`. Không dùng chúng để kiểm tra giao diện hoặc khi cần tránh huấn luyện CPU. Chỉ có GPU trên máy chưa đảm bảo mã hiện tại sử dụng GPU.
 
 ```bash
 python -m pip install -r requirements.txt

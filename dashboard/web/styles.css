@@ -536,7 +536,7 @@ button:disabled {cursor:wait; opacity:.6}
 .topbar,.brand,.nav-tabs,.topbar-actions,.page-head,.chart-head,.legend,#periods {display:flex;align-items:center}
 .topbar {padding:0 max(24px, calc(50vw - 756px)); gap:4vw; background:var(--topbar); border-bottom:1px solid var(--border)}
 .brand {gap:9px; font-size:21px; letter-spacing:-.7px; white-space:nowrap}
-.brand svg,.brand span,.tab-btn.active,.tab-btn:hover,.back {color:var(--accent)}
+.brand span,.tab-btn.active,.tab-btn:hover,.back {color:var(--accent)}
 .nav-tabs {gap:clamp(12px,2vw,32px)}
 .tab-btn {padding:22px 3px 20px; border-bottom:3px solid transparent; font-weight:600; color:var(--muted)}
 .tab-btn.active {border-color:currentColor}
@@ -716,7 +716,7 @@ kbd {right:10px;padding:0 5px;border:1px solid var(--border);border-radius:4px}
   .page-head {display:grid}
   #session {font-size:12px;color:var(--accent)}
   .brand {font-size:18px}
-  .brand svg {width:30px}
+  .brand img {width:30px;height:30px}
 }
 
 #tab-portfolio .chart-box-sm {height:370px}
@@ -831,4 +831,24 @@ tr.row-highlight td:first-child {box-shadow:inset 3px 0 var(--accent);color:var(
 @media(max-width:355px) {
   #sync-menu summary svg {display:none}
   .topbar {padding-inline:10px;column-gap:4px}
+}
+
+#status.checkpoint {
+  max-width:620px;
+  margin:40px auto;
+  border:1px solid var(--border);
+  border-radius:16px;
+  background:var(--bg-card);
+  line-height:1.7;
+}
+#status.checkpoint strong {display:block;font-size:19px;color:var(--text);margin-bottom:8px}
+#status.checkpoint button {display:block;margin:18px auto 0}
+#baseline-note {margin:0 0 12px;color:var(--warning)}
+@media(max-width:930px) {
+  .topbar .nav-tabs {gap:6px}
+  .tab-btn {gap:5px}
+}
+@media(max-width:365px) {
+  .brand {font-size:15px;gap:5px}
+  #sync-menu summary {gap:4px;padding-inline:6px}
 }

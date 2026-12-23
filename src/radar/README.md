@@ -1,10 +1,16 @@
-# VN Stock Risk & Contagion Radar (`src/radar/` & `dashboard/web/`)
+# VieVolatility (`src/radar/` & `dashboard/web/`)
 
 Tầng công nghiệp hóa (**Production MLOps & Quant Layer**) chuyển đổi pipeline nghiên cứu dự báo biến động & đồ thị lan truyền liên ngành thành hệ thống vận hành tự động hằng ngày, hoàn toàn **không sửa đè dữ liệu nghiên cứu gốc** (`data/reference`, `data/processed`, `data/preperiod`) và hỗ trợ **PhoBERT-ABSA** cùng **Full Multimodal ST-GAT**.
 
 ---
 
 ## 1. Khởi chạy nhanh (Quickstart)
+
+Radar phục vụ dự báo từ [bộ checkpoint có sẵn](../../README.md#mở-dashboard-bằng-python). Không có lịch huấn luyện hằng tháng, ngưỡng 22 phiên hay tác vụ `retrain` qua API, CLI và GitHub Actions. Các hàm huấn luyện trong mã nghiên cứu vẫn tách riêng. Đồng bộ có thể dùng CPU để xử lý dữ liệu và suy luận.
+
+- **Thiếu mô hình.** Trang chủ và `/api/v1/health` vẫn truy cập được. Trạng thái `checkpoint_missing` cho biết tệp còn thiếu. `/api/v1/ready` và các API cần mô hình trả HTTP 503. Kiểm tra `RADAR_LIVE_DIR` và `RADAR_COHORT` trước khi khôi phục tệp.
+- **Thiếu đối chứng.** Khi `baselines_predictions.npz` cũ hơn dữ liệu giá hoặc lệch trục ngày, mã, Radar chỉ hiển thị các chuỗi hợp lệ. Thiếu HAR-RV thì Giám sát báo `BASELINE_UNAVAILABLE`.
+- **Đồng bộ.** Phản hồi của các tác vụ cập nhật giá, tin và bù dữ liệu chứa `state.status`. Kiểm tra trường này để phân biệt đã lưu dữ liệu với đã tạo dự báo.
 
 ### Cách 1: Chạy toàn bộ hệ thống bằng Docker Compose (FastAPI + Dashboard + MLflow + Prefect Scheduler)
 ```bash
@@ -15,11 +21,13 @@ docker compose ps
 - **FastAPI OpenAPI / Swagger**: `http://localhost:8000/docs`
 - **MLflow Tracking UI**: `http://localhost:5000/`
 
-Ba dịch vụ dùng chung image do `radar-api` build. Lần đầu, API chờ MLflow sẵn sàng rồi khởi tạo dữ liệu và huấn luyện mô hình trước khi nhận kết nối. Scheduler chỉ chạy sau khi API báo `healthy`. Nếu web chưa mở được, kiểm tra [trạng thái API](http://localhost:8000/api/v1/health) và chạy `docker compose logs --tail 80 radar-api mlflow radar-scheduler`. Khi cần tạo lại container, dùng `docker compose up --build -d --force-recreate --wait` để giữ các volume dữ liệu.
+Ba dịch vụ dùng chung image do `radar-api` build. API chờ MLflow sẵn sàng rồi khởi tạo kho. Docker dùng volume riêng tại `/app/data/live`. Thư mục `data/live` trên máy không được đóng gói vào image. Scheduler chỉ chạy sau khi API báo `healthy`. Nếu web chưa mở được, kiểm tra [trạng thái API](http://localhost:8000/api/v1/health) và chạy `docker compose logs --tail 80 radar-api mlflow radar-scheduler`. Khi cần tạo lại container, dùng `docker compose up --build -d --force-recreate --wait` để giữ các volume dữ liệu.
+
+Khi volume mới chưa có checkpoint, `--wait` có thể báo dịch vụ chưa sẵn sàng vì Docker kiểm tra `/api/v1/ready`. Sau khi đã chuẩn bị thư mục `data/live/registry/` trên máy, có thể chép vào **volume mới** bằng `docker compose cp data/live/registry radar-api:/app/data/live/` rồi khởi động lại dịch vụ. Với volume đã dùng, sao lưu và kiểm tra phiên bản trước khi thay thế.
 
 ### Cách 2: Chạy trực tiếp trên môi trường Conda `dev_env`
 ```bash
-# 1. Khởi tạo Live Store (từ snapshot kiểm chứng), huấn luyện @champion và lập sổ cái Paper-Trading T+2.5
+# 1. Khởi tạo Live Store (từ snapshot kiểm chứng), nạp @champion nếu có và lập sổ cái Paper-Trading T+2.5
 python -m src.radar.cli bootstrap
 
 # 2. Mở API & giao diện Web Dashboard tại http://localhost:8000
@@ -30,7 +38,7 @@ uvicorn src.radar.api:app --host 0.0.0.0 --port 8000 --reload
 ```bash
 python -m src.radar.cli pre-market    # 08:00 T2-T6: Quét tin mới, ABSA 4 khía cạnh & dự báo phiên sắp mở cửa
 python -m src.radar.cli post-market   # 15:45 T2-T6: Kéo OHLCV cuối phiên, đối chiếu đa nguồn & chấm Live Drift
-python -m src.radar.cli retrain       # Đánh giá lần huấn luyện mới, giữ nguyên cặp đang đối chiếu
+python -m src.radar.cli catchup       # Bù dữ liệu và giữ nguyên checkpoint
 python -m src.radar.cli status        # Kiểm tra sức khỏe hệ thống, DB, MLflow và trạng thái các thành phần
 ```
 
@@ -42,8 +50,8 @@ Khi kho cục bộ có cả `registry/champion` và `registry/challenger`, mỗi
 
 - Radar lưu lần dự báo hợp lệ đầu tiên sau khi phiên nguồn đóng cửa và trước 09 giờ ngày mục tiêu theo giờ Việt Nam. SQLite lưu hai dự báo theo mã lần huấn luyện trong `paired_forecasts`. Dự báo tính lại sau giờ mở cửa và các phiên cũ kéo bù không được dùng để tạo lịch sử đối chiếu.
 - Sau khi có giá đóng cửa, Radar tính QLIKE trên cùng các mã có dữ liệu thật, bỏ giá điền khuyết. Phiên phải có ít nhất 80% số mã, tức 24/30. Mỗi phiên có trọng số bằng nhau. Chỉ số trên biểu đồ lịch sử của mô hình hiện tại được tính riêng.
-- Champion được giữ cố định. QLIKE trung bình và số phiên ứng viên thắng trong 20 phiên hợp lệ gần nhất chỉ dùng để đối chiếu. Trên kho Preperiod đã cấu hình, v3 dùng giá, đồ thị và PhoBERT để dự báo chính thức. V2 dùng giá và đồ thị để so sánh.
-- Xem `competition` trong `/api/v1/monitoring/overview` để kiểm tra số phiên, số lần thắng và QLIKE hai bên. Chưa có đủ hai mô hình thì trường này bằng `null`. Khi cặp đang hoạt động, huấn luyện định kỳ chỉ ghi điểm đối chứng. Lệnh `retrain --force-promote` có thể thay Champion thủ công và bắt đầu cửa sổ mới cho cặp mới.
+- Champion được giữ cố định. QLIKE trung bình và số phiên ứng viên thắng trong 20 phiên hợp lệ gần nhất chỉ dùng để đối chiếu. Phiên bản và đầu vào thực tế phụ thuộc vào bộ tệp trong kho vận hành. Xem bảng Champion và ứng viên trên tab Giám sát.
+- Xem `competition` trong `/api/v1/monitoring/overview` để kiểm tra số phiên, số lần thắng và QLIKE hai bên. Chưa có đủ hai mô hình thì trường này bằng `null`. Khi thay đổi cặp checkpoint, kết quả đối chiếu được tính theo cặp mã lần huấn luyện mới.
 
 ## Tên thành phần trong API
 
@@ -52,11 +60,11 @@ Trong `plugins` của `/api/v1/health` và `/api/v1/monitoring/overview`, dùng 
 ## Chấm cảm xúc
 
 Xem [cách cài đặt PhoBERT](../../reports/absa/README.md) trước khi khởi động Radar. `RADAR_SENTIMENT=phobert` yêu cầu checkpoint và thư viện NLP. `keyword` dùng từ khóa. Mặc định `auto` chọn PhoBERT khi đã có đủ tệp và thư viện trên máy. Docker mặc định dùng bộ từ khóa. Xem `active_provider` trên trang giám sát. Trạng thái tensor nghiên cứu được hiển thị riêng.
-Khi huấn luyện với PhoBERT, Radar đưa tin của phiên đã đóng vào dự báo phiên kế tiếp. Chế độ từ khóa giữ ST-GAT giá và đồ thị. Trang giám sát đọc loại mô hình từ checkpoint đang phục vụ. Kho có sẵn vẫn giữ mô hình cũ đến khi ứng viên được thăng hạng. Dùng `RADAR_SENTIMENT=phobert python -m src.radar.cli retrain` để đánh giá ứng viên. Nếu checkpoint đang dùng yêu cầu PhoBERT, cần duy trì bộ chấm này khi khởi động lại. Xem [đánh giá hai rổ](../../reports/multimodal.md).
+Khi huấn luyện với PhoBERT, Radar đưa tin của phiên đã đóng vào dự báo phiên kế tiếp. Chế độ từ khóa giữ ST-GAT giá và đồ thị. Trang giám sát đọc loại mô hình từ checkpoint đang phục vụ. Kho có sẵn vẫn giữ mô hình cũ đến khi ứng viên được thăng hạng. Nếu checkpoint đang dùng yêu cầu PhoBERT, cần duy trì bộ chấm này khi khởi động lại. Xem [đánh giá hai rổ](../../reports/multimodal.md).
 
 ## Cấu hình đồ thị
 
-Khi huấn luyện, Radar lấy γ, H, W và Top-k từ `processed/run_summary.json` của rổ tương ứng. Lệnh `retrain` huấn luyện một ứng viên trên đồ thị đã chọn. Chạy `python -m src.pipeline` để tìm lại γ và H bằng [walk-forward](../../reports/evaluation_protocol.md#chọn-gamma-và-chân-trời-fevd). Khi suy luận, Radar dựng lại đồ thị theo thông số của checkpoint đang phục vụ. Tỷ lệ trộn riêng của màn hình lan truyền là 0,25.
+Kết quả [walk-forward](../../reports/evaluation_protocol.md#chọn-gamma-và-chân-trời-fevd) nằm trong `processed/run_summary.json` của từng rổ. Khi suy luận, Radar dựng lại đồ thị theo thông số của checkpoint đang phục vụ. Tỷ lệ trộn riêng của màn hình lan truyền là 0,25.
 
 ## Lịch giao dịch
 
