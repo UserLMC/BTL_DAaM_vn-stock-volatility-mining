@@ -5,7 +5,7 @@
 <h1 align="center">VieVolatility</h1>
 
 <p align="center">
-  <img alt="Course • Data Mining and Analyst" src="https://img.shields.io/badge/Course-Data%20Mining%20and%20Analyst-155E75?style=for-the-badge&amp;labelColor=102536" />
+  <img alt="Course • Data Mining and Analystics" src="https://img.shields.io/badge/Course-Data%20Mining%20and%20Analyst-155E75?style=for-the-badge&amp;labelColor=102536" />
 </p>
 
 <p align="center">
