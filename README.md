@@ -2,7 +2,7 @@
 
 **Dự báo biến động cổ phiếu Việt Nam trước giờ mở cửa bằng dữ liệu giá, cảm xúc từ tin tức và đồ thị lan truyền liên ngành.**
 
-**Tiến độ** · Đã hoàn thành Giai đoạn 1–4. Giai đoạn 5 đang triển khai. Dashboard có [bốn tab tương tác](#hướng-dẫn-sử-dụng-dashboard), hỗ trợ giao diện sáng và tối trên máy tính và điện thoại. Đã có backtest Preperiod. Cần xác nhận bản triển khai dùng đúng mô hình và hoàn tất [kế hoạch bàn giao](reports/project_review.md).
+**Tiến độ** · Đã hoàn thành Giai đoạn 1–4. Giai đoạn 5 đang triển khai. Dashboard có [bốn tab tương tác](#hướng-dẫn-sử-dụng-dashboard), hỗ trợ giao diện sáng và tối trên máy tính và điện thoại. Đã có backtest Preperiod. Đã có [bản phát lại Preperiod](data/preperiod/release/README.md). Còn hoàn tất [kế hoạch bàn giao](reports/project_review.md).
 
 [Mô tả đề tài](#mô-tả-đề-tài) · [Tiến độ](#tiến-độ) · [Chạy thử](#chạy-thử) · [Hướng dẫn Dashboard](#hướng-dẫn-sử-dụng-dashboard) · [Luồng xử lý](#luồng-xử-lý) · [Kết quả](#kết-quả) · [Cấu trúc](#cấu-trúc-dự-án) · [Tái lập](#tái-lập-thực-nghiệm) · [Kiểm thử](#kiểm-tra-trước-khi-commit)
 
@@ -42,16 +42,27 @@ Sau khi phiên kết thúc, hệ thống dùng giá mở cửa, cao nhất, th�
 | 2 · PhoBERT-ABSA | Hoàn thành | Bổ sung 2.015 tin cho HAX, HT1, ITD, MBS, NLG. Cả hai rổ đều có lịch sử tin cho 30/30 mã. Đã xuất [nhãn, điểm đánh giá và tensor cảm xúc](reports/absa/README.md). |
 | 3 · ST-GAT đa phương thức | Hoàn thành | Kết hợp giá, đồ thị và tin tức. Đã lưu trọng số, dự báo và [đối chứng có và không có tin](reports/multimodal.md). Radar hỗ trợ cả hai kiến trúc. |
 | 4 · Thực nghiệm loại bỏ thành phần | Hoàn thành | [9 cấu hình × 3 seed × 2 rổ](reports/ablation/README.md), 54 lượt huấn luyện và 22 phép kiểm định theo cặp. |
-| 5 · Backtest và demo | Đang thực hiện | Đã có [backtest cơ sở](reports/portfolio_backtest_metrics.csv), danh mục mô phỏng và [VieVolatility](src/radar/README.md). Backtest đã có cả hai mô hình dùng đồ thị được chọn. Còn kiểm tra triển khai PhoBERT và chốt kịch bản demo. |
+| 5 · Backtest và demo | Đang thực hiện | Đã có [backtest cơ sở](reports/portfolio_backtest_metrics.csv), danh mục mô phỏng và [VieVolatility](src/radar/README.md). Backtest đã có cả hai mô hình dùng đồ thị được chọn. Đã đóng gói bản phát lại với điểm PhoBERT có sẵn. Còn kiểm tra trên máy trình bày. |
 | 6 · Bàn giao | Chưa hoàn tất | Đã có báo cáo từng phần. Còn tổng hợp báo cáo cuối kỳ, slide, nội dung bảo vệ và hướng dẫn tái lập cho bản nộp. |
 
 ### Việc ưu tiên cho Giai đoạn 5
 
 - [x] Đối chiếu 6.360 cặp ngày–mã của mô hình đa phương thức trên Preperiod, dùng seed 42 và đồ thị đã chọn.
 - [x] Chạy lại đối chứng giá và đồ thị cùng giai đoạn, kiểm tra QLIKE Test trong backtest với [bảng ST-GAT](reports/preperiod/multimodal_metrics.csv).
-- [ ] Kiểm tra mô hình thực sự đang phục vụ trên Dashboard, ngày đóng cửa gần nhất và khả năng chạy lại demo từ một kho dữ liệu mới.
+- [x] Đóng gói checkpoint Preperiod và kiểm tra bốn tab qua API trong kho tạm.
+- [ ] Thử giao diện trên máy trình bày, kiểm tra mạng cho Plotly và chốt kịch bản demo.
 
 ## Chạy thử
+
+### Phát lại kết quả nghiên cứu
+
+Dùng Python 3.11 trong môi trường dự án. Xem [cách cài đặt, kiểm tra và xuất ZIP](data/preperiod/release/README.md) nếu dùng máy mới.
+
+```sh
+python -m src.radar.research
+```
+
+Mở [VieVolatility](http://127.0.0.1:8000). Nhãn **Preperiod** cho biết Dashboard đang phát lại phiên 31/12/2025 từ dữ liệu đóng cửa đến 30/12. Chọn FPT để đối chiếu dự báo và thực tế. Tab Danh mục tách kết quả công bố khỏi mô phỏng tùy chỉnh. Tab Giám sát hiển thị QLIKE Test 0,562169 trên 6.360 dự báo. Chế độ này dùng kho tạm và điểm PhoBERT có sẵn, không đồng bộ hay huấn luyện. Các hướng dẫn dùng kho live bên dưới dành cho vận hành với dữ liệu mới.
 
 ### Xem kết quả ngay trên GitHub
 

@@ -46,7 +46,7 @@ async def lifespan(_app: FastAPI):
     if state["status"] == "checkpoint_missing":
         print(state["message"], flush=True)
     # Nếu bật cờ RADAR_SYNC_ON_STARTUP=true, chạy ngầm luồng kéo bù dữ liệu mới nhất ngay khi mở server
-    if os.environ.get("RADAR_SYNC_ON_STARTUP", "").lower() in {"1", "true", "yes"}:
+    if not svc.research_mode and os.environ.get("RADAR_SYNC_ON_STARTUP", "").lower() in {"1", "true", "yes"}:
         threading.Thread(target=catchup_and_refresh_flow, args=(svc.config,), daemon=True).start()
     yield
 
@@ -195,6 +195,8 @@ def api_trigger_job(
     _auth: None = Depends(_verify_admin_token),
     service: RadarService = Depends(get_service),
 ):
+    if service.research_mode:
+        raise HTTPException(status_code=409, detail="Bản nghiên cứu chỉ đọc, không đồng bộ dữ liệu.")
     cfg = service.config
     if job_name == "bootstrap":
         return bootstrap_radar_flow(cfg)

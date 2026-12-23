@@ -11,7 +11,7 @@
       if (localStorage.getItem("radar.theme") === "light") document.documentElement.dataset.theme = "light";
     } catch {}
   </script>
-  <link rel="stylesheet" href="/static/styles.css?v=9" />
+  <link rel="stylesheet" href="/static/styles.css?v=10" />
 </head>
 <body>
   <header class="topbar">
@@ -33,6 +33,7 @@
           <path class="moon" d="M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10Z"/>
         </svg>
       </button>
+      <span id="research-label" hidden>Preperiod</span>
       <details id="sync-menu">
         <summary class="btn btn-primary"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M21 10A9 9 0 0 0 5 6L3 9m0-6v6h6M3 14a9 9 0 0 0 16 4l2-3m0 6v-6h-6"/></svg><span id="sync-label">Đồng bộ</span> <span aria-hidden="true">⌄</span></summary>
         <div>
@@ -49,6 +50,10 @@
       <div><h1 id="page-title">Rủi ro trước phiên</h1><p id="as-of" class="hint"></p></div>
       <div class="session-chip"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M3 5h18v16H3zM7 3v4m10-4v4M3 10h18"/></svg><span id="session"></span></div>
     </div>
+    <aside id="research-info" hidden>
+      <strong>Phát lại nghiên cứu</strong>
+      <span id="research-caption"></span>
+    </aside>
     <div id="status" role="status" hidden></div>
     <section id="tab-radar" class="tab-panel active">
       <div class="kpi-grid" id="radar-kpis"></div>
@@ -95,6 +100,7 @@
             </div>
             <div id="chart-ticker-vol"></div>
             <div id="detail-stats"></div>
+            <p id="realized-check" hidden></p>
             <p id="model-info" class="hint"></p>
           </div>
           <div class="card">
@@ -172,6 +178,20 @@
 
     <!-- TAB 3: LIVE PAPER-TRADING & VN T+2.5 BACKTEST -->
     <section id="tab-portfolio" class="tab-panel">
+      <div class="card" id="published-results" hidden>
+        <div class="card-header"><div>
+          <h2>Kết quả công bố · Preperiod</h2>
+          <p class="hint">Các số liệu dưới đây giữ nguyên khi điều chỉnh mô phỏng T+2.5. Sharpe ròng dùng chi phí 10 bps mỗi chiều.</p>
+        </div></div>
+        <div class="table-wrap">
+          <table aria-label="Kết quả danh mục trong báo cáo">
+            <thead><tr><th>Chiến lược</th><th>QLIKE Test</th><th>RMSE Test</th>
+              <th>Lợi nhuận trước phí</th><th>Sharpe ròng</th><th>Sụt giảm tối đa</th></tr></thead>
+            <tbody id="published-rows"></tbody>
+          </table>
+        </div>
+      </div>
+      <h2 id="simulation-heading" hidden>Mô phỏng tùy chỉnh · T+2.5</h2>
       <div class="period-bar portfolio-head"><label for="strategy">Chiến lược xem nhanh</label>
           <select id="strategy" class="input-sm" aria-label="Chiến lược xem nhanh"></select>
         <span class="hint" id="simulation-dates"></span>
@@ -411,6 +431,6 @@
   </main>
 
   <div id="sync-notices" role="status" aria-live="polite" aria-atomic="false"></div>
-  <script src="/static/app.js?v=9"></script>
+  <script src="/static/app.js?v=10"></script>
 </body>
 </html>

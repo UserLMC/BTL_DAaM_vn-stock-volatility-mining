@@ -197,18 +197,19 @@ def get_sentiment_plugin():
 
 def get_plugin_status(champion: dict | None = None) -> dict:
     """Báo cáo trạng thái sẵn sàng của các thành phần Radar cho API/Dashboard."""
-    sentiment_plugin = get_sentiment_plugin()
-    has_sentiment_tensor = (PROJECT_ROOT / "data/tensors/sentiment_tensors_v2.pt").exists() or (
+    published = (champion or {}).get("source") == "research"
+    sentiment_plugin = None if published else get_sentiment_plugin()
+    has_sentiment_tensor = published or (PROJECT_ROOT / "data/tensors/sentiment_tensors_v2.pt").exists() or (
         PROJECT_ROOT / "data/tensors/sentiment_tensors.pt"
     ).exists()
     is_multimodal = (champion or {}).get("hyperparams", {}).get("news_provider") == "phobert_absa_v2"
     components = {
         "sentiment": {
-            "active_provider": sentiment_plugin.plugin_name,
-            "phobert_ready": sentiment_plugin.is_phobert,
+            "active_provider": "phobert_absa_v2" if published else sentiment_plugin.plugin_name,
+            "phobert_ready": not published and sentiment_plugin.is_phobert,
             "research_tensor_available": has_sentiment_tensor,
             "interface": "src.sentiment_absa.get_production_absa_plugin() | data/tensors/sentiment_tensors_v2.pt",
-            "status": "upgraded" if sentiment_plugin.is_phobert else "active_v1_fallback",
+            "status": "snapshot" if published else ("upgraded" if sentiment_plugin.is_phobert else "active_v1_fallback"),
         },
         "spillover_graph": {
             "active_provider": "diebold_yilmaz_var1_fevd_icb_v2",
@@ -221,6 +222,9 @@ def get_plugin_status(champion: dict | None = None) -> dict:
             "status": "upgraded" if is_multimodal else "active_price_graph_champion",
         },
     }
+    if published:
+        components["forecaster"]["interface"] = "Preperiod · multimodal_st_gat.pt"
+        components["sentiment"]["interface"] = "Preperiod · sentiment_tensors_v2.pt"
     # Compatibility for clients using the original /api/v1 plugin names.
     return {
         **components,

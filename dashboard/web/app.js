@@ -240,10 +240,18 @@ function setupTabs() {
 }
 
 function setSession(data) {
+  const replay = Boolean(data.research_mode);
+  el("sync-menu").hidden = replay;
+  el("research-label").hidden = el("research-info").hidden = !replay;
+  if (replay) {
+    el("research-caption").textContent = "Tổng quan và Lan truyền dùng dữ liệu đến " +
+      dateVN(data.last_closed_date) + ". Danh mục và Giám sát gồm cả kết quả phiên " +
+      dateVN(data.target_date || data.next_trading_date) + ".";
+  }
   el("health-pill").textContent = "Đã kết nối";
   el("health-pill").className = "online";
   el("as-of").textContent = "Dữ liệu đóng cửa đến " + dateVN(data.last_closed_date);
-  el("session").textContent = "Phiên dự báo  ·  " + dateVN(data.target_date || data.next_trading_date);
+  el("session").textContent = (replay ? "Phiên phát lại  ·  " : "Phiên dự báo  ·  ") + dateVN(data.target_date || data.next_trading_date);
 }
 
 function renderRadarTable() {
@@ -311,6 +319,7 @@ async function loadTickerDetail(r) {
   const request = ++detailRequest;
   selected = r.ticker;
   detail = null;
+  el("realized-check").hidden = true;
   document.querySelectorAll("#radar-table tbody tr").forEach(row => {
     row.classList.toggle("selected", row.dataset.ticker === selected);
     row.querySelector("button").setAttribute("aria-pressed", row.dataset.ticker === selected);
@@ -335,6 +344,11 @@ async function loadTickerDetail(r) {
     const d = await apiGet("/api/v1/radar/ticker/" + encodeURIComponent(selected));
     if (request !== detailRequest) return;
     detail = d;
+    if (Number.isFinite(d.test_realized_pct)) {
+      el("realized-check").hidden = false;
+      el("realized-check").textContent = "Đối chiếu " + dateVN(d.next_trading_date) +
+        " · Dự báo " + pct(d.next_pred_daily_vol_pct) + " · Thực tế " + pct(d.test_realized_pct);
+    }
     drawChart();
     renderNewsList(d.recent_news);
   } catch {
@@ -395,7 +409,7 @@ async function loadRadarTab() {
   el("radar-kpis").innerHTML = cards.map(([label, value, sub, visual]) =>
     '<div class="kpi-card"><div class="kpi-label">' + label + '</div><div class="kpi-value">' +
     escapeText(value) + '</div><div class="kpi-sub">' + escapeText(sub) + '</div>' + visual + '</div>').join("");
-  el("model-info").textContent = cm.name + " · " + cm.version + " · QLIKE kiểm thử " + fmt(cm.test_qlike,4);
+  el("model-info").textContent = cm.name + " · " + cm.version + " · QLIKE kiểm thử " + fmt(cm.test_qlike,6);
   const select = el("sector-filter"), old = select.value;
   select.options.length = 1;
   [...new Set(radarCache.forecasts.map(r => r.sector))].sort().forEach(s => select.add(new Option(s,s)));
@@ -738,13 +752,23 @@ async function loadBacktestAndPaperTab() {
     apiGet("/api/v1/portfolio/paper-trading"),
   ]);
 
+  el("published-results").hidden = el("simulation-heading").hidden = !bt.published;
+  if (bt.published) {
+    const metric = (v, digits) => Number.isFinite(v) ? fmt(v, digits) : "—";
+    el("published-rows").innerHTML = bt.published.map(row =>
+      `<tr class="${row.strategy.includes("PhoBERT") ? "row-highlight" : ""}">
+        <td>${escapeText(row.strategy)}</td><td>${metric(row.test_vol_qlike,6)}</td>
+        <td>${metric(row.test_vol_rmse,6)}</td><td>${pct(row.cumulative_return_pct)}</td>
+        <td>${metric(row.net_sharpe_10bps,4)}</td><td>${pct(-row.max_drawdown_pct)}</td>
+      </tr>`).join("");
+  }
   const missing = bt.missing_baselines || [];
   el("baseline-note").hidden = !missing.length;
   el("baseline-note").textContent = "Chưa có dự báo đối chứng khớp dữ liệu cho " + missing.join(", ") + ".";
   const btBody = document.querySelector("#backtest-table tbody");
   btBody.innerHTML = bt.metrics
     .map((m) => {
-      const ql = m.test_vol_qlike != null ? fmt(m.test_vol_qlike,4) : "—";
+      const ql = m.test_vol_qlike != null ? fmt(m.test_vol_qlike,6) : "—";
       return `
       <tr>
         <td><strong>${m.strategy}</strong></td>
@@ -973,6 +997,14 @@ async function loadMlopsTab() {
   el("competition-rule").textContent = pair
     ? `Champion cố định · ${m.champion.version} tạo dự báo chính thức. Kết quả ${pair.window} phiên gần nhất chỉ dùng để đối chiếu.`
     : "";
+  if (m.champion.source === "research") {
+    const w = m.champion.window, scores = m.champion.metrics;
+    el("competition-status").textContent = "Đã đối chiếu " + w.n_predictions.toLocaleString("vi-VN") +
+      " dự báo · " + w.sessions + " phiên · " + dateVN(w.test_start) + " – " + dateVN(w.test_end);
+    el("competition-rule").textContent = "QLIKE Test " + fmt(scores.test_qlike,6) +
+      " · RMSE " + fmt(scores.test_rmse,6) + " · MAE " + fmt(scores.test_mae,6) +
+      ". Bản phát lại không chấm thi đua trực tiếp.";
+  }
   const liveLoss = r => r.alias === "@champion" ? pair?.champion_qlike : pair?.challenger_qlike;
   document.querySelector("#mlflow-table tbody").innerHTML = m.active_models
     .map(
@@ -996,7 +1028,7 @@ async function loadMlopsTab() {
     <div class="plugin-card">
       <h4>Cảm xúc theo khía cạnh (ABSA)</h4>
       <p class="hint">Đang dùng: <strong>${p.sentiment.active_provider}</strong> &bull; Trạng thái: <span class="pill pill-ok">${p.sentiment.status}</span></p>
-      <p class="micro-hint">${p.sentiment.phobert_ready ? "PhoBERT đang chấm tin mới." : "Đang chấm tin bằng từ khóa."} Tensor nghiên cứu: ${p.sentiment.research_tensor_available ? "đã có" : "chưa có"}.</p>
+      <p class="micro-hint">${p.sentiment.status === "snapshot" ? "Đang dùng điểm PhoBERT đã công bố." : p.sentiment.phobert_ready ? "PhoBERT đang chấm tin mới." : "Đang chấm tin bằng từ khóa."} Tensor nghiên cứu: ${p.sentiment.research_tensor_available ? "đã có" : "chưa có"}.</p>
     </div>
     <div class="plugin-card">
       <h4>Đồ thị lan truyền Diebold–Yilmaz</h4>

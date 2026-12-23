@@ -1,10 +1,10 @@
 # VieVolatility · Rà soát trước khi bàn giao
 
-**Mốc đối chiếu** là dữ liệu và kết quả nghiên cứu tại `d0c2016`, cùng các thay đổi Radar đang chờ kiểm tra. Đây là rà soát mã nguồn và kết quả đã lưu. Chưa kiểm thử vận hành bản sửa mới, chưa xác nhận môi trường GPU hoặc chạy lại thí nghiệm.
+Bản rà soát ban đầu dùng kết quả tại `d0c2016`. Cập nhật cho Preperiod-2025.1 dựa trên suy luận từ checkpoint và kiểm thử API, không huấn luyện lại.
 
 ## Kết luận
 
-Phần nghiên cứu đã có đủ dữ liệu, mô hình, đối chứng và backtest để viết báo cáo. Phần còn thiếu quan trọng nhất là khả năng tái hiện kết quả trên máy trình bày. Phải ghi rõ rổ, phiên, phiên bản, đầu vào tin tức và cấu hình đồ thị của bản demo. Không dùng chỉ số của một lần huấn luyện để giới thiệu cho một checkpoint khác.
+Phần nghiên cứu đã có đủ dữ liệu, mô hình, đối chứng và backtest để viết báo cáo. Đã đối chiếu 6.360 dự báo trong bản phát lại. Cần thử giao diện trên máy trình bày. Phải ghi rõ rổ, phiên, phiên bản, đầu vào tin tức và cấu hình đồ thị của bản demo. Không dùng chỉ số của một lần huấn luyện để giới thiệu cho một checkpoint khác.
 
 | Hạng mục | Bằng chứng trong repo | Giới hạn cần trình bày |
 |---|---|---|
@@ -14,7 +14,7 @@ Phần nghiên cứu đã có đủ dữ liệu, mô hình, đối chứng và b
 | Dự báo | [Kết quả Study](multimodal_metrics.csv) và [Preperiod](preperiod/multimodal_metrics.csv) | So sánh mô hình chính dùng seed 42 trên 212 phiên × 30 mã mỗi rổ. Đồ thị được chọn khi dùng đủ kênh tin. |
 | Ablation | [54 lượt chạy](ablation/summary.csv) và [22 so sánh theo cặp](ablation/comparisons.csv) | 4 cặp đạt ngưỡng 5% sau hiệu chỉnh Holm, đều ở Study. Cấu hình trộn đều trong ablation khác cấu hình được chọn bằng walk-forward. |
 | Danh mục | [Backtest Preperiod](portfolio_backtest_metrics.csv) | Báo cáo nghiên cứu dùng giả định chi phí khác mô phỏng có khóa T+2.5 trên Dashboard. Không gộp hai bộ số liệu. |
-| Vận hành | [Radar](../src/radar/README.md) và [giao diện](../dashboard/web) | Kho vận hành bị Git bỏ qua. Clone mới cần gói mô hình riêng. Chế độ so sánh trực tiếp chỉ có dữ liệu khi hai mô hình đã phát dự báo hợp lệ. |
+| Vận hành | [Radar](../src/radar/README.md) và [giao diện](../dashboard/web) | Kho vận hành bị Git bỏ qua. Clone mới có đủ đầu vào phát lại. Vận hành với tin mới cần checkpoint riêng. Chế độ so sánh trực tiếp chỉ có dữ liệu khi hai mô hình đã phát dự báo hợp lệ. |
 
 ## Tác dụng của tin tức
 
@@ -33,7 +33,7 @@ Trên Preperiod, Sharpe sau chi phí 10 bps của ST-GAT giá và đồ thị l�
 
 | Ưu tiên | Việc cần làm | Tiêu chí hoàn tất |
 |---|---|---|
-| P0 · Demo | Đóng gói checkpoint phục vụ, metadata, bảng dự báo đối chứng và thông tin phiên bản của bộ chấm tin. Chuẩn bị bản hướng dẫn phục hồi trên máy sạch. | Phiên bản, rổ, thông số đồ thị, mốc dữ liệu và một dự báo mẫu khớp bản xuất. Khi thiếu checkpoint, giao diện hiển thị thông báo và không train. |
+| P0 · Demo | Đã có [gói phát lại và hướng dẫn](../data/preperiod/release/README.md). Thử trên máy trình bày. | Phiên bản, rổ, thông số đồ thị, mốc dữ liệu và một dự báo mẫu khớp bản xuất. Khi thiếu checkpoint, giao diện hiển thị thông báo và không train. |
 | P0 · Độ tin cậy | Đối chiếu lần phát dự báo đầu tiên với lần quét tin trước phiên. [Cơ chế lưu cặp](../src/radar/competition.py) giữ dự báo hợp lệ đầu tiên. | Phân biệt dự báo đã chốt từ chiều hôm trước với dự báo có tin qua đêm. Hiển thị giờ chốt và mốc tin, tránh diễn giải sai khi bản tin đã đổi mà dự báo vẫn giữ nguyên. |
 | P0 · Bàn giao | Hoàn thiện báo cáo, slide, kịch bản demo và bảng dẫn nguồn kết quả. Chuẩn bị ảnh dự phòng cho ba tab dùng Plotly CDN. | Người khác tìm được từng số liệu, hiểu giới hạn và xem được minh họa ngay cả khi không có mạng. |
 | P1 · Đánh giá | Lưu dự báo theo ngày–mã cho cả mô hình giá và bản có tin ở đúng cấu hình cuối. Dùng cùng ngày, cùng seed, tính chênh lệch theo phiên và khoảng tin cậy có xét phụ thuộc thời gian. | Báo cáo khoảng tin cậy cho chính hai mô hình trong bảng trên. Tránh dùng kiểm định của biến thể khác hoặc chọn lại cấu hình theo Test. |

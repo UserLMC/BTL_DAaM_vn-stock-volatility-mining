@@ -38,6 +38,8 @@ class CheckpointUnavailable(RuntimeError):
 class RadarService:
     """Quản lý bộ nhớ đệm thông minh theo mtime và phục vụ dữ liệu cho FastAPI / CLI / Dashboard."""
 
+    research_mode = False
+
     def __init__(self, config: RadarConfig | None = None):
         self.config = config or get_radar_config()
         self.store = LiveRadarStore(self.config)
@@ -241,6 +243,10 @@ class RadarService:
 
         self.store.upsert_forecasts(forecast_rows)
 
+        self._materialize_paper(panel, hist_preds)
+
+    def _materialize_paper(self, panel, hist_preds):
+        dates, tickers, sectors = panel["dates"], panel["tickers"], panel["sectors"]
         # Khởi tạo / cập nhật sổ cái Live Paper-Trading trên tập Out-of-Sample (Test -> phiên mới nhất)
         periods = split_by_date(dates)
         test_sl = periods["test"]
@@ -283,9 +289,12 @@ class RadarService:
         )
         return panel_px[:, :, 0], panel_px[:, :, 1], prev_close_vec
 
+    def _forecast_state(self):
+        return self._get_or_compute_state()
+
     def get_health(self) -> dict:
         try:
-            state = self._get_or_compute_state()
+            state = self._forecast_state()
         except CheckpointUnavailable as exc:
             return {"status": "checkpoint_missing", "service": "VieVolatility", "message": str(exc)}
         panel = state["panel"]
@@ -293,6 +302,7 @@ class RadarService:
             "status": "ok",
             "service": "VieVolatility",
             "cohort": self.config.cohort,
+            "research_mode": self.research_mode,
             "last_closed_date": panel["last_closed_date"],
             "next_trading_date": panel["next_trading_date"],
             "n_tickers": len(panel["tickers"]),
@@ -309,7 +319,7 @@ class RadarService:
         }
 
     def get_pre_market_radar(self) -> dict:
-        state = self._get_or_compute_state()
+        state = self._forecast_state()
         panel = state["panel"]
         dates = panel["dates"]
         next_date = panel["next_trading_date"]
@@ -377,12 +387,13 @@ class RadarService:
 
         return {
             "target_date": next_date,
+            "research_mode": self.research_mode,
             "last_closed_date": panel["last_closed_date"],
             "champion_model": {
                 "name": state["champion_meta"].get("model_name", "ST-GAT (Price + Graph)"),
                 "version": state["champion_meta"].get("version", "v1"),
-                "val_qlike": round(float(state["champion_meta"].get("metrics", {}).get("val_qlike", 0.0)), 4),
-                "test_qlike": round(float(state["champion_meta"].get("metrics", {}).get("test_qlike", 0.0)), 4),
+                "val_qlike": round(float(state["champion_meta"].get("metrics", {}).get("val_qlike", 0.0)), 6),
+                "test_qlike": round(float(state["champion_meta"].get("metrics", {}).get("test_qlike", 0.0)), 6),
             },
             "kpis": {
                 "contagion_regime": spill["contagion_regime"],
@@ -397,7 +408,7 @@ class RadarService:
         }
 
     def get_ticker_detail(self, ticker: str, lookback: int = 90) -> dict:
-        state = self._get_or_compute_state()
+        state = self._forecast_state()
         panel = state["panel"]
         tk = ticker.upper()
         if tk not in panel["tickers"]:
@@ -432,7 +443,7 @@ class RadarService:
         }
 
     def get_spillover_network(self, target_date: str | None = None) -> dict:
-        state = self._get_or_compute_state()
+        state = self._forecast_state()
         return compute_spillover_analytics(state["panel"], target_date=target_date)
 
     def run_backtest_comparison(
@@ -539,7 +550,7 @@ class RadarService:
             yt = np.maximum(y_test, EPS_VOL)
             yp = np.maximum(arr, EPS_VOL)
             r = (yt ** 2) / (yp ** 2)
-            model_qlike[label] = round(float(np.mean(r - np.log(r) - 1.0)), 4)
+            model_qlike[label] = round(float(np.mean(r - np.log(r) - 1.0)), 6)
 
         metrics_table = []
         nav_series: dict[str, list[float]] = {}

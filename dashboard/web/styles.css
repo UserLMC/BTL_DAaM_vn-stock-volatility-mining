@@ -852,3 +852,15 @@ tr.row-highlight td:first-child {box-shadow:inset 3px 0 var(--accent);color:var(
   .brand {font-size:15px;gap:5px}
   #sync-menu summary {gap:4px;padding-inline:6px}
 }
+
+#research-label,#realized-check,#research-info {
+  color:var(--accent);background:var(--pressed);border-radius:9px;
+  font-size:12px;padding:9px 12px;font-weight:600;
+}
+#research-info {margin:0 0 16px;display:flex;align-items:baseline;gap:6px 14px;flex-wrap:wrap}
+#research-caption {font-weight:400;color:var(--secondary)}
+#published-results {margin-bottom:20px}
+#published-results :is(th,td):not(:first-child) {text-align:right}
+#simulation-heading {font-size:17px;margin-bottom:12px}
+#realized-check {margin-top:12px}
+@media(max-width:370px) {#research-label {padding:8px}}

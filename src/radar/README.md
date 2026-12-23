@@ -1,5 +1,7 @@
 # VieVolatility (`src/radar/` & `dashboard/web/`)
 
+Để trình bày kết quả đã công bố, chạy `python -m src.radar.research` từ gốc repo. [Bản phát lại Preperiod](../../data/preperiod/release/README.md) dùng kho tạm riêng và từ chối tác vụ đồng bộ. Phần dưới mô tả chế độ vận hành với kho live.
+
 Tầng công nghiệp hóa (**Production MLOps & Quant Layer**) chuyển đổi pipeline nghiên cứu dự báo biến động & đồ thị lan truyền liên ngành thành hệ thống vận hành tự động hằng ngày, hoàn toàn **không sửa đè dữ liệu nghiên cứu gốc** (`data/reference`, `data/processed`, `data/preperiod`) và hỗ trợ **PhoBERT-ABSA** cùng **Full Multimodal ST-GAT**.
 
 ---

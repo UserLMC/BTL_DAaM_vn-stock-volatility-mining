@@ -1,0 +1,26 @@
+{
+  "format": 1,
+  "version": "Preperiod-2025.1",
+  "cohort": "preperiod",
+  "sha256": {
+    "data/preperiod/tensors/multimodal_st_gat.pt": "28f6a36006fa1e9a826a03e21e66729bed7758f4e37d6da8875158b6938e3aad",
+    "pipeline.toml": "789757d3057760fad357553264b57b0593baa6a4f8dc57fa149531f68c0b5ffa",
+    "data/calendar/trading_calendar.csv": "6dbdda430fec9602eac6d9d1f3f4cb3771ff778e9378bd9e9a6a33885e7f570e",
+    "data/preperiod/tensors/market_tensors.pt": "c877de0a69ceed4d32f9d79782a1f171447a8c73b5048570b3a39034d712381b",
+    "data/preperiod/tensors/graph_adj_tensors_v2.pt": "f1bd96113bf8853a2e4bc5b73a7388a7f679287feb6478af494cfad4dd3d4b25",
+    "data/preperiod/tensors/sentiment_tensors_v2.pt": "2da2c4d04dfc505a8c72581be030d753c46685d9917e8fb9b19df2ef9767a83a",
+    "data/preperiod/processed/market_ohlcv_vol.parquet": "3b24c13f866e89bc6a470bc6d73e47a6d9cc7cccd078109b0790a0bc42d93474",
+    "data/preperiod/processed/vnindex_ohlcv_vol.parquet": "33c75965d756b62f3aabe4758e9fe96ec2107dfd78fb9406cede137892d5fa18",
+    "data/preperiod/processed/selected_30_tickers.csv": "81abe45ef0f1825d5d9929b50548d4395dad16dddf65c084737f2a2c2c3f4d55",
+    "data/preperiod/processed/news_aligned.parquet": "bab63ef336647e839b4678490d3ee42384d76fed2c670691c2f694a9c726f6e1",
+    "data/preperiod/processed/trading_calendar.csv": "6dbdda430fec9602eac6d9d1f3f4cb3771ff778e9378bd9e9a6a33885e7f570e",
+    "data/preperiod/processed/graph_grid_search.csv": "5d6201be09c6a71e445b90f5b4948454ce045abcbbb95283a10cb38f19a24a81",
+    "data/preperiod/processed/stat_tests.csv": "04cf1888d351fdd1c9fd9f339a1c4b6d1b9fc33a493434bd7c8076ffcb28b4e8",
+    "reports/preperiod/multimodal_metrics.csv": "6267a343e2a5e9a5a68e72dce5b61d107f361816eddda96c5352005484c50ac6",
+    "reports/preperiod/multimodal_predictions.csv": "ed6b7a4be4977a1af09a2691bf2fea8362d77ddf34a5ddf373aee45c24679322",
+    "reports/preperiod/baseline_metrics.csv": "ccedb6356df35ce609e4e7490b022b5369dda3e824f034db18adb7a4a7d515b0",
+    "reports/portfolio_backtest_metrics.csv": "1c13739e73db255d00e71745145ea488bf81793e60ec260246606c84ac3555e1",
+    "data/preperiod/release/news_scores.parquet": "b415f9784cf921f64e68df4899d2915fec537930ed64862f8f65ed700d1b707a",
+    "data/preperiod/release/baselines.npz": "8b89707a142263f3b6e2edf180e18f658ff0606f5cc8610efd329b4ca72047e0"
+  }
+}
