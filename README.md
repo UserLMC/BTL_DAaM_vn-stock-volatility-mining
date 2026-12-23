@@ -1,4 +1,4 @@
-# <img src="dashboard/web/vievolatility.svg" width="42" alt="" /> VieVolatility
+# <img src="dashboard/web/vievolatility.svg" width="100" alt="" /> VieVolatility
 
 **Dự báo biến động cổ phiếu Việt Nam trước giờ mở cửa bằng dữ liệu giá, cảm xúc từ tin tức và đồ thị lan truyền liên ngành.**
 
