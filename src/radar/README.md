@@ -30,11 +30,20 @@ uvicorn src.radar.api:app --host 0.0.0.0 --port 8000 --reload
 ```bash
 python -m src.radar.cli pre-market    # 08:00 T2-T6: Quét tin mới, ABSA 4 khía cạnh & dự báo phiên sắp mở cửa
 python -m src.radar.cli post-market   # 15:45 T2-T6: Kéo OHLCV cuối phiên, đối chiếu đa nguồn & chấm Live Drift
-python -m src.radar.cli retrain       # Hàng tháng: Walk-Forward Retrain, log MLflow & xét duyệt @champion
+python -m src.radar.cli retrain       # Đánh giá lần huấn luyện mới, giữ nguyên cặp đang đối chiếu
 python -m src.radar.cli status        # Kiểm tra sức khỏe hệ thống, DB, MLflow và trạng thái các thành phần
 ```
 
 ---
+
+## Đối chiếu hai mô hình
+
+Khi kho cục bộ có cả `registry/champion` và `registry/challenger`, mỗi lần làm mới Radar đều tính dự báo của hai mô hình. Champion cung cấp dự báo chính thức. Để làm mới tự động, chạy dịch vụ lịch hoặc `python -m src.radar.cli scheduler` trong môi trường có đủ thư viện và trọng số cho cả hai mô hình.
+
+- Radar lưu lần dự báo hợp lệ đầu tiên sau khi phiên nguồn đóng cửa và trước 09 giờ ngày mục tiêu theo giờ Việt Nam. SQLite lưu hai dự báo theo mã lần huấn luyện trong `paired_forecasts`. Dự báo tính lại sau giờ mở cửa và các phiên cũ kéo bù không được dùng để tạo lịch sử đối chiếu.
+- Sau khi có giá đóng cửa, Radar tính QLIKE trên cùng các mã có dữ liệu thật, bỏ giá điền khuyết. Phiên phải có ít nhất 80% số mã, tức 24/30. Mỗi phiên có trọng số bằng nhau. Chỉ số trên biểu đồ lịch sử của mô hình hiện tại được tính riêng.
+- Champion được giữ cố định. QLIKE trung bình và số phiên ứng viên thắng trong 20 phiên hợp lệ gần nhất chỉ dùng để đối chiếu. Trên kho Preperiod đã cấu hình, v3 dùng giá, đồ thị và PhoBERT để dự báo chính thức. V2 dùng giá và đồ thị để so sánh.
+- Xem `competition` trong `/api/v1/monitoring/overview` để kiểm tra số phiên, số lần thắng và QLIKE hai bên. Chưa có đủ hai mô hình thì trường này bằng `null`. Khi cặp đang hoạt động, huấn luyện định kỳ chỉ ghi điểm đối chứng. Lệnh `retrain --force-promote` có thể thay Champion thủ công và bắt đầu cửa sổ mới cho cặp mới.
 
 ## Tên thành phần trong API
 
@@ -44,6 +53,10 @@ Trong `plugins` của `/api/v1/health` và `/api/v1/monitoring/overview`, dùng 
 
 Xem [cách cài đặt PhoBERT](../../reports/absa/README.md) trước khi khởi động Radar. `RADAR_SENTIMENT=phobert` yêu cầu checkpoint và thư viện NLP. `keyword` dùng từ khóa. Mặc định `auto` chọn PhoBERT khi đã có đủ tệp và thư viện trên máy. Docker mặc định dùng bộ từ khóa. Xem `active_provider` trên trang giám sát. Trạng thái tensor nghiên cứu được hiển thị riêng.
 Khi huấn luyện với PhoBERT, Radar đưa tin của phiên đã đóng vào dự báo phiên kế tiếp. Chế độ từ khóa giữ ST-GAT giá và đồ thị. Trang giám sát đọc loại mô hình từ checkpoint đang phục vụ. Kho có sẵn vẫn giữ mô hình cũ đến khi ứng viên được thăng hạng. Dùng `RADAR_SENTIMENT=phobert python -m src.radar.cli retrain` để đánh giá ứng viên. Nếu checkpoint đang dùng yêu cầu PhoBERT, cần duy trì bộ chấm này khi khởi động lại. Xem [đánh giá hai rổ](../../reports/multimodal.md).
+
+## Cấu hình đồ thị
+
+Khi huấn luyện, Radar lấy γ, H, W và Top-k từ `processed/run_summary.json` của rổ tương ứng. Lệnh `retrain` huấn luyện một ứng viên trên đồ thị đã chọn. Chạy `python -m src.pipeline` để tìm lại γ và H bằng [walk-forward](../../reports/evaluation_protocol.md#chọn-gamma-và-chân-trời-fevd). Khi suy luận, Radar dựng lại đồ thị theo thông số của checkpoint đang phục vụ. Tỷ lệ trộn riêng của màn hình lan truyền là 0,25.
 
 ## Lịch giao dịch
 

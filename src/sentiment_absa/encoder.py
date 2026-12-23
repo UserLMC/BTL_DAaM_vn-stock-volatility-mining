@@ -47,12 +47,13 @@ class Encoder:
         ids = self.tokenizer(list(texts), truncation=True, max_length=128)["input_ids"]
         order = sorted(range(len(ids)), key=lambda i: len(ids[i]))
         result = torch.empty(len(ids), self.model.config.hidden_size)
+        device = next(self.model.parameters()).device
         for start in range(0, len(order), batch_size):
             indices = order[start:start + batch_size]
             batch = self.tokenizer.pad({"input_ids": [ids[i] for i in indices]}, return_tensors="pt")
-            hidden = self.model(**batch).last_hidden_state
+            hidden = self.model(**batch.to(device)).last_hidden_state
             mask = batch.attention_mask.unsqueeze(-1)
-            result[indices] = (hidden * mask).sum(1) / mask.sum(1)
+            result[indices] = ((hidden * mask).sum(1) / mask.sum(1)).cpu()
         return result
 
 

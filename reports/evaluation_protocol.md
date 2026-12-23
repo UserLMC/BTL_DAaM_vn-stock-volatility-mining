@@ -31,6 +31,22 @@ Mọi mã của cùng ngày nằm trong cùng tập. Cửa sổ đầu vào có 
 
 Các quy ước thời gian dựa trên [mã tạo đặc trưng giá](../src/spillover_graph/build_market_features.py), [cửa sổ ước lượng đồ thị](../src/spillover_graph/graph_refinement.py) và [quy tắc căn ngày tin tức](../src/data_collection/align_and_eda.py).
 
+## Chọn gamma và chân trời FEVD
+
+[Walk-forward](../src/spillover_graph/walk_forward.py) chia 211 phiên Validation thành ba đoạn liên tiếp. Đầu mỗi đoạn, khởi tạo lại ST-GAT đa phương thức và ước lượng lại bộ chuẩn hóa trên phần huấn luyện mở rộng. Dành 70 phiên ngay trước đoạn chấm để chọn epoch. Giữ trọng số cố định trong đoạn chấm, cập nhật đặc trưng và ma trận kề mỗi ngày từ lịch sử đến hết phiên trước.
+
+| Lượt | Huấn luyện từ 20/05/2020 đến | Chọn epoch | Chấm để xếp hạng | Số phiên chấm |
+|---|---|---|---|---:|
+| 1 | 09/01/2024 | 10/01 – 24/04/2024 | 25/04 – 06/08/2024 | 71 |
+| 2 | 25/04/2024 | 26/04 – 06/08/2024 | 07/08 – 14/11/2024 | 70 |
+| 3 | 06/08/2024 | 07/08 – 14/11/2024 | 15/11/2024 – 28/02/2025 | 70 |
+
+Giữ cửa sổ VAR 30 phiên và Top-3 như thí nghiệm đồ thị động trước đây. H là chân trời phân rã phương sai của VAR. ST-GAT luôn dự báo một phiên tiếp theo. Thử H bằng 1, 3, 5 và 10 với γ bằng 0, 0,25, 0,5 và 0,75. Khi γ bằng 1, mọi H tạo cùng đầu vào ICB. Chỉ chấm một lần và ghi H mặc định cho các phân tích ngành. Mỗi rổ có 17 cấu hình × 3 đoạn × 3 seed (42, 123, 2026), tổng cộng 153 lượt.
+
+Với H = 1, vòng lặp [Generalized FEVD](../src/spillover_graph/build_spillover_graph.py) chỉ dùng ma trận phản ứng tại bước 0 (ma trận đơn vị). Khi đó, trước khi chuẩn hóa hàng, phần tử giữa hai ngành là bình phương tương quan phần dư VAR. Chuẩn hóa hàng và lọc Top-k có thể tạo trọng số hai chiều khác nhau. H = 1 phản ánh đồng biến tức thời sau khi loại phần dự báo từ quá khứ. Các bước phản ứng trễ bắt đầu đóng góp từ H = 2.
+
+Xếp hạng riêng từng rổ bằng trung bình cộng QLIKE của 9 lượt cho từng cấu hình, sau đó dùng RMSE trung bình nếu bằng điểm. Mỗi đoạn có trọng số bằng nhau. Xem nhật ký [Study](../data/processed/graph_walk_forward.csv) và [Preperiod](../data/preperiod/processed/graph_walk_forward.csv). Sau khi chọn đồ thị, huấn luyện lại cặp ST-GAT có và không có tin với seed 42 trên 985 phiên Train, chọn epoch trên toàn bộ 211 phiên Validation và chấm trên 212 phiên Test. QLIKE Validation của cặp này và QLIKE walk-forward dùng các giai đoạn huấn luyện khác nhau.
+
 ## Chấm điểm và chọn mô hình
 
 Khi xếp hạng, dùng cùng `cohort`, `split`, ngày đầu, ngày cuối và tập khóa ngày–mã.
@@ -40,7 +56,7 @@ Các cột `test_vol_qlike` và `test_vol_rmse` trong bảng backtest chấm d�
 biến động. Các cột Sharpe và MDD đo hiệu quả danh mục. Backtest dùng cùng bốn
 baseline giá với bảng dự báo, gồm HAR-RV, GARCH, XGBoost và GRU.
 
-Tính riêng RMSE, MAE và QLIKE cho từng tập, gộp tất cả cặp ngày–mã với trọng số bằng nhau. Cả ba chỉ số càng thấp càng tốt. Giữ các phiên có biến động bằng 0. Để khớp với hàm `compute_volatility_metrics`, đặt `eps = 1e-6` và tính trên từng cặp như sau.
+Tính riêng RMSE, MAE và QLIKE cho từng tập, gộp tất cả cặp ngày–mã với trọng số bằng nhau. Cả ba chỉ số càng thấp càng tốt. Giữ các phiên có biến động bằng 0. Đặt `eps = 1e-6` và tính trên từng cặp như sau.
 
 - Gọi `y` là biến động thực tế và `p = max(dự báo, eps)`. Tính `RMSE = sqrt(mean((y − p)²))` và `MAE = mean(|y − p|)` trên biến động ngày.
 - Với QLIKE, lấy tỷ số phương sai `r = (max(y, eps) / p)²`, sau đó tính `mean(r − ln(r) − 1)`.
@@ -69,9 +85,9 @@ Khi xuất `sentiment_tensors_v2.pt` trong thư mục tensor từng rổ, kiểm
 
 Preperiod dùng `data/preperiod/processed/news_aligned.parquet` với 25 mã chung và lịch sử CafeF của HAX, HT1, ITD, MBS, NLG. Xem [báo cáo ABSA](absa/README.md). CI chạy `python -m src.evaluation.sentiment_contract --require-full-coverage` để kiểm tra dữ liệu và số tin theo từng cặp ngày–mã trong cả hai tensor PhoBERT. Những ngày vắng tin giữ `has_news=False`.
 
-## Mốc so sánh trước tích hợp cảm xúc
+## Mốc so sánh sau khi chọn đồ thị
 
-QLIKE tại commit `7588d80`, làm tròn sáu chữ số. Mỗi rổ có 6.330 dự báo Validation và 6.360 dự báo Test. Dùng [Study](baseline_metrics.csv), [Preperiod](preperiod/baseline_metrics.csv) và [backtest](portfolio_backtest_metrics.csv) để đối chiếu số đầy đủ. HAR-RV là baseline giá được chọn theo Validation ở cả hai rổ.
+QLIKE làm tròn sáu chữ số. Mỗi rổ có 6.330 dự báo Validation và 6.360 dự báo Test. Các bảng [Study](baseline_metrics.csv), [Preperiod](preperiod/baseline_metrics.csv) và [ST-GAT](multimodal.md) dùng chung ngày và tập khóa. Cả hai rổ chọn HAR-RV trong nhóm bốn baseline giá theo Validation.
 
 | Mô hình | Study Validation | Study Test | Preperiod Validation | Preperiod Test |
 |---|---:|---:|---:|---:|
@@ -79,6 +95,5 @@ QLIKE tại commit `7588d80`, làm tròn sáu chữ số. Mỗi rổ có 6.330 d
 | GARCH(1,1) | 0,565646 | 0,577855 | 0,564256 | 0,605030 |
 | XGBoost | 0,418278 | 0,563133 | 0,438057 | 0,596747 |
 | GRU | 0,524721 | 0,654265 | 0,551558 | 0,684835 |
-| ST-GAT (Price + Graph) | — | — | — | 0,565409 |
-
-Dấu gạch ngang chỉ số chưa được lưu trong các bảng trên. Đối chứng ST-GAT dùng đồ thị ICB tĩnh (gamma bằng 1). Giữ cùng rổ và tập khóa khi đánh giá phần đóng góp của cảm xúc.
+| ST-GAT (giá + đồ thị) | 0,397615 | 0,532794 | 0,418991 | 0,562375 |
+| ST-GAT (giá + đồ thị + PhoBERT) | 0,397999 | 0,532904 | 0,418894 | 0,562169 |

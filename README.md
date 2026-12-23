@@ -42,14 +42,13 @@ Sau khi phiên kết thúc, hệ thống dùng giá mở cửa, cao nhất, th�
 | 2 · PhoBERT-ABSA | Hoàn thành | Bổ sung 2.015 tin cho HAX, HT1, ITD, MBS, NLG. Cả hai rổ đều có lịch sử tin cho 30/30 mã. Đã xuất [nhãn, điểm đánh giá và tensor cảm xúc](reports/absa/README.md). |
 | 3 · ST-GAT đa phương thức | Hoàn thành | Kết hợp giá, đồ thị và tin tức. Đã lưu trọng số, dự báo và [đối chứng có và không có tin](reports/multimodal.md). Radar hỗ trợ cả hai kiến trúc. |
 | 4 · Thực nghiệm loại bỏ thành phần | Hoàn thành | [9 cấu hình × 3 seed × 2 rổ](reports/ablation/README.md), 54 lượt huấn luyện và 22 phép kiểm định theo cặp. |
-| 5 · Backtest và demo | Đang thực hiện | Đã có [backtest cơ sở](reports/portfolio_backtest_metrics.csv), danh mục mô phỏng và [VN Radar](src/radar/README.md). Còn đánh giá `mixed` trên Preperiod, đối chiếu lại mốc ST-GAT cũ, kiểm tra triển khai PhoBERT và chốt kịch bản demo. |
+| 5 · Backtest và demo | Đang thực hiện | Đã có [backtest cơ sở](reports/portfolio_backtest_metrics.csv), danh mục mô phỏng và [VN Radar](src/radar/README.md). Backtest đã có cả hai mô hình dùng đồ thị được chọn. Còn kiểm tra triển khai PhoBERT và chốt kịch bản demo. |
 | 6 · Bàn giao | Chưa hoàn tất | Đã có báo cáo từng phần. Còn tổng hợp báo cáo cuối kỳ, slide, nội dung bảo vệ và hướng dẫn tái lập cho bản nộp. |
 
 ### Việc ưu tiên cho Giai đoạn 5
 
-- [ ] Từ [dự báo Preperiod](reports/ablation/preperiod.parquet), tách cấu hình `mixed` cho tập Test. Ghi rõ cách xử lý ba seed trước khi tính hiệu quả danh mục.
-- [ ] Kiểm tra đủ 6.360 cặp ngày–mã cho mỗi chuỗi dự báo. [Chương trình backtest](src/evaluation/portfolio_backtest.py) nhận CSV qua `--custom-preds` với các cột `trading_date`, `ticker`, `pred_vol` theo đơn vị biến động ngày.
-- [ ] Chạy đối chứng cùng ngày, cùng quy tắc giao dịch và chi phí. Giải thích chênh lệch QLIKE giữa các lần chạy ST-GAT trước khi chốt bảng kết quả.
+- [x] Đối chiếu 6.360 cặp ngày–mã của mô hình đa phương thức trên Preperiod, dùng seed 42 và đồ thị đã chọn.
+- [x] Chạy lại đối chứng giá và đồ thị cùng giai đoạn, kiểm tra QLIKE Test trong backtest với [bảng ST-GAT](reports/preperiod/multimodal_metrics.csv).
 - [ ] Kiểm tra mô hình thực sự đang phục vụ trên Dashboard, ngày đóng cửa gần nhất và khả năng chạy lại demo từ một kho dữ liệu mới.
 
 ## Chạy thử
@@ -173,11 +172,11 @@ Các chiến lược đối chứng có quy tắc riêng. Ví dụ, ST-GAT tái 
 
 ### Giám sát
 
-**Thử kiểm tra mô hình đang phục vụ.** Tìm dòng `@champion` trong **Lịch sử huấn luyện và phiên bản mô hình**. Đối chiếu tên và phiên bản với tab **Tổng quan**. Xem **Thành phần hệ thống** để biết bộ chấm cảm xúc đang dùng PhoBERT hay từ khóa, bộ dựng đồ thị và bộ dự báo đang hoạt động.
+**Kiểm tra mô hình đang phục vụ.** Tìm dòng **Champion** trong bảng **Champion và ứng viên ST-GAT**. Đối chiếu tên mô hình với tab **Tổng quan**. Xem **Thành phần hệ thống** để biết bộ chấm cảm xúc đang dùng PhoBERT hay từ khóa, bộ dựng đồ thị và bộ dự báo đang hoạt động.
 
 - **Bốn thẻ đầu trang** hiển thị QLIKE trượt của ST-GAT và HAR-RV, biến động thực tế và dự báo ST-GAT gần nhất. QLIKE càng thấp thì sai số theo thước đo này càng nhỏ.
 - **Diễn biến mô hình.** Chọn **20 phiên**, **60 phiên** hoặc **Tất cả** để đổi phạm vi của cả hai biểu đồ. Lựa chọn chỉ thay đổi phần lịch sử hiển thị. Cửa sổ tính QLIKE vẫn là 20 phiên. Biểu đồ sai số có thêm GARCH(1,1) để đối chiếu. Biểu đồ còn lại đặt biến động thực tế và dự báo cạnh nhau.
-- **Lịch sử huấn luyện** cho biết mã lần chạy, mô hình, phiên bản, nhãn, QLIKE trên tập xác thực và kiểm thử, RMSE kiểm thử và thời gian. Phân biệt QLIKE kiểm thử của một phiên bản với QLIKE trượt trên thanh trạng thái.
+- **Champion và ứng viên ST-GAT** tách điểm kiểm thử khỏi QLIKE thực tế. Champion cố định tạo dự báo chính thức. Radar dùng 20 phiên hợp lệ gần nhất để đối chiếu với ứng viên. [Cách chấm điểm hai mô hình](src/radar/README.md#đối-chiếu-hai-mô-hình).
 - **Nhật ký kiểm tra dữ liệu.** Lọc theo **Thông tin**, **Cảnh báo** hoặc **Lỗi**. Xem thời gian UTC, hạng mục, mã, phiên và thông điệp để xác định sự kiện cần kiểm tra. Chọn **Tất cả mức độ** để bỏ lọc.
 
 | Trạng thái | So sánh QLIKE trượt gần nhất |
@@ -231,7 +230,7 @@ Sơ đồ mô tả các nhánh của mô hình đa phương thức. Mỗi thí n
 
 1. **Giá và nhãn.** Biến động thực tế của phiên mục tiêu được tính từ giá mở cửa, cao nhất, thấp nhất và đóng cửa theo Garman–Klass. Đầu vào gồm biến động phiên trước, trung bình 5 và 22 phiên, khối lượng bất thường và RSI 14 phiên.
 2. **Tin tức.** PhoBERT chấm riêng kết quả kinh doanh, chính sách vĩ mô, quản trị doanh nghiệp và thị trường/ngành. Bốn điểm được ghép với số tin đã biến đổi log, mức bất thường của lượng tin, độ phân tán và cờ có tin trực tiếp. Khi thiếu tin, điểm có thể còn ảnh hưởng từ lịch sử và ngành.
-3. **Đồ thị.** ICB thể hiện quan hệ cùng ngành. Mô hình VAR và phân rã phương sai sai số dự báo (FEVD) ước lượng mức lan truyền động. [Lưới 45 cấu hình](data/preperiod/processed/graph_grid_search.csv) chọn đồ thị tĩnh cho đối chứng Giai đoạn 3. Giai đoạn 4 thử riêng đồ thị động và phương án trộn 50/50.
+3. **Đồ thị.** ICB thể hiện quan hệ cùng ngành. Mô hình VAR và phân rã phương sai sai số dự báo (FEVD) ước lượng mức lan truyền động. [Walk-forward trên ST-GAT](reports/evaluation_protocol.md#chọn-gamma-và-chân-trời-fevd) chọn tỷ lệ trộn γ và chân trời FEVD H cho từng rổ. Thử H bằng 1, 3, 5 và 10 phiên với W = 30 và Top-k = 3. Mục tiêu dự báo vẫn là biến động phiên kế tiếp.
 4. **Dự báo.** Cổng kết hợp điều chỉnh ảnh hưởng của tin ở từng bước. GRU đọc chuỗi 10 phiên. Hai lớp GAT tổng hợp tín hiệu giữa các mã. Lớp cuối kết hợp thông tin thời gian, đồ thị và các mốc biến động lịch sử để dự báo từng mã.
 5. **Đánh giá.** So sánh với Naive Random Walk, HAR-RV, GARCH(1,1), XGBoost và GRU. RMSE, MAE và QLIKE càng thấp càng tốt. Hiệu quả danh mục được đánh giá riêng qua tăng trưởng tài sản, Sharpe, mức sụt giảm tối đa và chi phí giao dịch.
 
@@ -263,19 +262,21 @@ Mô hình dùng 9.195 tiêu đề gán nhãn tự động để huấn luyện. 
 
 ### Dự báo biến động
 
+[ST-GAT walk-forward](reports/multimodal.md) chọn **γ = 0,75, H = 1** cho Study và **γ = 0,25, H = 1** cho Preperiod. QLIKE trung bình trên ba giai đoạn và ba seed lần lượt là 0,403858 và 0,421776. Xem [biểu đồ Study](reports/figures/grid_search_heatmap.png) và [biểu đồ Preperiod](reports/preperiod/figures/grid_search_heatmap.png).
+
 Bảng dưới trích [QLIKE trung bình ba seed](reports/ablation/summary.csv). Chọn cấu hình theo Validation, dùng RMSE nếu QLIKE bằng nhau. Mỗi lượt chấm Test trên cùng 6.360 cặp ngày–mã của rổ tương ứng.
 
 | Cấu hình | Study Validation | Study Test | Preperiod Validation | Preperiod Test |
 |---|---:|---:|---:|---:|
-| ICB, chỉ giá | 0,398063 | 0,542690 | 0,418736 | 0,570287 |
-| ICB và bốn điểm cảm xúc | **0,398049** | 0,542917 | 0,418734 | 0,570461 |
-| ICB và đủ tám kênh tin | 0,398166 | 0,542882 | 0,418807 | 0,570015 |
-| Đồ thị động và đủ tin | 0,400517 | 0,536509 | 0,419218 | 0,568840 |
-| Đồ thị hỗn hợp và đủ tin | 0,398315 | 0,538125 | **0,418492** | 0,569122 |
+| ICB, chỉ giá | 0,398381 | 0,534358 | **0,418529** | 0,566808 |
+| ICB và bốn điểm cảm xúc | 0,398373 | 0,534536 | 0,418572 | 0,566933 |
+| ICB và đủ tám kênh tin | 0,398451 | 0,538464 | 0,418700 | 0,566757 |
+| Đồ thị động và đủ tin | 0,398838 | 0,541000 | 0,419534 | 0,564342 |
+| Đồ thị hỗn hợp và đủ tin | **0,398114** | 0,534731 | 0,418613 | 0,565594 |
 
-**Ứng viên cho backtest Preperiod là `mixed`**, do có QLIKE Validation thấp nhất. Cấu hình `dynamic` có QLIKE Test thấp nhất ở cả hai rổ. Kết quả Test được giữ để đánh giá sau lựa chọn.
+Trong chín cấu hình đối chứng, QLIKE Validation trung bình thấp nhất thuộc về đồ thị trộn đều với đủ tin trên Study và ICB chỉ giá trên Preperiod. Tỷ lệ trộn của mô hình chính được chọn riêng bằng walk-forward trên lưới rộng hơn.
 
-Khi thêm đủ tám kênh tin vào mô hình ICB, QLIKE Test tăng 0,000192 trên Study và giảm 0,000272 trên Preperiod. [Phân tích theo nhóm](reports/ablation/segments.csv) cho thấy sai số giảm ở các mã có tin trực tiếp trong phiên nguồn và tăng ở nhóm còn lại. **Không có cặp nào trong 22 phép kiểm định đạt ngưỡng 5% sau hiệu chỉnh Holm.** Chưa đủ bằng chứng kết luận tin tức hoặc một loại đồ thị luôn giúp dự báo tốt hơn.
+[Kiểm định theo cặp](reports/ablation/comparisons.csv) cho thấy 4 trong 22 cặp đạt ngưỡng 5% sau hiệu chỉnh Holm, đều trên Study. Chẳng hạn, khi giữ đủ tin, trộn đều hai đồ thị giảm QLIKE Test so với ICB thuần. [Phân tích theo nhóm](reports/ablation/segments.csv) cho thấy tác động của tin khác nhau theo rổ và độ phủ tin.
 
 ![Chênh lệch QLIKE theo cặp và khoảng tin cậy 95% trên hai rổ](reports/ablation/effects.png)
 
@@ -283,7 +284,7 @@ Xem [độ ổn định qua ba seed](reports/ablation/seeds.png), [phương phá
 
 ### Phạm vi của kết quả danh mục
 
-[Bảng backtest đã công bố](reports/portfolio_backtest_metrics.csv) có ST-GAT giá và đồ thị, các baseline, danh mục đều và VN-Index. Chưa có dòng cho `mixed`. Mốc QLIKE Test của ST-GAT Preperiod trong bảng cũ là 0,565409, còn [lần chạy lại với seed 42](reports/multimodal.md) là 0,574401. Nguyên nhân chênh lệch chưa được xác định. Khi đánh giá đóng góp của tin tức, dùng các cặp chạy cùng môi trường và cùng seed.
+[Bảng backtest Preperiod](reports/portfolio_backtest_metrics.csv) có ST-GAT giá và đồ thị, ST-GAT thêm PhoBERT, các baseline, danh mục đều và VN-Index. Hai mô hình ST-GAT dùng γ = 0,25, H = 1 và seed 42. QLIKE Test lần lượt là 0,562375 và 0,562169, khớp với [bảng dự báo](reports/preperiod/multimodal_metrics.csv).
 
 Radar có mô phỏng chi phí, lô giao dịch và thời gian chờ thanh toán. Kết quả mô phỏng phụ thuộc vào các giả định này. Dự án phục vụ học tập và nghiên cứu.
 
@@ -331,6 +332,8 @@ BTL_DAaM_vn-stock-volatility-mining/
 | Dữ liệu đã xử lý | [data/processed](data/processed) | [data/preperiod/processed](data/preperiod/processed) |
 | Tensor và checkpoint ST-GAT | [data/tensors](data/tensors) | [data/preperiod/tensors](data/preperiod/tensors) |
 | Naive Random Walk | [Điểm Study](reports/naive_random_walk_metrics.csv) | [Điểm Preperiod](reports/preperiod/naive_random_walk_metrics.csv) |
+| Xếp hạng γ và H | [Study](data/processed/graph_grid_search.csv) | [Preperiod](data/preperiod/processed/graph_grid_search.csv) |
+| Theo từng giai đoạn và seed | [Study](data/processed/graph_walk_forward.csv) | [Preperiod](data/preperiod/processed/graph_walk_forward.csv) |
 | ST-GAT, seed 42 | [Điểm Study](reports/multimodal_metrics.csv) | [Điểm Preperiod](reports/preperiod/multimodal_metrics.csv) |
 | Dự báo Test, seed 42 | [CSV Study](reports/multimodal_predictions.csv) | [CSV Preperiod](reports/preperiod/multimodal_predictions.csv) |
 
@@ -345,7 +348,7 @@ Khi ghép tensor, đối chiếu cả tên rổ, ngày và thứ tự mã. Mỗi
 
 ## Tái lập thực nghiệm
 
-Chạy từ thư mục gốc sau khi kích hoạt môi trường Python 3.11. Chọn nhóm lệnh theo mục tiêu. Các kết quả tham chiếu của Giai đoạn 3 và 4 dùng PyTorch 2.2.2 trên CPU. Phiên bản thư viện và phần cứng khác có thể cho kết quả khác.
+Chạy từ thư mục gốc sau khi kích hoạt môi trường Python 3.11. Chọn nhóm lệnh theo mục tiêu. Các kết quả tham chiếu của Giai đoạn 3 và 4 dùng PyTorch 2.15.0 trên CPU. Phiên bản thư viện và phần cứng khác có thể cho kết quả khác.
 
 | Tệp phụ thuộc | Dùng cho |
 |---|---|
@@ -364,7 +367,7 @@ python -m src.evaluation.ablation_stats
 MPLBACKEND=Agg python -m src.evaluation.ablation_plots
 ```
 
-### 2. Dựng lại dữ liệu, đồ thị và baseline
+### 2. Dựng lại dữ liệu, chọn đồ thị và huấn luyện mô hình
 
 ```bash
 python -m pip install -r requirements.txt
@@ -377,7 +380,7 @@ Chế độ `--check` chạy quy trình cơ sở cho hai rổ trong thư mục t
 python -m src.pipeline --config pipeline.toml
 ```
 
-[Pipeline cơ sở](src/pipeline.py) đọc giá Vietcap đã lưu, các bảng đối chiếu và tin đã làm sạch. Chương trình xử lý giá, căn tin Study, dựng đặc trưng, đồ thị, baseline và backtest Preperiod. Chỉ thay các tệp đầu ra sau khi cả hai rổ chạy thành công. [Cấu hình](pipeline.toml) điều khiển nguồn dữ liệu, cách chọn rổ, lưới đồ thị và tỷ lệ chia tập.
+[Pipeline cơ sở](src/pipeline.py) đọc giá Vietcap đã lưu, các bảng đối chiếu và tin đã làm sạch. Chương trình xử lý giá, căn tin Study, dùng lại hai tensor PhoBERT đã căn trễ, chạy 306 lượt ST-GAT để chọn đồ thị, huấn luyện lại cặp mô hình có và không có tin, chạy baseline và backtest Preperiod. Mặc định chạy tuần tự. Đặt biến môi trường `STOCK_WORKERS` để thay đổi số tiến trình tìm cấu hình, ví dụ `$env:STOCK_WORKERS = "3"` trong PowerShell. Chỉ thay các tệp đầu ra sau khi cả hai rổ chạy thành công. [Cấu hình](pipeline.toml) điều khiển nguồn dữ liệu, cách chọn rổ, lưới đồ thị và tỷ lệ chia tập.
 
 Chạy `python -m src.data_collection.audit_calendar` để đối chiếu lại lịch Study với DNSE và cập nhật [các phiên bổ sung](data/calendar/missing_sessions.csv) cùng [các dòng OHLC cần xem xét](data/calendar/ohlc_review.csv).
 

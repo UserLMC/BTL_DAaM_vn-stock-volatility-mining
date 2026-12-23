@@ -470,6 +470,7 @@ def plot_metrics_and_sector_weights(
         "HAR-RV": "HAR-RV",
         "GRU": "GRU",
         "ST-GAT (Price + Graph)": "ST-GAT\n(Giá + đồ thị)",
+        "ST-GAT (Price + Graph + PhoBERT)": "ST-GAT\n(+ tin)",
     }
     labels = [short_names.get(s, s) for s in df["strategy"]]
     colors = ["#dc2626" if "Price + Graph" in s else "#3b82f6" for s in df["strategy"]]

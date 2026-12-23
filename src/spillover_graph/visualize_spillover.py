@@ -13,7 +13,7 @@ import matplotlib.pyplot as plt
 import networkx as nx
 import torch
 
-from src.settings import PROCESSED_DIR, TENSORS_DIR, FIGURES_DIR, WINDOW_SIZE
+from src.settings import PROCESSED_DIR, TENSORS_DIR, FIGURES_DIR
 
 
 def compute_spillover_tables(sector_spillover: np.ndarray, sector_names: list[str], dates: list[str]):
@@ -50,12 +50,13 @@ def compute_spillover_tables(sector_spillover: np.ndarray, sector_names: list[st
     return tsi_df, mean_mat, summary_df
 
 
-def plot_tsi_timeseries(tsi_df: pd.DataFrame):
+def plot_tsi_timeseries(tsi_df: pd.DataFrame, window_size: int, horizon: int):
     """Biểu đồ 1: Diễn biến Total Spillover Index (TSI %) 2020 - 2025."""
     mean_tsi = tsi_df["tsi_pct"].mean()
 
     fig, ax = plt.subplots(figsize=(14, 5))
-    ax.plot(tsi_df["trading_date"], tsi_df["tsi_pct"], color="#93c5fd", linewidth=1.0, label=f"TSI theo phiên (W={WINDOW_SIZE})")
+    ax.plot(tsi_df["trading_date"], tsi_df["tsi_pct"], color="#93c5fd", linewidth=1.0,
+            label=f"TSI theo phiên (W={window_size}, H={horizon})")
     ax.plot(tsi_df["trading_date"], tsi_df["tsi_ma22"], color="#1d4ed8", linewidth=2.0, label="TSI trung bình trượt 22 phiên")
     ax.axhline(mean_tsi, color="#dc2626", linestyle="--", linewidth=1.2, label=f"Trung bình 2020-2025 ({mean_tsi:.1f}%)")
 
@@ -187,7 +188,7 @@ def main():
     os.makedirs(FIGURES_DIR, exist_ok=True)
     os.makedirs(PROCESSED_DIR, exist_ok=True)
 
-    graph_data = torch.load(f"{TENSORS_DIR}/graph_adj_tensors.pt", weights_only=True)
+    graph_data = torch.load(f"{TENSORS_DIR}/graph_adj_tensors_v2.pt", weights_only=True)
     sector_spillover = graph_data["sector_spillover"].numpy()
     sector_names = graph_data["sector_names"]
     dates = graph_data["dates"]
@@ -195,7 +196,7 @@ def main():
     tsi_df, mean_mat, summary_df = compute_spillover_tables(sector_spillover, sector_names, dates)
     summary_df.to_csv(f"{PROCESSED_DIR}/sector_spillover_summary.csv", index=False)
 
-    plot_tsi_timeseries(tsi_df)
+    plot_tsi_timeseries(tsi_df, graph_data["window_size"], graph_data["fevd_horizon"])
     plot_heatmap_and_net(mean_mat, sector_names, summary_df)
     plot_spillover_network(mean_mat, sector_names, summary_df)
 

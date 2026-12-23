@@ -46,6 +46,8 @@ class MultimodalTests(unittest.TestCase):
                 graph = load("graph_adj_tensors_v2.pt")
                 news = news_features(load("sentiment_tensors_v2.pt"))
                 bundle = load("multimodal_st_gat.pt")
+                for key in ("gamma", "fevd_horizon", "window_size", "top_k"):
+                    self.assertEqual(bundle["hyperparams"][key], graph[key])
                 test = split_by_date(market["dates"])["test"]
                 dates = market["dates"][test]
                 tickers = market["tickers"]

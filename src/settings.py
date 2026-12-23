@@ -14,10 +14,19 @@ EVAL = SETTINGS["evaluation"]
 WINDOW_SIZE = GRAPH["window"]
 WINDOW_GRID = GRAPH["windows"]
 FEVD_HORIZON = GRAPH["horizon"]
+HORIZONS = GRAPH.get("horizons", [FEVD_HORIZON])
+SEEDS = GRAPH.get("seeds", [42, 123, 2026])
+FOLDS = GRAPH.get("folds", 3)
+SELECTION_WINDOW = GRAPH.get("selection_window", min(WINDOW_GRID))
+SELECTION_TOP_K = GRAPH.get("selection_top_k", min(GRAPH.get("top_k", [3])))
 WARMUP = max(WINDOW_GRID) - WINDOW_SIZE
 if (any(len(values) != len(set(values)) or not values
-        for values in (WINDOW_GRID, GRAPH["top_k"], GRAPH["gamma"]))
-        or any(k < 1 or k >= 30 for k in GRAPH["top_k"])
+        for values in (WINDOW_GRID, HORIZONS, SEEDS, GRAPH["gamma"]))
+        or any(type(h) is not int or h < 1 for h in HORIZONS)
+        or type(FOLDS) is not int or FOLDS < 2
+        or any(type(s) is not int or not 0 <= s < 2**32 for s in SEEDS)
+        or SELECTION_WINDOW not in WINDOW_GRID or type(SELECTION_TOP_K) is not int
+        or not 1 <= SELECTION_TOP_K < 30 or type(FEVD_HORIZON) is not int
         or any(not 0 <= g <= 1 for g in GRAPH["gamma"]) or FEVD_HORIZON < 1):
     raise ValueError("Lưới tham số không hợp lệ.")
 if WINDOW_SIZE < 22 or WINDOW_SIZE not in WINDOW_GRID or min(WINDOW_GRID) < 3 or WARMUP < 9:

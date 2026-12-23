@@ -13,7 +13,7 @@ def build():
     import torch
     from src.settings import COHORT, REPORTS, TENSORS_DIR, PROCESSED_DIR, SETTINGS
     from src.data_collection import process_market_data, align_and_eda, eda_market_news
-    from src.evaluation import naive_random_walk, validate_data, portfolio_backtest
+    from src.evaluation import naive_random_walk, validate_data, portfolio_backtest, multimodal
     from src.evaluation.protocol import split_by_date
     from src.models import price_baselines
     from src.spillover_graph import (build_market_features, build_spillover_graph,
@@ -28,8 +28,8 @@ def build():
     build_market_features.main()
     summary = validate_data.validate()
     build_spillover_graph.main()
-    visualize_spillover.main()
     grid_search_and_centrality.main()
+    visualize_spillover.main()
     market = naive_random_walk.load_market()
     for name in ("graph_adj_tensors.pt", "graph_adj_tensors_v2.pt"):
         graph = torch.load(TENSORS_DIR / name, weights_only=True, map_location="cpu")
@@ -55,8 +55,10 @@ def build():
         json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
     naive_random_walk.main()
     price_baselines.main()
+    multimodal.main()
     if COHORT == "preperiod":
-        portfolio_backtest.main([])
+        portfolio_backtest.main(["--custom-preds", str(REPORTS / "multimodal_predictions.csv"),
+                                 "--custom-name", multimodal.MODEL_NAME])
 
 
 def publish(stage, root, backup):

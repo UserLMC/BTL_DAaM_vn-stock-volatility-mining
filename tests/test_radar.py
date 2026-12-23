@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 import numpy as np
@@ -39,6 +41,34 @@ def _make_temp_config(folder: Path) -> RadarConfig:
         mlflow_experiment="test_radar_exp",
         mlflow_model_name="test_stgat",
     )
+
+
+class RegistryTests(unittest.TestCase):
+    def test_full_challenger_requires_news_before_retraining(self):
+        with TemporaryDirectory() as folder:
+            registry = RadarService(_make_temp_config(Path(folder))).registry
+            registry.challenger_dir.mkdir()
+            (registry.challenger_dir / "metadata.json").write_text(
+                '{"alias":"@challenger","hyperparams":{"news_provider":"phobert_absa_v2"}}',
+                encoding="utf-8",
+            )
+            self.assertIsNone(registry.get_challenger_metadata())
+            (registry.challenger_dir / "checkpoint.pt").touch()
+            with self.assertRaisesRegex(ValueError, "PhoBERT"):
+                registry.train_and_register_walk_forward({})
+
+    def test_only_current_champion_is_highlighted(self):
+        with TemporaryDirectory() as folder:
+            registry = RadarService(_make_temp_config(Path(folder))).registry
+            registry._append_run_records([{"version": 1, "alias": "@champion"}])
+            registry._append_run_records([{"version": 2, "alias": "@challenger"}])
+            self.assertEqual(registry.load_runs_history()[0]["alias"], "@champion")
+            registry._append_run_records([{"version": 3, "alias": "@champion"}])
+            self.assertEqual([r["alias"] for r in registry.load_runs_history()],
+                             ["@archived", "@challenger", "@champion"])
+            registry._append_run_records([{"version": 4, "alias": "@challenger"}])
+            self.assertEqual([r["alias"] for r in registry.load_runs_history()],
+                             ["@archived", "@archived", "@champion", "@challenger"])
 
 
 class QuantEngineVNTests(unittest.TestCase):
@@ -297,6 +327,18 @@ class IngestionAndApiIntegrationTests(unittest.TestCase):
                     for path in ("/static/app.js", "/static/styles.css"):
                         self.assertEqual(client.get(path).status_code, 200)
 
+                    # Khi tin mới đến và cache giá cũ, các request phải dùng chung một lần tính.
+                    svc.store.news_path.touch()
+                    np.savez(svc.registry.baselines_cache_path, dates=["2025-12-31"])
+                    with patch.object(svc.registry, "load_active_bundles", wraps=svc.registry.load_active_bundles) as load:
+                        self.assertEqual(client.get("/api/v1/ready").status_code, 200)
+                        load.assert_not_called()
+                        with ThreadPoolExecutor(max_workers=4) as pool:
+                            states = list(pool.map(lambda _: svc._get_or_compute_state(), range(4)))
+                        load.assert_called_once()
+                        self.assertTrue(all(s is states[0] for s in states))
+                    with patch.object(svc.registry, "has_champion", return_value=False):
+                        self.assertEqual(client.get("/api/v1/ready").status_code, 503)
                     r_health = client.get("/api/v1/health")
                     self.assertEqual(r_health.status_code, 200)
                     self.assertEqual(r_health.json()["last_closed_date"], "2026-01-05")
@@ -308,6 +350,8 @@ class IngestionAndApiIntegrationTests(unittest.TestCase):
                     self.assertEqual(plugins["forecaster"]["multimodal_ready"],
                                      plugins["sentiment"]["phobert_ready"])
                     state = svc._get_or_compute_state()
+                    for key in ("gamma", "fevd_horizon", "window_size", "top_k"):
+                        self.assertEqual(state["panel"][key], state["champion_meta"]["hyperparams"][key])
                     # Tin sau giờ đóng cửa 05/01 thuộc phiên 06/01 và chưa được dùng.
                     for ticker, expected in (("MBB", 0), ("FPT", 1)):
                         idx = state["panel"]["tickers"].index(ticker)
@@ -317,10 +361,12 @@ class IngestionAndApiIntegrationTests(unittest.TestCase):
                     self.assertEqual(r_radar.status_code, 200)
                     self.assertEqual(len(r_radar.json()["forecasts"]), 30)
                     self.assertEqual(r_radar.json()["target_date"], "2026-01-06")
+                    self.assertEqual(state["baselines"], {})
 
                     r_tk = client.get("/api/v1/radar/ticker/FPT")
                     self.assertEqual(r_tk.status_code, 200)
                     self.assertEqual(r_tk.json()["ticker"], "FPT")
+                    self.assertEqual(set(state["baselines"]), {"HAR-RV"})
 
                     r_sp = client.get("/api/v1/spillover/network")
                     self.assertEqual(r_sp.status_code, 200)
@@ -344,6 +390,10 @@ class IngestionAndApiIntegrationTests(unittest.TestCase):
 
                     r_mon = client.get("/api/v1/monitoring/overview")
                     self.assertEqual(r_mon.status_code, 200)
+                    self.assertEqual([m["alias"] for m in r_mon.json()["active_models"]], ["@champion"])
+                    selected = r_mon.json()["research_evidence"]["top_graph_configs"][0]
+                    for key, value in r_mon.json()["forecast_graph"].items():
+                        self.assertEqual(value, selected[key])
                     self.assertIn(r_mon.json()["drift_gate"]["status"], {"HEALTHY", "WATCH", "RETRAIN_RECOMMENDED"})
             finally:
                 app.dependency_overrides.clear()

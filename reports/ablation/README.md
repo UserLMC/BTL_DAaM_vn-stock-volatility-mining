@@ -6,29 +6,29 @@ Trước giờ mở cửa, liệu tin tức đã công bố và quan hệ giữa
 
 ## Kết quả trên hai rổ
 
-**Không có cặp nào trong 22 phép so sánh đạt ngưỡng 5% sau hiệu chỉnh Holm.** Giá trị p đã hiệu chỉnh nhỏ nhất là 0,1275 khi so đồ thị hỗn hợp với ICB trên Study, cùng dùng đủ tin. Kết quả chưa đủ để khẳng định cấu hình nào vượt trội ổn định, cũng chưa chứng minh chúng tương đương.
+**4 trong 22 cặp đạt ngưỡng 5% sau hiệu chỉnh Holm, đều trên Study.** Với ICB, mô hình đủ tin có QLIKE cao hơn mô hình chỉ giá (p = 0,0154) và mô hình chỉ thêm cảm xúc (p = 0,0155). Thêm riêng lượng tin cũng cho QLIKE cao hơn chỉ giá (p = 0,0157). Khi dùng đủ tin, đồ thị trộn đều cho QLIKE thấp hơn ICB (p = 0,0381). Các p ở đây đều đã hiệu chỉnh. Preperiod chưa có cặp nào đạt ngưỡng.
 
 QLIKE trung bình ba seed, càng thấp càng tốt. In đậm cấu hình được chọn theo Validation của từng rổ.
 
 | Cấu hình | Study Validation | Study Test | Preperiod Validation | Preperiod Test |
 |---|---:|---:|---:|---:|
-| `static` | 0,398063 | 0,542690 | 0,418736 | 0,570287 |
-| `full` | 0,398166 | 0,542882 | 0,418807 | 0,570015 |
-| `price` | 0,401770 | 0,537805 | 0,421784 | 0,570653 |
-| `price_news` | 0,401952 | 0,538013 | 0,421834 | 0,570467 |
-| `dynamic` | 0,400517 | 0,536509 | 0,419218 | 0,568840 |
-| `mixed` | 0,398315 | 0,538125 | **0,418492** | 0,569122 |
-| `volume` | 0,398182 | 0,542694 | 0,418793 | 0,569799 |
-| `sentiment` | **0,398049** | 0,542917 | 0,418734 | 0,570461 |
-| `ungated` | 0,398197 | 0,543154 | 0,418964 | 0,570368 |
+| `static` | 0,398381 | 0,534358 | **0,418529** | 0,566808 |
+| `full` | 0,398451 | 0,538464 | 0,418700 | 0,566757 |
+| `price` | 0,400707 | 0,539863 | 0,420041 | 0,570585 |
+| `price_news` | 0,400853 | 0,538809 | 0,420113 | 0,570410 |
+| `dynamic` | 0,398838 | 0,541000 | 0,419534 | 0,564342 |
+| `mixed` | **0,398114** | 0,534731 | 0,418613 | 0,565594 |
+| `volume` | 0,398441 | 0,538328 | 0,418569 | 0,566591 |
+| `sentiment` | 0,398373 | 0,534536 | 0,418572 | 0,566933 |
+| `ungated` | 0,398531 | 0,538392 | 0,418989 | 0,566730 |
 
-**Chọn mô hình.** Theo Validation, Study chọn ICB với bốn điểm cảm xúc, chỉ hơn ICB không tin khoảng 0,000014. Preperiod chọn đồ thị hỗn hợp với đầy đủ tin. Đây là ứng viên cho backtest tiếp theo. Đồ thị động thuần có QLIKE Test thấp nhất ở cả hai rổ nhưng đứng sau các ứng viên này trên Validation. Không dùng Test để đổi cấu hình của Radar.
+**So sánh cấu hình cố định.** Xét trung bình ba seed trên Validation, Study có QLIKE thấp nhất với đồ thị trộn đều và đủ tin. Preperiod có QLIKE thấp nhất với ICB và chỉ giá. Thí nghiệm này đo ảnh hưởng của từng thành phần, dùng một lần chia Train và Validation. [Bước chọn γ và H](../multimodal.md) dùng ba giai đoạn walk-forward và thêm các mức γ = 0,25 và 0,75.
 
-**Tin tức.** Khi thêm đủ tám kênh vào ICB, QLIKE Test tăng 0,000192 trên Study (giảm ở 1/3 seed) và giảm 0,000272 trên Preperiod (giảm ở 3/3 seed). Khoảng tin cậy 95% lần lượt là [−0,000914, 0,001277] và [−0,000948, 0,000394]. Riêng seed 42 tái lập 12.720 dự báo Test Giai đoạn 3 với sai lệch tuyệt đối dưới 10⁻¹⁵.
+**Tin tức.** Khi thêm đủ tám kênh vào ICB, chênh lệch QLIKE Test trung bình của Study là +0,004106, khoảng tin cậy 95% [0,001888, 0,006680]. Seed 42 và 123 có mức giảm nhỏ, còn seed 2026 tăng từ 0,531308 lên 0,543951. Trên Preperiod, chênh lệch là −0,000051, khoảng tin cậy [−0,002655, 0,003376]. Kết luận về giá trị của tin tức phụ thuộc vào rổ và lần khởi tạo.
 
-**Vì sao tác động trung bình nhỏ?** Với tin trực tiếp, QLIKE giảm 0,001231 trên 1.883 cặp ngày–mã Study và 0,002357 trên 1.858 cặp Preperiod. Trên phần còn lại, QLIKE tăng lần lượt 0,000790 và 0,000588. Hai nhóm có tác động trái chiều. Điểm suy giảm từ quá khứ và ngành vẫn tồn tại khi không có tin trực tiếp. Cần thử riêng cơ chế này trên dữ liệu mới trước khi quy nguyên nhân cho nó.
+**Theo độ phủ tin.** Trên Study, QLIKE tăng 0,003445 ở 1.883 cặp ngày–mã có tin trực tiếp và tăng 0,004384 ở 4.477 cặp còn lại. Trên Preperiod, QLIKE giảm 0,003668 ở 1.858 cặp có tin trực tiếp và tăng 0,001441 ở 4.502 cặp còn lại. Xem [bảng phân nhóm](segments.csv).
 
-**Cảm xúc và cổng kết hợp.** Khi chỉ thêm bốn điểm cảm xúc vào ICB, QLIKE Test tăng nhẹ ở cả hai rổ. Trên Preperiod, chỉ dùng lượng tin đạt 0,569799 so với 0,570015 khi dùng đủ tin. Cổng học được giúp giảm QLIKE trung bình so với cộng trực tiếp ở cả hai rổ, nhưng khác biệt chưa đạt ý nghĩa thống kê. Chất lượng [nhãn ABSA](../absa/README.md) và số seed còn hạn chế.
+**Cổng kết hợp.** Khi dùng ICB với đầy đủ tin, bỏ cổng làm QLIKE trung bình giảm nhẹ ở cả hai rổ. Chênh lệch chưa đạt ý nghĩa thống kê sau hiệu chỉnh. Các thí nghiệm dùng ba seed và [nhãn ABSA](../absa/README.md) gán tự động.
 
 ![QLIKE từng seed](seeds.png)
 
@@ -52,7 +52,7 @@ Cả chín cấu hình đều nhận giá và dùng cùng kiến trúc GRU, GAT,
 
 Kênh thứ tám ngoài bốn điểm và ba biến lượng tin là độ phân tán của điểm cảm xúc. Vì thế, `full − volume` đo lợi ích bổ sung của cả cảm xúc và độ phân tán. Dùng `sentiment − static` để xem riêng bốn điểm cảm xúc. Giá trị 0 và cơ chế suy giảm điểm theo thời gian vẫn có thể phản ánh việc có tin. Đây là so sánh dự báo, không suy ra quan hệ nhân quả.
 
-Đồ thị động lấy từ `A_spillover_sparse` của từng rổ, cửa sổ 30 phiên, Top-3, có cạnh tự nối. Đây là thiết lập lưu cùng tensor v2. Khi gamma bằng 1, thứ hạng các cửa sổ và Top-k đồng hạng nên chưa thể kết luận đây là cấu hình tốt nhất cho nhánh động. Tỷ lệ 50/50 được cố định trước khi chấm. Dữ liệu giá và đồ thị kết thúc ở phiên trước. [Tensor PhoBERT](../absa/README.md) đã dịch trễ một phiên, được đọc trực tiếp.
+Đồ thị động lấy từ `A_spillover_sparse` của từng rổ, cửa sổ 30 phiên, Top-3 và cạnh tự nối. H lấy theo kết quả [walk-forward](../evaluation_protocol.md#chọn-gamma-và-chân-trời-fevd). Các đối chứng giữ γ cố định ở 0, 0,5 hoặc 1 để so sánh. Cặp mô hình Giai đoạn 3 dùng γ và H được chọn riêng cho từng rổ. Dữ liệu giá và đồ thị kết thúc ở phiên trước. [Tensor PhoBERT](../absa/README.md) đã dịch trễ một phiên, được đọc trực tiếp.
 
 ## Cách đọc số liệu
 
@@ -85,4 +85,4 @@ python -m src.evaluation.ablation_stats --from-runs
 MPLBACKEND=Agg python -m src.evaluation.ablation_plots
 ```
 
-[Dự báo Study](study.parquet) và [Preperiod](preperiod.parquet) lưu một dòng cho mỗi cấu hình, seed và ngày, gồm 30 cột dự báo theo mã. [Điểm từng lượt](metrics.csv), [điểm trung bình](summary.csv) và [kiểm định theo cặp](comparisons.csv) dùng cùng các mã cấu hình. Lần chạy gốc dùng PyTorch 2.2.2 trên CPU. Kết quả có thể thay đổi giữa phiên bản thư viện hoặc phần cứng.
+[Dự báo Study](study.parquet) và [Preperiod](preperiod.parquet) lưu một dòng cho mỗi cấu hình, seed và ngày, gồm 30 cột dự báo theo mã. [Điểm từng lượt](metrics.csv), [điểm trung bình](summary.csv) và [kiểm định theo cặp](comparisons.csv) dùng cùng các mã cấu hình. Lần chạy này dùng PyTorch 2.15.0 trên CPU. Kết quả có thể thay đổi giữa phiên bản thư viện hoặc phần cứng.

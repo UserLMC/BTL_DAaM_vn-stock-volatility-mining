@@ -1,7 +1,7 @@
 sector,own_variance_pct,from_others_pct,to_others_pct,net_spillover_pct,role
-Ngân hàng,39.79,60.21,61.94,1.73,Net Transmitter
-Bán lẻ,41.73,58.27,58.98,0.71,Net Transmitter
-Chứng khoán,38.8,61.2,61.77,0.57,Net Transmitter
-Thép & Vật liệu,39.72,60.28,60.82,0.53,Net Transmitter
-Công nghệ,47.88,52.12,52.33,0.21,Net Transmitter
-Bất động sản,40.64,59.36,55.61,-3.74,Net Receiver
+Chứng khoán,47.12,52.88,55.28,2.4,Net Transmitter
+Thép & Vật liệu,46.93,53.07,54.7,1.63,Net Transmitter
+Ngân hàng,47.8,52.2,53.11,0.91,Net Transmitter
+Bán lẻ,50.72,49.28,49.44,0.16,Net Transmitter
+Bất động sản,49.54,50.46,49.91,-0.55,Net Receiver
+Công nghệ,54.66,45.34,40.79,-4.55,Net Receiver

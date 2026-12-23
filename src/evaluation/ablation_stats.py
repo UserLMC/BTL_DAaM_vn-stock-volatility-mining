@@ -128,6 +128,10 @@ def evaluate(frames):
         path = ROOT / "data" / ("" if cohort == "study" else cohort) / "tensors"
         market = torch.load(path / "market_tensors.pt", map_location="cpu", weights_only=True)
         news = torch.load(path / "sentiment_tensors_v2.pt", map_location="cpu", weights_only=True)
+        graph = torch.load(path / "graph_adj_tensors_v2.pt", map_location="cpu", weights_only=True)
+        for key in ("fevd_horizon", "window_size", "top_k"):
+            if key in frames[cohort] and not frames[cohort][key].eq(graph[key]).all():
+                raise ValueError(f"Lượt ablation dùng đồ thị cũ ({cohort}, {key}).")
         if news["dates"] != market["dates"] or news["tickers"] != market["tickers"]:
             raise ValueError("Lệch trục tin.")
         rows, tests, segments = score_cohort(cohort, market, news["has_news"], frames[cohort])

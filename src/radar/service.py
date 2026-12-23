@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+from threading import Lock
+
 import numpy as np
 import pandas as pd
 
 from src.evaluation.protocol import EPS_VOL, split_by_date
 
 from .config import DEFAULT_MARKET_RULES, RadarConfig, get_radar_config
+from .competition import competition_status, frozen_forecasts, issue_forecasts, score_forecasts
 from .market_graph import build_live_panel_and_next_step, compute_spillover_analytics
 from .mlflow_registry import (
     HAS_MLFLOW,
@@ -23,6 +26,10 @@ from .quant_engine import (
 )
 from .storage import LiveRadarStore
 
+# Prefect tạo RadarService riêng cho từng flow trong cùng tiến trình API.
+_state_lock = Lock()
+_baseline_lock = Lock()
+
 
 class RadarService:
     """Quản lý bộ nhớ đệm thông minh theo mtime và phục vụ dữ liệu cho FastAPI / CLI / Dashboard."""
@@ -37,18 +44,24 @@ class RadarService:
     def _current_signature(self) -> tuple:
         ohlcv_m = self.store.ohlcv_path.stat().st_mtime_ns if self.store.ohlcv_path.exists() else 0
         news_m = self.store.news_path.stat().st_mtime_ns if self.store.news_path.exists() else 0
-        ckpt = self.registry.champion_dir / "checkpoint.pt"
-        ckpt_m = ckpt.stat().st_mtime_ns if ckpt.exists() else 0
-        return (ohlcv_m, news_m, ckpt_m)
+        files = [folder / name for folder in (self.registry.champion_dir, self.registry.challenger_dir)
+                 for name in ("checkpoint.pt", "metadata.json")]
+        return (ohlcv_m, news_m, *(p.stat().st_mtime_ns if p.exists() else 0 for p in files))
 
     def ensure_ready(self, force_retrain: bool = False) -> dict:
         boot = self.store.bootstrap_from_research(force=False)
-        panel = build_live_panel_and_next_step(self.store)
         train_summary = None
         if force_retrain or not self.registry.has_champion():
-            train_summary = self.registry.train_and_register_walk_forward(panel, force_promote=True)
+            panel = build_live_panel_and_next_step(self.store)
+            train_summary = self.registry.train_and_register_walk_forward(panel, force_promote=not self.registry.has_champion())
             self._cache_signature = None
         state = self._get_or_compute_state()
+        issued = False
+        scored = score_forecasts(self.store, state["panel"])
+        if state["challenger_meta"]:
+            issued = issue_forecasts(self.store, state["panel"], dict(zip(
+                state["runs"], (state["next_pred"], state["challenger_next"])
+            )))
         self._materialize_ledgers(state)
         return {
             "bootstrap": boot,
@@ -56,9 +69,16 @@ class RadarService:
             "last_closed_date": state["panel"]["last_closed_date"],
             "next_trading_date": state["panel"]["next_trading_date"],
             "champion_version": state["champion_meta"].get("version", "v1"),
+            "paired_sessions_scored": scored, "paired_forecast_issued": issued,
+            "competition": competition_status(self.store, state["champion_meta"], state["challenger_meta"]),
         }
 
     def _get_or_compute_state(self) -> dict:
+        # Kiểm tra lại chữ ký sau khi lấy khóa để các request chờ dùng chung kết quả.
+        with _state_lock:
+            return self._load_state()
+
+    def _load_state(self) -> dict:
         if not self.store.is_bootstrapped() or not self.registry.has_champion():
             self.store.bootstrap_from_research(force=False)
             panel = build_live_panel_and_next_step(self.store)
@@ -69,43 +89,62 @@ class RadarService:
         if self._cached_state is not None and self._cache_signature == sig:
             return self._cached_state
 
-        panel = build_live_panel_and_next_step(self.store)
-        bundle = self.registry.load_champion_bundle()
+        bundle, challenger = self.registry.load_active_bundles()
+        panel = build_live_panel_and_next_step(self.store, checkpoint=bundle["hyperparams"])
         hist_preds, next_pred = predict_with_saved_st_gat(bundle, panel)
+        runs = (bundle["metadata"]["run_id"],)
+        challenger_next = None
+        if challenger:
+            runs += (challenger["metadata"]["run_id"],)
+            hp = challenger["hyperparams"]
+            other = panel
+            if any(hp.get(k) != panel[k] for k in ("window_size", "fevd_horizon", "top_k", "gamma")):
+                other = build_live_panel_and_next_step(self.store, checkpoint=hp)
+                if any(other[k] != panel[k] for k in ("tickers", "dates", "next_trading_date")):
+                    raise ValueError("Hai mô hình phải dự báo cùng phiên và cùng rổ.")
+            _, challenger_next = predict_with_saved_st_gat(challenger, other)
+            frozen = frozen_forecasts(self.store, panel, runs)
+            if frozen:
+                next_pred, challenger_next = frozen
         spill_latest = compute_spillover_analytics(panel, target_date=panel["next_trading_date"])
-
-        # Nạp cache dự báo Baselines (nếu trục ngày dài hơn do mới sync live, tự fit nhanh HAR-RV cho phần mở rộng)
-        baselines: dict[str, np.ndarray] = {}
-        if self.registry.baselines_cache_path.exists():
-            with np.load(self.registry.baselines_cache_path, allow_pickle=False) as npz:
-                cached_dates = npz["dates"].tolist()
-                if cached_dates == panel["dates"]:
-                    baselines["HAR-RV"] = npz["har_rv"]
-                    baselines["GARCH(1,1)"] = npz["garch"]
-                    baselines["XGBoost"] = npz["xgboost"]
-                    baselines["GRU"] = npz["gru"]
-
-        if not baselines:
-            from src.evaluation.portfolio_backtest import predict_garch11
-            from src.models.price_baselines import gru, har_rv, xgboost_price
-
-            periods = split_by_date(panel["dates"])
-            baselines["HAR-RV"] = har_rv(panel, periods)
-            baselines["GARCH(1,1)"] = predict_garch11(panel, periods)
-            baselines["XGBoost"] = xgboost_price(panel, periods)
-            baselines["GRU"] = gru(panel, periods)
 
         self._cached_state = {
             "panel": panel,
             "champion_meta": bundle.get("metadata", {}),
+            "challenger_meta": challenger["metadata"] if challenger else None,
+            "runs": runs,
+            "challenger_next": challenger_next,
             "hist_preds": hist_preds,
             "next_pred": next_pred,
-            "baselines": baselines,
+            "baselines": {},
+            "price_mtime": sig[0],
             "spill_latest": spill_latest,
             "sent_panel": panel["sent_panel"],
         }
         self._cache_signature = sig
         return self._cached_state
+
+    def _baseline(self, state: dict, name: str) -> np.ndarray:
+        """Chỉ tính mô hình đối chiếu được yêu cầu, tối đa một lần cho mỗi bộ dữ liệu."""
+        from src.evaluation.portfolio_backtest import predict_garch11
+        from src.models.price_baselines import har_rv, xgboost_price
+
+        with _baseline_lock:
+            values = state["baselines"]
+            if name in values:
+                return values[name]
+            panel = state["panel"]
+            cache = self.registry.baselines_cache_path
+            if not values and cache.exists() and cache.stat().st_mtime_ns >= state["price_mtime"]:
+                with np.load(cache, allow_pickle=False) as npz:
+                    if (npz["dates"].tolist() == panel["dates"]
+                            and npz["tickers"].tolist() == panel["tickers"]):
+                        values.update({"HAR-RV": npz["har_rv"], "GARCH(1,1)": npz["garch"],
+                                       "XGBoost": npz["xgboost"]})
+            if name not in values:
+                fit = {"HAR-RV": har_rv, "GARCH(1,1)": predict_garch11, "XGBoost": xgboost_price}
+                values[name] = fit[name](panel, split_by_date(panel["dates"]))
+            return values[name]
 
     def _materialize_ledgers(self, state: dict) -> None:
         """Cập nhật bảng forecast_ledger và sổ cái Paper-Trading 1 tỷ VND trong SQLite."""
@@ -248,6 +287,7 @@ class RadarService:
                 "tracking_uri": self.config.mlflow_tracking_uri,
                 "experiment": self.config.mlflow_experiment,
                 "champion": state["champion_meta"],
+                "challenger": state["challenger_meta"],
             },
             "plugins": get_plugin_status(state["champion_meta"]),
         }
@@ -350,7 +390,7 @@ class RadarService:
         dates = panel["dates"][-lookback:]
         realized = (panel["y"].numpy()[-lookback:, ni] * 100.0).round(4).tolist()
         predicted = (state["hist_preds"][-lookback:, ni] * 100.0).round(4).tolist()
-        har_pred = (state["baselines"]["HAR-RV"][-lookback:, ni] * 100.0).round(4).tolist()
+        har_pred = (self._baseline(state, "HAR-RV")[-lookback:, ni] * 100.0).round(4).tolist()
 
         news_df = self.store.load_news()
         tk_news = []
@@ -433,7 +473,7 @@ class RadarService:
 
         for b_name in ("GARCH(1,1)", "HAR-RV", "XGBoost"):
             b_targets = compute_capped_inverse_variance_weights(
-                state["baselines"][b_name][test_sl], max_weight=max_weight
+                self._baseline(state, b_name)[test_sl], max_weight=max_weight
             )
             sim_configs.append(
                 (
@@ -604,8 +644,8 @@ class RadarService:
         dates_oos = panel["dates"][test_sl]
         y_oos = np.maximum(panel["y"].numpy()[test_sl], EPS_VOL)
         st_oos = np.maximum(state["hist_preds"][test_sl], EPS_VOL)
-        har_oos = np.maximum(state["baselines"]["HAR-RV"][test_sl], EPS_VOL)
-        gar_oos = np.maximum(state["baselines"]["GARCH(1,1)"][test_sl], EPS_VOL)
+        har_oos = np.maximum(self._baseline(state, "HAR-RV")[test_sl], EPS_VOL)
+        gar_oos = np.maximum(self._baseline(state, "GARCH(1,1)")[test_sl], EPS_VOL)
 
         def _daily_qlike(yt: np.ndarray, yp: np.ndarray) -> np.ndarray:
             r = (yt ** 2) / (yp ** 2)
@@ -653,11 +693,15 @@ class RadarService:
         grid_path = self.config.research_data_dir / "processed/graph_grid_search.csv"
         if grid_path.exists():
             g_df = pd.read_csv(grid_path).sort_values(["val_qlike", "val_rmse"]).head(5)
-            research_evidence["top_graph_configs"] = g_df[
-                ["window_size", "top_k", "gamma", "val_qlike", "val_rmse"]
-            ].to_dict(orient="records")
+            fields = ["window_size", "top_k", "gamma", "fevd_horizon", "val_qlike", "val_rmse", "n_runs"]
+            research_evidence["top_graph_configs"] = g_df.filter(items=fields).to_dict(orient="records")
 
+        champion = {**state["champion_meta"], "hyperparams": dict(state["champion_meta"]["hyperparams"])}
+        champion["hyperparams"]["fevd_horizon"] = panel["fevd_horizon"]
+        challenger = state["challenger_meta"]
         return {
+            "active_models": [champion] + ([challenger] if challenger else []),
+            "competition": competition_status(self.store, champion, challenger),
             "drift_gate": {
                 "status": drift_status,
                 "rolling_window_days": rolling_window,
@@ -675,6 +719,8 @@ class RadarService:
                 "market_predicted_vol_pct": (st_oos.mean(axis=1) * 100.0).round(4).tolist(),
             },
             "champion": state["champion_meta"],
+            "forecast_graph": {key: state["panel"][key]
+                               for key in ("window_size", "top_k", "gamma", "fevd_horizon")},
             "mlflow_runs": list(reversed(self.registry.load_runs_history()[-20:])),
             "plugins": get_plugin_status(state["champion_meta"]),
             "audit_events": self.store.get_audit_events(limit=60),

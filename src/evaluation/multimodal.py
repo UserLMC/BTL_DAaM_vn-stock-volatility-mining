@@ -6,25 +6,32 @@ from src.evaluation.protocol import split_by_date
 from src.evaluation.sentiment_contract import validate_sentiment
 from src.models.multimodal_st_gat import MODEL_NAME, PROVIDER, news_features
 from src.radar.mlflow_registry import train_st_gat_bundle
-from src.settings import COHORT, PROCESSED_DIR, REPORTS, TENSORS_DIR
+from src.settings import COHORT, PROCESSED_DIR, PROJECT, REPORTS, TENSORS_DIR
 
 
-def load_panel():
-    def load(name):
-        return torch.load(TENSORS_DIR / name, map_location="cpu", weights_only=True)
-
-    market = load("market_tensors.pt")
-    graph = load("graph_adj_tensors_v2.pt")
-    news = load("sentiment_tensors_v2.pt")
+def load_market_and_news():
+    market = torch.load(TENSORS_DIR / "market_tensors.pt", map_location="cpu", weights_only=True)
+    path = TENSORS_DIR / "sentiment_tensors_v2.pt"
+    if not path.exists():
+        # Isolated pipeline builds reuse the exported, lagged PhoBERT features.
+        folder = PROJECT / ("data/preperiod" if COHORT == "preperiod" else "data")
+        path = folder / "tensors" / path.name
+    news = torch.load(path, map_location="cpu", weights_only=True)
     calendar = pd.read_csv(PROCESSED_DIR / "trading_calendar.csv").trading_date.tolist()
     validate_sentiment(news, market, calendar)
     if market["cohort"] != COHORT or news["provider"] != PROVIDER:
         raise ValueError("Sai rổ hoặc bộ chấm PhoBERT.")
-    for key in ("dates", "tickers", "sectors"):
+    return market, news_features(news)
+
+
+def load_panel():
+    market, news = load_market_and_news()
+    graph = torch.load(TENSORS_DIR / "graph_adj_tensors_v2.pt", map_location="cpu", weights_only=True)
+    for key in ("dates", "tickers", "sectors", "icb_codes"):
         if graph[key] != market[key]:
             raise ValueError(f"Sai trục đồ thị {key}")
-    panel = {**market, **{k: graph[k] for k in ("A_t", "top_k", "gamma", "window_size")}}
-    return panel, news_features(news)
+    panel = {**market, **{k: graph[k] for k in ("A_t", "top_k", "gamma", "window_size", "fevd_horizon")}}
+    return panel, news
 
 
 def main():
@@ -36,7 +43,8 @@ def main():
             panel["news_features"] = news
         result = train_st_gat_bundle(panel, periods)
         for split, key in (("validation", "val_metrics"), ("test", "test_metrics")):
-            row = dict(cohort=COHORT, model=name, split=split,
+            row = dict(cohort=COHORT, model=name, split=split, gamma=panel["gamma"],
+                       fevd_horizon=panel["fevd_horizon"],
                        epoch=result["hyperparams"]["best_epoch"],
                        n=result["predictions"][periods[split]].size, **result[key])
             print(row, flush=True)

@@ -75,6 +75,19 @@ class LiveRadarStore:
                     details_json TEXT
                 );
 
+                -- Immutable issued forecasts, independent of the recalculated dashboard history.
+                CREATE TABLE IF NOT EXISTS paired_forecasts (
+                    target_date TEXT PRIMARY KEY,
+                    issued_at TEXT NOT NULL,
+                    pair_key TEXT NOT NULL,
+                    champion_run TEXT NOT NULL,
+                    forecasts TEXT NOT NULL,
+                    scored_at TEXT,
+                    actuals TEXT,
+                    scores TEXT
+                );
+                CREATE INDEX IF NOT EXISTS paired_window ON paired_forecasts(pair_key, target_date);
+
                 CREATE TABLE IF NOT EXISTS forecast_ledger (
                     target_date TEXT NOT NULL,
                     ticker TEXT NOT NULL,
@@ -206,13 +219,16 @@ class LiveRadarStore:
             sector_map = dict(zip(tickers_merged["ticker"].str.upper(), tickers_merged["sector"]))
             sub_news = raw_news[raw_news["ticker"].str.upper().isin(live_tickers)].copy()
 
-            trading_dates = pd.to_datetime(vni_df["trading_date"]).dt.normalize().sort_values().unique()
-            t_list = list(trading_dates)
-            t_set = set(t_list)
             sub_news["published_dt"] = sub_news["published_at"].apply(parse_published_time)
-            sub_news["trading_date_dt"] = sub_news["published_dt"].apply(
-                lambda dt: align_to_trading_day(dt, t_list, t_set)
-            )
+            if news_src.name == "news_aligned.parquet" and "trading_date" in sub_news:
+                # The return series starts one session after the research news calendar.
+                sub_news["trading_date_dt"] = pd.to_datetime(sub_news["trading_date"])
+            else:
+                t_list = list(pd.to_datetime(vni_df["trading_date"]).dt.normalize().sort_values().unique())
+                t_set = set(t_list)
+                sub_news["trading_date_dt"] = sub_news["published_dt"].apply(
+                    lambda dt: align_to_trading_day(dt, t_list, t_set)
+                )
             sub_news = sub_news.dropna(subset=["trading_date_dt"]).copy()
             sub_news["trading_date"] = sub_news["trading_date_dt"].dt.strftime("%Y-%m-%d")
             sub_news["ticker"] = sub_news["ticker"].str.upper()

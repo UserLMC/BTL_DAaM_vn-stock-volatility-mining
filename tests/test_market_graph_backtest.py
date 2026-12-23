@@ -15,6 +15,7 @@ from src.evaluation.naive_random_walk import load_market
 from src.evaluation.portfolio_backtest import evaluate_portfolio_performance, load_custom_predictions
 from src.evaluation.protocol import split_by_date
 from src.models.price_baselines import BASELINE_MODELS
+from src.spillover_graph.walk_forward import candidates, rank_results, walk_forward_folds
 from src.spillover_graph import (
     build_ticker_features, compute_raw_spillover_sequence, compute_rsi,
     row_normalize, threshold_sparsify, topk_sparsify,
@@ -66,10 +67,12 @@ class GraphTests(unittest.TestCase):
 
         def inputs():
             row = build_ticker_features(frame[frame.ticker == ticker]).iloc[60]
-            graph = compute_raw_spillover_sequence(frame)["a_raw"][0]
-            return row[load_market()["feature_names"]].to_numpy(float), graph
+            graphs = [compute_raw_spillover_sequence(frame, fevd_horizon=h)["a_raw"][0]
+                      for h in (1, 3, 5, 10)]
+            return row[load_market()["feature_names"]].to_numpy(float), *graphs
 
         before = inputs()
+        self.assertFalse(np.allclose(before[1], before[-1]))
         frame.loc[frame.trading_date >= days[60], ["sigma_gk", "close", "volume"]] = 999
         for a, b in zip(before, inputs()):
             np.testing.assert_array_equal(a, b)
@@ -91,13 +94,32 @@ class GraphTests(unittest.TestCase):
                 self.assertTrue(np.isfinite(a).all() and (a >= 0).all())
                 self.assertTrue((np.diagonal(a, axis1=-2, axis2=-1) > 0).all())
                 np.testing.assert_allclose(a.sum(-1), 1, atol=1e-5)
-        grid = pd.read_csv(DATA / "processed/graph_grid_search.csv")
-        keys = ["window_size", "top_k", "gamma"]
-        self.assertEqual(len(grid[keys].drop_duplicates()), 45)
-        best = grid.sort_values(["val_qlike", "val_rmse"]).iloc[0]
-        for key in keys:
-            self.assertEqual(graph[key], best[key])
-        self.assertAlmostEqual(graph["validation_summary"]["val_qlike"], best.val_qlike)
+
+    def test_walk_forward_selection(self):
+        for root in (DATA, DATA / "preperiod"):
+            graph = torch.load(root / "tensors/graph_adj_tensors_v2.pt", weights_only=True)
+            grid = pd.read_csv(root / "processed/graph_grid_search.csv")
+            runs = pd.read_csv(root / "processed/graph_walk_forward.csv")
+            self.assertEqual(len(grid), len(list(candidates())))
+            pd.testing.assert_frame_equal(grid, rank_results(runs), atol=1e-12, rtol=1e-12)
+            with self.assertRaises(ValueError):
+                rank_results(runs.iloc[:-1])
+            best = grid.iloc[0]
+            for key in ("window_size", "top_k", "gamma", "fevd_horizon"):
+                self.assertEqual(graph[key], best[key])
+            self.assertAlmostEqual(graph["validation_summary"]["val_qlike"], best.val_qlike)
+            dates = graph["dates"]
+            scored = []
+            for fold, periods in enumerate(walk_forward_folds(dates), 1):
+                train, stop, score = (periods[k] for k in ("train", "validation", "test"))
+                self.assertEqual(train.stop, stop.start)
+                self.assertEqual(stop.stop, score.start)
+                rows = runs[runs.fold == fold]
+                for name, period in (("train", train), ("early_stop", stop), ("val", score)):
+                    self.assertTrue(rows[name + "_start"].eq(dates[period.start]).all())
+                    self.assertTrue(rows[name + "_end"].eq(dates[period.stop - 1]).all())
+                scored.extend(dates[score])
+            self.assertEqual(scored, dates[split_by_date(dates)["validation"]])
 
 
 class BacktestTests(unittest.TestCase):

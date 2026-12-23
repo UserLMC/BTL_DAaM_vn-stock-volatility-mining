@@ -64,7 +64,7 @@ let radarCache = null;
 let spilloverCache = null;
 
 async function apiGet(path) {
-  const res = await fetch(path);
+  const res = await fetch(path, { signal: AbortSignal.timeout(30000) });
   if (!res.ok) throw new Error(`API error ${res.status}: ${await res.text()}`);
   return res.json();
 }
@@ -150,7 +150,9 @@ async function showPage(id) {
     if (request !== viewRequest) return;
     if (!radarCache && id === "tab-radar") el("health-pill").textContent = "Chưa kết nối";
     status.hidden = false;
-    status.innerHTML = (err.message === "Plotly" ? "Không tải được thư viện biểu đồ." : "Không tải được dữ liệu.") +
+    const message = err.name === "TimeoutError" ? "Máy chủ chưa phản hồi sau 30 giây." :
+      err.message === "Plotly" ? "Không tải được thư viện biểu đồ." : "Không tải được dữ liệu.";
+    status.innerHTML = message +
       ' <button class="btn btn-secondary">Thử lại</button>';
     status.querySelector("button").onclick = () => initAll();
   }
@@ -913,23 +915,37 @@ async function loadMlopsTab() {
   };
   plotMonitoring();
 
-  document.querySelector("#mlflow-table tbody").innerHTML = m.mlflow_runs
+  const graphParams = g => g && g.fevd_horizon != null
+    ? `γ = ${fmt(g.gamma, 2)} · H = ${Number(g.fevd_horizon)} · W = ${Number(g.window_size)} · Top-${Number(g.top_k)}`
+    : "Chưa có cấu hình";
+  const pair = m.competition;
+  el("competition-status").textContent = pair
+    ? `Đã đối chiếu ${pair.sessions}/${pair.window} phiên · Ứng viên thắng ${pair.challenger_wins} phiên`
+      + (pair.last_scored ? ` · Đến ${dateVN(pair.last_scored)}` : "")
+      + (pair.pending_date ? ` · Chờ kết quả ${dateVN(pair.pending_date)}` : "")
+    : "Chưa lưu đủ hai mô hình để đối chiếu.";
+  el("competition-rule").textContent = pair
+    ? `Champion cố định · ${m.champion.version} tạo dự báo chính thức. Kết quả ${pair.window} phiên gần nhất chỉ dùng để đối chiếu.`
+    : "";
+  const liveLoss = r => r.alias === "@champion" ? pair?.champion_qlike : pair?.challenger_qlike;
+  document.querySelector("#mlflow-table tbody").innerHTML = m.active_models
     .map(
       (r) => `
       <tr class="${r.alias === "@champion" ? "row-highlight" : ""}">
-        <td><code>${String(r.run_id).slice(0, 14)}</code></td>
-        <td><strong>${r.model_name}</strong> ${r.version ? `(v${r.version})` : ""}</td>
-        <td>${r.alias ? `<span class="pill pill-ok">${r.alias}</span>` : "baseline"}</td>
-        <td>${Number(r.metrics.val_qlike).toFixed(4)}</td>
-        <td><strong>${Number(r.metrics.test_qlike).toFixed(4)}</strong></td>
+        <td>${r.alias === "@champion" ? '<span class="pill pill-ok">Champion</span>' : '<span class="pill pill-warn">Ứng viên</span>'}</td>
+        <td><strong>${escapeText(r.version)}</strong> · ${escapeText(r.model_name)}</td>
+        <td>${graphParams(r.hyperparams)}</td>
+        <td>${Number.isFinite(liveLoss(r)) ? fmt(liveLoss(r), 6) : "—"}</td>
+        <td>${Number(r.metrics.val_qlike).toFixed(6)}</td>
+        <td><strong>${Number(r.metrics.test_qlike).toFixed(6)}</strong></td>
         <td>${Number(r.metrics.test_rmse).toFixed(5)}</td>
-        <td>${r.created_at}</td>
       </tr>`
     )
     .join("");
 
   const p = m.plugins;
   const adf = m.research_evidence?.adf_arch_summary;
+  const selectedGraph = m.research_evidence?.top_graph_configs?.[0];
   document.getElementById("plugins-panel").innerHTML = `
     <div class="plugin-card">
       <h4>Cảm xúc theo khía cạnh (ABSA)</h4>
@@ -938,6 +954,8 @@ async function loadMlopsTab() {
     </div>
     <div class="plugin-card">
       <h4>Đồ thị lan truyền Diebold–Yilmaz</h4>
+      <p class="hint">Mô hình đang dùng <strong>${graphParams(m.forecast_graph)}</strong></p>
+      ${selectedGraph?.n_runs ? `<p class="micro-hint">Walk-forward chọn ${graphParams(selectedGraph)} · QLIKE trung bình ${fmt(selectedGraph.val_qlike, 6)} qua ${Number(selectedGraph.n_runs)} lượt.</p>` : ""}
       <p class="hint">Đang dùng: <strong>${p.spillover_graph.active_provider}</strong> &bull; Trạng thái: <span class="pill pill-ok">${p.spillover_graph.status}</span></p>
       ${
         adf

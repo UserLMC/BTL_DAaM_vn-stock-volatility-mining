@@ -12,7 +12,7 @@ Thư mục này chứa quy trình trích xuất đặc trưng kỹ thuật thị
 | `build_spillover_graph.py` | Xây dựng | Xây dựng đồ thị tĩnh $A_{\text{static}}$ (cùng ngành ICB) và đồ thị lan truyền động $A_t$ từ VAR(1) – Generalized FEVD ($W=60, H=5$) kết hợp tương quan trượt cấp cổ phiếu. | `data/tensors/graph_adj_tensors.pt` |
 | `visualize_spillover.py` | Xây dựng | Tính chuỗi *Total Spillover Index (TSI)*, bảng tổng hợp *To / From / Net Spillover* và vẽ 3 biểu đồ mạng lưới liên ngành. | `data/processed/sector_spillover_summary.csv`, `reports/figures/eda_spillover_*.png` |
 | `graph_refinement.py` | Tối ưu | Cài đặt hàm cắt tỉa cạnh `threshold_sparsify`, `topk_sparsify` (kèm cộng Self-loop $+I$ & chuẩn hóa hàng) và pha trộn $A_t^{\text{final}} = \gamma A_{\text{static}} + (1-\gamma)A_t^{\text{spillover}}$. | Module hàm dùng chung & kiểm thử tự động |
-| `grid_search_and_centrality.py` | Tối ưu | Quét Grid Search 45 cấu hình $(\gamma, \text{Top-}k, W)$ trên tập Validation, xuất Tensor đồ thị tối ưu và thống kê Degree Centrality & PageRank. | `data/tensors/graph_adj_tensors_v2.pt`, `data/processed/graph_grid_search.csv`, `sector_centrality.csv`, `stock_centrality.csv`, `reports/figures/grid_search_heatmap.png`, `centrality_and_optimal_graph.png` |
+| `grid_search_and_centrality.py` | Tối ưu | Dùng [walk_forward.py](walk_forward.py) chọn γ và H bằng ST-GAT, xuất tensor đã chọn và thống kê Degree Centrality & PageRank. | `data/tensors/graph_adj_tensors_v2.pt`, `data/processed/graph_grid_search.csv`, `graph_walk_forward.csv`, `sector_centrality.csv`, `stock_centrality.csv`, `reports/figures/grid_search_heatmap.png`, `centrality_and_optimal_graph.png` |
 
 > **Portfolio Backtesting** Script đánh giá hiệu quả quản trị danh mục đầu tư theo chiến lược *Volatility Timing / Minimum Variance Portfolio* ($w_{i,t} \propto \hat{\sigma}_{i,t}^{-2}$) được đặt tại `src/evaluation/portfolio_backtest.py`.
 
@@ -25,7 +25,8 @@ Thư mục này chứa quy trình trích xuất đặc trưng kỹ thuật thị
 3. **Quy ước chiều cạnh có hướng:** Phần tử $A_{t, ij}$ biểu diễn cường độ truyền thông điệp rủi ro **từ cổ phiếu/ngành $j$ sang cổ phiếu/ngành $i$** ($j \to i$). Mọi ma trận kề xuất ra đều thỏa mãn:
    $$A_{t, ij} \ge 0, \quad A_{t, ii} > 0 \text{ (Self-loop)}, \quad \sum_{j=1}^{30} A_{t, ij} = 1, \quad \text{NaN/Inf} = 0.$$
 4. **Phân ngành.** Cạnh tĩnh dựa vào `icb_codes` cấp 2 từ [Vietcap](../../data/reference/icb.csv). Chuỗi VAR, phân tích tin và thống kê ngành dùng sáu nhóm khảo sát trong `sectors`. Hai cách phân nhóm có mục đích riêng.
-5. **Chọn cấu hình.** Xem [lưới khảo sát](../../data/processed/graph_grid_search.csv) và [lưới trước kỳ](../../data/preperiod/processed/graph_grid_search.csv). Ở lần chạy với lịch 1.499 phiên, cả hai rổ chọn $\gamma=1$. Khi đó ma trận cuối chỉ gồm phần tĩnh. Mọi W và Top-k cho cùng kết quả ở mức này nên không thể suy ra ưu thế của một cửa sổ hay số láng giềng cụ thể.
+5. **Chọn cấu hình.** Xem [lưới khảo sát](../../data/processed/graph_grid_search.csv) và [lưới trước kỳ](../../data/preperiod/processed/graph_grid_search.csv). H điều chỉnh số bước tích lũy của Generalized FEVD. W = 30 và Top-k = 3 cố định trong phép so sánh. Chấm 16 cặp γ và H cùng một đối chứng ICB thuần. Với γ = 1, H chỉ phục vụ thống kê lan truyền. Xem [mốc thời gian và cách tính điểm](../../reports/evaluation_protocol.md#chọn-gamma-và-chân-trời-fevd).
+6. **Đầu ra.** Tensor gốc giữ mốc tham chiếu W = 60, H = 5. Tensor v2, thống kê ngành, biểu đồ và mô hình dự báo dùng cấu hình đã chọn. Mọi tensor dùng cùng trục ngày.
 
 ## 3. Tái lập
 

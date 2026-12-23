@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import networkx as nx
 import numpy as np
 import pandas as pd
@@ -25,17 +26,33 @@ def build_live_panel_and_next_step(
     store: LiveRadarStore,
     window_size: int | None = None,
     fevd_horizon: int | None = None,
-    top_k: int = 5,
-    gamma_model: float = 1.0,
+    top_k: int | None = None,
+    gamma_model: float | None = None,
     gamma_contagion_view: float = 0.25,
+    checkpoint: dict | None = None,
 ) -> dict:
     """
     Xây dựng toàn bộ Tensor lịch sử + Lát cắt dự báo cho phiên giao dịch kế tiếp (next_trading_date):
     - Trục lịch sử `dates` có T phiên đã đóng cửa (khớp chuẩn chống look-ahead của repo).
     - Lát cắt `next_step` sử dụng dữ liệu đóng cửa đến hết phiên cuối cùng T_last để dự báo T_next.
     """
-    w_size = int(window_size or store.config.window_size)
-    horizon = int(fevd_horizon or store.config.fevd_horizon)
+    # Training follows the published cohort. Inference must reconstruct its own graph,
+    # including for a pre-walk-forward checkpoint whose H was fixed at 5.
+    params = checkpoint
+    if params is None:
+        summary = store.config.research_data_dir / "processed/run_summary.json"
+        params = {}
+        if summary.exists():
+            research = json.loads(summary.read_text(encoding="utf-8"))
+            if research["cohort"] != store.config.cohort:
+                raise ValueError("Sai rổ khi đọc cấu hình đồ thị.")
+            params = research["graph"]
+    w_size = int(window_size or params.get("window_size", store.config.window_size))
+    horizon = int(fevd_horizon or params.get("fevd_horizon") or store.config.fevd_horizon)
+    top_k = int(params.get("top_k", 5) if top_k is None else top_k)
+    gamma_model = float(params.get("gamma", 1.0) if gamma_model is None else gamma_model)
+    # A shorter FEVD window must not shift the training dates or the lagged news.
+    offset = store.config.window_size
 
     market_df = store.load_ohlcv()
     tickers_meta = store.load_tickers().sort_values("ticker").reset_index(drop=True)
@@ -50,10 +67,10 @@ def build_live_panel_and_next_step(
     ).reset_index(drop=True)
 
     all_dates = sorted(market_df["trading_date"].unique().tolist())
-    if len(all_dates) <= w_size + 35:
+    if len(all_dates) <= offset + 35:
         raise ValueError("Không đủ phiên lịch sử trong Live Store để tính cửa sổ đồ thị và chuỗi GRU.")
 
-    valid_dates = all_dates[w_size:]
+    valid_dates = all_dates[offset:]
     next_date = next_business_date(all_dates[-1])
 
     observed_df = ~market_df.pivot(index="trading_date", columns="ticker", values="is_imputed").loc[
@@ -106,10 +123,11 @@ def build_live_panel_and_next_step(
         np.fill_diagonal(a_stock, 0.0)
         return theta_sec, a_stock
 
-    for t_out, t_raw in enumerate(range(w_size, len(all_dates))):
+    for t_out, t_raw in enumerate(range(offset, len(all_dates))):
+        start = max(0, t_raw - w_size)
         theta_sec, a_stock = _compute_window_step(
-            sector_values[t_raw - w_size : t_raw],
-            stock_values[t_raw - w_size : t_raw],
+            sector_values[start:t_raw],
+            stock_values[start:t_raw],
         )
         sector_spillover[t_out] = theta_sec
         a_raw_seq[t_out] = a_stock
@@ -141,7 +159,7 @@ def build_live_panel_and_next_step(
             news = pd.concat([news.loc[~missing], updated]).sort_index()
     daily = plugin.build_daily_panel(news, all_dates, tickers, sectors)
     # The final closed session supplies the next forecast. Never use target-day news.
-    aligned = {k: daily[k][w_size - 1:] for k in
+    aligned = {k: daily[k][offset - 1:] for k in
                ("sentiment", "news_count", "news_shock", "dispersion")}
     extra = {}
     if plugin.is_phobert:
@@ -174,6 +192,7 @@ def build_live_panel_and_next_step(
         "feature_names": list(FEATURE_NAMES),
         "cohort": store.config.cohort,
         "window_size": w_size,
+        "fevd_horizon": horizon,
         "top_k": top_k,
         "gamma": gamma_model,
     }

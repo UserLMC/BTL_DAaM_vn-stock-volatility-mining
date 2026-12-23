@@ -325,6 +325,11 @@ def sync_market_data_incremental(
     vni_fetched = vni_fetched[
         pd.to_datetime(vni_fetched["trading_date"]).dt.date.map(is_trading_day)
     ].sort_values("trading_date")
+    # A catch-up while the exchange is open must not seal a partial daily candle.
+    if custom_fetcher is None:
+        now = datetime.now(ICT)
+        cutoff = now.date() if now.hour >= 15 else now.date() - timedelta(days=1)
+        vni_fetched = vni_fetched[pd.to_datetime(vni_fetched["trading_date"]).dt.date <= cutoff]
     new_dates = sorted(d for d in vni_fetched["trading_date"].tolist() if d > last_date)
 
     if not new_dates:

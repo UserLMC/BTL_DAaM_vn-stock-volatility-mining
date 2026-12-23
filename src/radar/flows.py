@@ -71,6 +71,11 @@ def catchup_and_refresh_flow(
     ohlcv_dates = sorted(service.store.load_vnindex()["trading_date"].unique().tolist())
     champ_meta = service.registry.get_champion_metadata()
     trained_until = champ_meta.get("window", {}).get("test_end", "") if champ_meta else ""
+    if service.registry.get_challenger_metadata() or (champ_meta or {}).get("promotion_policy") == "fixed":
+        trained_until = max([trained_until] + [
+            record["params"]["test_end"] for record in service.registry.load_runs_history()
+            if record.get("role") == "candidate" and record.get("params", {}).get("test_end")
+        ])
     unseen_sessions = sum(1 for d in ohlcv_dates if d > trained_until) if trained_until else len(ohlcv_dates)
 
     retrain_res = None

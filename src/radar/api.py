@@ -79,6 +79,14 @@ def _verify_admin_token(x_radar_token: str | None = Header(default=None)) -> Non
         raise HTTPException(status_code=401, detail="Thiếu hoặc sai X-Radar-Token.")
 
 
+@app.get("/api/v1/ready", tags=["System"])
+def api_ready(service: RadarService = Depends(get_service)):
+    """Sau lifespan, Docker chỉ cần kiểm tra kho dữ liệu và checkpoint còn sẵn sàng."""
+    if not service.store.is_bootstrapped() or not service.registry.has_champion():
+        raise HTTPException(status_code=503, detail="Thiếu dữ liệu hoặc mô hình Radar.")
+    return {"status": "ready"}
+
+
 @app.get("/api/v1/health", tags=["System"])
 def api_health(service: RadarService = Depends(get_service)):
     return service.get_health()

@@ -353,19 +353,21 @@
       <div class="grid-2 mt-16">
         <div class="card">
           <div class="card-header">
-            <h2>Lịch sử huấn luyện và phiên bản mô hình</h2>
+            <h2>Champion và ứng viên ST-GAT</h2>
           </div>
+          <p id="competition-status" class="hint" aria-live="polite"></p>
+          <p id="competition-rule" class="micro-hint"></p>
           <div class="table-wrap max-h-340">
             <table id="mlflow-table">
               <thead>
                 <tr>
-                  <th>Run ID</th>
+                  <th>Vai trò</th>
                   <th>Mô hình</th>
-                  <th>Alias</th>
+                  <th>Đồ thị</th>
+                  <th>QLIKE thực tế</th>
                   <th>Val QLIKE</th>
                   <th>Test QLIKE</th>
                   <th>Test RMSE</th>
-                  <th>Thời gian</th>
                 </tr>
               </thead>
               <tbody></tbody>
@@ -411,6 +413,6 @@
   </main>
 
   <div id="sync-notices" role="status" aria-live="polite" aria-atomic="false"></div>
-  <script src="/static/app.js?v=8"></script>
+  <script src="/static/app.js?v=9"></script>
 </body>
 </html>

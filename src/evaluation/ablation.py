@@ -38,8 +38,6 @@ class UngatedSTGAT(FullMultimodalSTGAT):
 def graph_set(graph):
     dynamic = graph["A_spillover_sparse"]
     static = graph["A_static"].expand_as(dynamic)
-    if not torch.equal(graph["A_t"], static):
-        raise ValueError("Đối chứng giai đoạn 3 phải dùng ICB tĩnh.")
     for a in (static, dynamic):
         if (a < 0).any() or not torch.allclose(a.sum(-1), torch.ones_like(a[..., 0]), atol=1e-6):
             raise ValueError("Đồ thị không hợp lệ.")
@@ -69,9 +67,15 @@ def run(seed: int, output: Path, resume=False):
     graphs = graph_set(graph)
     periods = split_by_date(panel["dates"])
     output.mkdir(parents=True, exist_ok=True)
+    graph_params = {key: graph[key] for key in ("fevd_horizon", "window_size", "top_k")}
     for variant, (network, mode) in DESIGN.items():
-        if resume and (output / f"{seed}-{variant}.parquet").is_file():
-            continue
+        path = output / f"{seed}-{variant}.parquet"
+        if resume and path.is_file():
+            previous = pd.read_parquet(path)
+            if (not previous.empty and previous.cohort.eq(COHORT).all()
+                    and all(key in previous and previous[key].eq(value).all()
+                            for key, value in graph_params.items())):
+                continue
         inputs = dict(panel, A_t=graphs[network])
         if mode != "none":
             inputs["news_features"] = select_news(news, mode)
@@ -88,9 +92,8 @@ def run(seed: int, output: Path, resume=False):
             frame.insert(0, "split", split)
             frames.append(frame)
         epoch = result["hyperparams"]["best_epoch"]
-        frame = pd.concat(frames, ignore_index=True).assign(epoch=epoch, seed=seed,
-                                                           variant=variant, cohort=COHORT)
-        path = output / f"{seed}-{variant}.parquet"
+        frame = pd.concat(frames, ignore_index=True).assign(
+            epoch=epoch, seed=seed, variant=variant, cohort=COHORT, **graph_params)
         temp = path.with_suffix(".tmp")
         frame.to_parquet(temp, index=False)
         temp.replace(path)

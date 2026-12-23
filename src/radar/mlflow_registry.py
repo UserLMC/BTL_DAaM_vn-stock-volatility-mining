@@ -21,7 +21,7 @@ import torch
 import torch.nn.functional as F
 
 from src.evaluation.portfolio_backtest import SpilloverSTGAT, predict_garch11
-from src.evaluation.protocol import EPS_VOL, score_predictions, split_by_date, validation_rank_key
+from src.evaluation.protocol import EPS_VOL, split_by_date, validation_rank_key
 from src.models.price_baselines import gru, har_rv, xgboost_price
 
 from src.models.multimodal_st_gat import (
@@ -65,12 +65,19 @@ def _mlflow_export_options(model: SpilloverSTGAT) -> dict:
 
 
 def _score_split(panel: dict, split: str, period: slice, pred_matrix: np.ndarray) -> dict:
-    records = (
-        (panel["dates"][idx], ticker, float(pred_matrix[row, col]))
-        for row, idx in enumerate(range(period.start, period.stop))
-        for col, ticker in enumerate(panel["tickers"])
-    )
-    return score_predictions(panel, split, records)
+    """Score an aligned matrix, including subperiods used during walk-forward."""
+    labels = panel["y"][period].numpy().astype(np.float64)
+    observed = panel["observed"][period].numpy().astype(bool)
+    if labels.shape != pred_matrix.shape or not observed.any():
+        raise ValueError(f"Sai kích thước hoặc thiếu nhãn {split}.")
+    actual = labels[observed]
+    predicted = np.maximum(pred_matrix[observed].astype(np.float64), EPS_VOL)
+    if not np.isfinite(predicted).all() or not np.isfinite(actual).all() or (actual < 0).any():
+        raise ValueError(f"Dữ liệu không hợp lệ trên {split}.")
+    error = actual - predicted
+    ratio = (np.maximum(actual, EPS_VOL) / predicted) ** 2
+    return dict(qlike=float(np.mean(ratio - np.log(ratio) - 1)),
+                rmse=float(np.sqrt(np.mean(error ** 2))), mae=float(np.mean(np.abs(error))))
 
 
 def compute_pointwise_qlike(y_true: float, y_pred: float) -> float:
@@ -205,6 +212,7 @@ def train_st_gat_bundle(
             "window_size": panel["window_size"],
             "top_k": panel["top_k"],
             "gamma": panel["gamma"],
+            "fevd_horizon": panel.get("fevd_horizon"),
         },
         "val_metrics": val_scores,
         "test_metrics": test_scores,
@@ -277,6 +285,7 @@ class RadarModelRegistry:
         self.store = store
         self.registry_dir = store.config.registry_dir
         self.champion_dir = self.registry_dir / "champion"
+        self.challenger_dir = self.registry_dir / "challenger"
         self.runs_path = self.registry_dir / "runs_history.json"
         self.baselines_cache_path = self.registry_dir / "baselines_predictions.npz"
         self.registry_dir.mkdir(parents=True, exist_ok=True)
@@ -293,6 +302,10 @@ class RadarModelRegistry:
 
     def _append_run_records(self, records: list[dict]) -> None:
         history = self.load_runs_history()
+        replaced = {r.get("alias") for r in records} & {"@champion", "@challenger"}
+        for previous in history:
+            if previous.get("alias") in replaced:
+                previous["alias"] = "@archived"
         history.extend(records)
         self.runs_path.write_text(json.dumps(history, ensure_ascii=False, indent=2), encoding="utf-8")
 
@@ -302,6 +315,12 @@ class RadarModelRegistry:
             return None
         return json.loads(meta_path.read_text(encoding="utf-8"))
 
+    def get_challenger_metadata(self) -> dict | None:
+        path = self.challenger_dir / "metadata.json"
+        if not path.exists() or not (self.challenger_dir / "checkpoint.pt").exists():
+            return None
+        return json.loads(path.read_text(encoding="utf-8"))
+
     def load_champion_bundle(self) -> dict:
         if not self.has_champion():
             raise FileNotFoundError("Chưa có model @champion trong Registry. Hãy chạy train_and_register trước.")
@@ -310,6 +329,17 @@ class RadarModelRegistry:
         )
         meta = self.get_champion_metadata() or {}
         return {**payload, "metadata": meta}
+
+    def load_active_bundles(self):
+        # A scheduler and a web worker may read the same registry concurrently.
+        with self.store._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            champion = self.load_champion_bundle()
+            meta = self.get_challenger_metadata()
+            if not meta:
+                return champion, None
+            payload = torch.load(self.challenger_dir / "checkpoint.pt", map_location="cpu", weights_only=True)
+            return champion, {**payload, "metadata": meta}
 
     def _log_to_mlflow_if_available(
         self,
@@ -349,6 +379,10 @@ class RadarModelRegistry:
         Huấn luyện Walk-Forward đồng bộ ST-GAT cùng 4 mô hình Baseline, log vào MLflow,
         và xét duyệt thăng hạng `@champion` theo Validation QLIKE.
         """
+        challenger = self.get_challenger_metadata()
+        if (challenger and challenger["hyperparams"].get("news_provider") == PROVIDER
+                and "news_features" not in panel):
+            raise ValueError("Cần PhoBERT-ABSA để cập nhật ứng viên đa phương thức.")
         periods = split_by_date(panel["dates"])
         train_sl, val_sl, test_sl = periods["train"], periods["validation"], periods["test"]
         now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -430,7 +464,11 @@ class RadarModelRegistry:
         ).get("test_end", "")
         har_val_qlike = next(r["metrics"]["val_qlike"] for r in run_records if r["model_name"] == "HAR-RV")
         passes_guardrail = st_metrics["val_qlike"] <= har_val_qlike * 1.03
-        should_promote = (
+        # A pinned Champion stays in service even if the comparison model is unavailable.
+        benchmark_only = bool(incumbent and not force_promote and (
+            challenger or incumbent.get("promotion_policy") == "fixed"
+        ))
+        should_promote = not benchmark_only and (
             force_promote
             or incumbent is None
             or st_metrics["val_qlike"] <= incumbent_val_qlike + 1e-6
@@ -445,12 +483,13 @@ class RadarModelRegistry:
         next_version = (max(existing_versions) + 1) if existing_versions else 1
 
         st_params = {**common_window, **st_bundle["hyperparams"]}
+        alias = "@archived" if benchmark_only else ("@champion" if should_promote else "@challenger")
         mlf_st_id = self._log_to_mlflow_if_available(
             run_name=f"ST-GAT_v{next_version}_{batch_id}",
             model_family=type(st_bundle["model"]).__name__,
             params=st_params,
             metrics=st_metrics,
-            tags={"role": "candidate", "alias": "champion" if should_promote else "challenger", "batch_id": batch_id},
+            tags={"role": "candidate", "alias": alias[1:], "batch_id": batch_id},
             pytorch_model=st_bundle["model"],
             register_as_champion=should_promote,
         )
@@ -464,12 +503,16 @@ class RadarModelRegistry:
             "model_name": model_name,
             "version": next_version,
             "role": "candidate",
-            "alias": "@champion" if should_promote else "@challenger",
+            "alias": alias,
             "params": st_params,
             "metrics": st_metrics,
         }
         run_records.append(st_record)
-        self._append_run_records(run_records)
+        summary = {
+            "promoted": should_promote, "benchmark_only": benchmark_only,
+            "version": f"v{next_version}", "run_id": run_id, "mlflow_enabled": HAS_MLFLOW,
+            "st_gat_metrics": st_metrics, "runs_logged": len(run_records),
+        }
 
         # Lưu cache dự báo Baselines + ST-GAT phục vụ so sánh Backtest & Drift nhanh
         np.savez_compressed(
@@ -480,38 +523,49 @@ class RadarModelRegistry:
             garch=baseline_preds["GARCH(1,1)"],
             xgboost=baseline_preds["XGBoost"],
             gru=baseline_preds["GRU"],
-            st_gat=st_bundle["predictions"],
+            **({"benchmark_st_gat": st_bundle["predictions"]} if benchmark_only
+               else {"st_gat": st_bundle["predictions"]}),
         )
 
-        if should_promote:
-            self.champion_dir.mkdir(parents=True, exist_ok=True)
-            torch.save(
-                {
-                    "state_dict": st_bundle["state_dict"],
-                    "scaler": st_bundle["scaler"],
-                    "hyperparams": st_bundle["hyperparams"],
-                    "tickers": panel["tickers"],
-                    "cohort": panel["cohort"],
-                    "feature_names": panel["feature_names"],
-                },
-                self.champion_dir / "checkpoint.pt",
-            )
-            champ_meta = {
-                "model_name": model_name,
-                "registry_name": self.store.config.mlflow_model_name,
-                "version": f"v{next_version}",
-                "alias": "@champion",
-                "run_id": run_id,
-                "mlflow_enabled": HAS_MLFLOW,
-                "mlflow_tracking_uri": self.store.config.mlflow_tracking_uri,
-                "promoted_at": now_iso,
-                "window": common_window,
+        if benchmark_only:
+            with self.store._connect() as conn:
+                conn.execute("BEGIN IMMEDIATE")
+                self._append_run_records(run_records)
+            return summary
+
+        target = self.champion_dir if should_promote else self.challenger_dir
+        target.mkdir(parents=True, exist_ok=True)
+        torch.save(
+            {
+                "state_dict": st_bundle["state_dict"],
+                "scaler": st_bundle["scaler"],
                 "hyperparams": st_bundle["hyperparams"],
-                "metrics": st_metrics,
-            }
-            (self.champion_dir / "metadata.json").write_text(
-                json.dumps(champ_meta, ensure_ascii=False, indent=2), encoding="utf-8"
-            )
+                "tickers": panel["tickers"],
+                "cohort": panel["cohort"],
+                "feature_names": panel["feature_names"],
+            },
+            target / "checkpoint.pt",
+        )
+        metadata = {
+            "model_name": model_name,
+            "registry_name": self.store.config.mlflow_model_name,
+            "version": f"v{next_version}",
+            "alias": st_record["alias"],
+            "run_id": run_id,
+            "mlflow_enabled": HAS_MLFLOW,
+            "mlflow_tracking_uri": self.store.config.mlflow_tracking_uri,
+            "created_at": now_iso,
+            "window": common_window,
+            "hyperparams": st_bundle["hyperparams"],
+            "metrics": st_metrics,
+        }
+        if should_promote:
+            metadata["promoted_at"] = now_iso
+        (target / "metadata.json").write_text(
+            json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        self._append_run_records(run_records)
+        if should_promote:
             self.store.log_audit(
                 category="MLFLOW_MODEL_PROMOTED",
                 severity="INFO",
@@ -519,14 +573,7 @@ class RadarModelRegistry:
                     f"Thăng hạng ST-GAT v{next_version} lên @champion "
                     f"(Val QLIKE={st_metrics['val_qlike']:.4f}, Test QLIKE={st_metrics['test_qlike']:.4f})."
                 ),
-                details=champ_meta,
+                details=metadata,
             )
 
-        return {
-            "promoted": should_promote,
-            "version": f"v{next_version}",
-            "run_id": run_id,
-            "mlflow_enabled": HAS_MLFLOW,
-            "st_gat_metrics": st_metrics,
-            "runs_logged": len(run_records),
-        }
+        return summary
