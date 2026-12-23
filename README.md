@@ -1,6 +1,20 @@
-# <img src="dashboard/web/vievolatility.svg" width="100" alt="" /> VieVolatility
+<p align="center">
+  <img src="docs/assets/vievolatility-3d.png" width="180" alt="Logo VieVolatility" />
+</p>
 
-**Dự báo biến động cổ phiếu Việt Nam trước giờ mở cửa bằng dữ liệu giá, cảm xúc từ tin tức và đồ thị lan truyền liên ngành.**
+<h1 align="center">VieVolatility</h1>
+
+<p align="center">
+  <strong>Dự báo biến động cổ phiếu Việt Nam trước giờ mở cửa</strong><br />
+  Kết hợp dữ liệu giá, cảm xúc từ tin tức và đồ thị lan truyền liên ngành.
+</p>
+
+<p align="center">
+  <img alt="Python 3.11" src="https://img.shields.io/badge/Python-3.11-3776AB?logo=python&amp;logoColor=white" />
+  <img alt="PyTorch Deep Learning" src="https://img.shields.io/badge/PyTorch-Deep%20Learning-EE4C2C?logo=pytorch&amp;logoColor=white" />
+  <img alt="Model ST-GAT" src="https://img.shields.io/badge/Model-ST--GAT-008E88" />
+  <img alt="Model PhoBERT-ABSA" src="https://img.shields.io/badge/Model-PhoBERT--ABSA-7254C7" />
+</p>
 
 **Tiến độ** · Đã hoàn thành Giai đoạn 1–4. Giai đoạn 5 đang triển khai. Dashboard có [bốn tab tương tác](#hướng-dẫn-sử-dụng-dashboard), hỗ trợ giao diện sáng và tối trên máy tính và điện thoại. Đã có backtest Preperiod. Đã có [bản phát lại Preperiod](data/preperiod/release/README.md). Còn hoàn tất [kế hoạch bàn giao](reports/project_review.md).
 
