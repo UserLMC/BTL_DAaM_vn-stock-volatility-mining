@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
+import logging
 from time import sleep
 from typing import Callable
 
@@ -33,6 +34,9 @@ from .storage import LiveRadarStore, atomic_write_parquet
 ICT = timezone(timedelta(hours=7))
 VIETCAP_HISTORY_URL = "https://trading.vietcap.com.vn/api/chart/OHLCChart/gap-chart"
 DNSE_HISTORY_URL = "https://services.entrade.com.vn/chart-api/v2/ohlcs/stock"
+DNSE_INDEX_URL = "https://services.entrade.com.vn/chart-api/v2/ohlcs/index"
+OHLC = ["open", "high", "low", "close"]
+LOGGER = logging.getLogger(__name__)
 
 
 def _build_http_session() -> requests.Session:
@@ -94,44 +98,80 @@ def detect_corporate_action_restatement(
     return max_diff > rel_tol, max_diff
 
 
+def _daily_frame(item: dict, ticker: str, end_ts: int, provider: str) -> pd.DataFrame:
+    """Decode parallel arrays. Never interpret an API error as a suspended stock."""
+    if not isinstance(item, dict) or item.get("symbol", ticker) != ticker:
+        raise ValueError(f"{provider}: sai mã hoặc định dạng cho {ticker}")
+    if any(not isinstance(item.get(k), list) or not item[k] for k in "tohlcv"):
+        raise ValueError(f"{provider}: thiếu dữ liệu OHLCV cho {ticker}")
+    frame = pd.DataFrame({col: item[key] for key, col in zip("tohlcv", ["time", *OHLC, "volume"])})
+    ts = pd.to_numeric(frame.pop("time"), errors="raise")
+    frame["trading_date"] = (
+        pd.to_datetime(ts, unit="s", utc=True).dt.tz_convert(ICT).dt.strftime("%Y-%m-%d")
+    )
+    frame = frame.loc[ts <= end_ts, ["trading_date", *OHLC, "volume"]].copy()
+    for col in [*OHLC, "volume"]:
+        frame[col] = pd.to_numeric(frame[col], errors="raise")
+    if frame.empty or not np.isfinite(frame[[*OHLC, "volume"]].to_numpy(dtype=float)).all():
+        raise ValueError(f"{provider}: nến trống hoặc không hữu hạn cho {ticker}")
+    if provider == "dnse" and ticker != "VNINDEX":
+        # DNSE quotes equities in thousands of VND. Index candles are already in points.
+        frame[OHLC] = (frame[OHLC].astype(float) * 1000).round(2)
+    if provider == "dnse" or ticker == "VNINDEX":
+        if (frame[OHLC] <= 0).any().any() or (frame.volume < 0).any() or invalid_ohlc(frame).any():
+            raise ValueError(f"{provider}: nến không hợp lệ cho {ticker}")
+    frame = frame.drop_duplicates("trading_date", keep="last").sort_values("trading_date")
+    frame.attrs["provider"] = provider
+    return frame.reset_index(drop=True)
+
+
 def fetch_vietcap_ohlcv(
     ticker: str,
     count_back: int = 40,
     to_dt: datetime | None = None,
     session: requests.Session | None = None,
 ) -> pd.DataFrame:
-    """Tải nến ngày OHLCV từ Vietcap API."""
+    """Prefer Vietcap, then obtain the same daily window from DNSE on provider failure."""
     sess = session or _build_http_session()
-    end_ts = int((to_dt or datetime.now(ICT)).timestamp())
-    resp = sess.post(
-        VIETCAP_HISTORY_URL,
-        json={"timeFrame": "ONE_DAY", "symbols": [ticker], "countBack": int(count_back), "to": end_ts},
-        timeout=20,
-    )
-    resp.raise_for_status()
-    payload = resp.json()
-    if not payload:
-        return pd.DataFrame(columns=["trading_date", "open", "high", "low", "close", "volume"])
-    item = payload[0]
-    frame = pd.DataFrame(
-        {
-            col: item.get(key, [])
-            for key, col in zip("tohlcv", ["time", "open", "high", "low", "close", "volume"])
-        }
-    )
-    if frame.empty:
-        return pd.DataFrame(columns=["trading_date", "open", "high", "low", "close", "volume"])
-    frame["trading_date"] = (
-        pd.to_datetime(frame["time"].astype(int), unit="s", utc=True)
-        .dt.tz_convert("Asia/Ho_Chi_Minh")
-        .dt.strftime("%Y-%m-%d")
-    )
-    frame = frame[["trading_date", "open", "high", "low", "close", "volume"]].drop_duplicates(
-        subset=["trading_date"], keep="last"
-    )
-    for c in ("open", "high", "low", "close", "volume"):
-        frame[c] = pd.to_numeric(frame[c], errors="coerce")
-    return frame.dropna().sort_values("trading_date").reset_index(drop=True)
+    ticker = ticker.strip().upper()
+    count = int(count_back)
+    if not ticker or count <= 0:
+        raise ValueError("Cần mã chứng khoán và số phiên dương.")
+    end = to_dt or datetime.now(ICT)
+    if end.tzinfo is None:
+        end = end.replace(tzinfo=ICT)
+    end_ts = int(end.timestamp())
+    try:
+        resp = sess.post(
+            VIETCAP_HISTORY_URL,
+            json={"timeFrame": "ONE_DAY", "symbols": [ticker], "countBack": count, "to": end_ts},
+            timeout=20,
+        )
+        resp.raise_for_status()
+        payload = resp.json()
+        if not isinstance(payload, list) or len(payload) != 1:
+            raise ValueError("Thiếu chuỗi nến Vietcap")
+        return _daily_frame(payload[0], ticker, end_ts, "vietcap")
+    except (requests.RequestException, ValueError, OverflowError) as exc:
+        status = getattr(getattr(exc, "response", None), "status_code", None)
+        reason = f"HTTP {status}" if status else type(exc).__name__
+        LOGGER.warning("Vietcap %s, mã %s, countBack=%d, to=%d. Chuyển sang DNSE.",
+                       reason, ticker, count, end_ts)
+
+    try:
+        resp = sess.get(
+            DNSE_INDEX_URL if ticker == "VNINDEX" else DNSE_HISTORY_URL,
+            params={"symbol": ticker, "resolution": "1D", "from": end_ts - (2 * count + 30) * 86400,
+                    "to": end_ts},
+            headers={"Origin": None, "Referer": None},
+            timeout=20,
+        )
+        resp.raise_for_status()
+        return _daily_frame(resp.json(), ticker, end_ts, "dnse").tail(count).reset_index(drop=True)
+    except (requests.RequestException, ValueError, OverflowError) as exc:
+        raise RuntimeError(
+            f"Không tải được {ticker} (countBack={count}). Vietcap {reason}, DNSE: {exc}"
+        ) from exc
 
 
 def fetch_dnse_fallback_bar(
@@ -267,7 +307,21 @@ def sync_market_data_incremental(
         (lambda tk, d: fetch_dnse_fallback_bar(tk, d, session=session)) if session is not None else None
     )
 
-    vni_fetched = fetch_fn("VNINDEX", eff_count_back)
+    fallback_symbols = set()
+
+    def fetch_history(ticker, count):
+        frame = fetch_fn(ticker, count)
+        if frame.attrs.get("provider") == "dnse":
+            fallback_symbols.add(ticker)
+            store.log_audit(category="MARKET_PROVIDER_FALLBACK", severity="WARNING", ticker=ticker,
+                            message=f"Dùng DNSE thay Vietcap cho {ticker}.",
+                            details={"count_back": count})
+        return frame
+
+    vni_fetched = fetch_history("VNINDEX", eff_count_back)
+    index_provider = vni_fetched.attrs.get("provider", "vietcap")
+    if index_provider == "dnse" and last_date not in set(vni_fetched["trading_date"]):
+        raise RuntimeError(f"DNSE thiếu phiên VNINDEX đối chiếu {last_date}. Giữ nguyên kho giá.")
     vni_fetched = vni_fetched[
         pd.to_datetime(vni_fetched["trading_date"]).dt.date.map(is_trading_day)
     ].sort_values("trading_date")
@@ -282,6 +336,7 @@ def sync_market_data_incremental(
         )
         return {
             "status": "up_to_date",
+            "fallback_symbols": sorted(fallback_symbols),
             "last_trading_date": last_date,
             "new_sessions": 0,
             "restated_tickers": [],
@@ -295,7 +350,7 @@ def sync_market_data_incremental(
     vni_new["sector"] = "Market Index"
     vni_new["is_imputed"] = False
     vni_new["is_resumption"] = False
-    vni_new["data_source"] = "vietcap_live"
+    vni_new["data_source"] = f"{index_provider}_live"
     vni_new["icbCode2"] = pd.NA
     vni_combined = compute_garman_klass_series(
         pd.concat([existing_vni, vni_new], ignore_index=True).drop_duplicates(
@@ -315,15 +370,24 @@ def sync_market_data_incremental(
         icb_code = str(meta.get("icbCode2", ""))
         cur_tk_df = existing_ohlcv[existing_ohlcv["ticker"] == tk].sort_values("trading_date").copy()
 
-        fetched_tk = fetch_fn(tk, eff_count_back)
+        fetched_tk = fetch_history(tk, eff_count_back)
+        provider = fetched_tk.attrs.get("provider", "vietcap")
+        if provider == "dnse" and (fetched_tk["trading_date"].min() > last_date
+                                   or fetched_tk["trading_date"].max() < new_dates[-1]):
+            raise RuntimeError(f"DNSE thiếu dữ liệu {tk} để ghép với phiên {last_date}. Giữ nguyên kho giá.")
         if session is not None and custom_fetcher is None:
             sleep(0.12)
 
         restated, max_rel_diff = detect_corporate_action_restatement(cur_tk_df, fetched_tk)
         if restated:
             restated_tickers.append(tk)
-            full_fetched = fetch_fn(tk, max(len(cur_tk_df) + len(new_dates) + 30, 1800))
+            full_fetched = fetch_history(tk, max(len(cur_tk_df) + len(new_dates) + 30, 1800))
+            full_provider = full_fetched.attrs.get("provider", "vietcap")
             full_map = full_fetched.set_index("trading_date")
+            if full_provider == "dnse":
+                observed_dates = cur_tk_df.loc[~cur_tk_df["is_imputed"].astype(bool), "trading_date"]
+                if not set(observed_dates).issubset(full_map.index) or new_dates[-1] not in full_map.index:
+                    raise RuntimeError(f"DNSE thiếu lịch sử đã quan sát của {tk}. Giữ nguyên kho giá.")
             all_target_dates = sorted(set(cur_tk_df["trading_date"]).union(new_dates))
             rebuilt_rows = []
             prev_c = float(cur_tk_df["close"].iloc[0])
@@ -343,7 +407,7 @@ def sync_market_data_incremental(
                             "volume": float(r["volume"]),
                             "is_imputed": False,
                             "is_resumption": False,
-                            "data_source": "vietcap_restated",
+                            "data_source": f"{full_provider}_restated",
                             "icbCode2": icb_code,
                         }
                     )
@@ -419,7 +483,7 @@ def sync_market_data_incremental(
                 "volume": float(r["volume"]),
                 "is_imputed": False,
                 "is_resumption": False,
-                "data_source": "vietcap_live",
+                "data_source": f"{provider}_live",
                 "icbCode2": icb_code,
             }
             checked_bar, event_type, event_details = reconcile_or_quarantine_bar(
@@ -469,6 +533,7 @@ def sync_market_data_incremental(
         "new_sessions": len(new_dates),
         "new_dates": new_dates,
         "restated_tickers": restated_tickers,
+        "fallback_symbols": sorted(fallback_symbols),
         "reconciled_bars": reconciled_count,
         "quarantined_bars": quarantined_count,
         "suspended_bars": suspended_count,
