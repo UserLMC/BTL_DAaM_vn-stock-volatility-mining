@@ -5,20 +5,26 @@
 <h1 align="center">VieVolatility</h1>
 
 <p align="center">
+  <img alt="Course • Data Mining and Analyst" src="https://img.shields.io/badge/Course-Data%20Mining%20and%20Analyst-155E75?style=for-the-badge&amp;labelColor=102536" />
+</p>
+
+<p align="center">
   <strong>Dự báo biến động cổ phiếu Việt Nam trước giờ mở cửa</strong><br />
   Kết hợp dữ liệu giá, cảm xúc từ tin tức và đồ thị lan truyền liên ngành.
 </p>
 
 <p align="center">
-  <img alt="Python 3.11" src="https://img.shields.io/badge/Python-3.11-3776AB?logo=python&amp;logoColor=white" />
-  <img alt="PyTorch Deep Learning" src="https://img.shields.io/badge/PyTorch-Deep%20Learning-EE4C2C?logo=pytorch&amp;logoColor=white" />
-  <img alt="Model ST-GAT" src="https://img.shields.io/badge/Model-ST--GAT-008E88" />
-  <img alt="Model PhoBERT-ABSA" src="https://img.shields.io/badge/Model-PhoBERT--ABSA-7254C7" />
+  <a href="#mô-tả-đề-tài"><img alt="Market • Vietnam Equities" src="https://img.shields.io/badge/Market-Vietnam%20Equities-1864AB?style=flat-square&amp;labelColor=102536" /></a>
+  <a href="#nguồn-dữ-liệu-và-giới-hạn"><img alt="Data • 2020–2025" src="https://img.shields.io/badge/Data-2020%E2%80%932025-0E7490?style=flat-square&amp;labelColor=102536" /></a>
+  <a href="#kết-quả"><img alt="Test • 212 sessions × 30 stocks" src="https://img.shields.io/badge/Test-212%20sessions%20%C3%97%2030%20stocks-047857?style=flat-square&amp;labelColor=102536" /></a>
+  <br />
+  <a href="#luồng-xử-lý"><img alt="Volatility • ST-GAT" src="https://img.shields.io/badge/Volatility-ST--GAT-0F766E?style=flat-square&amp;labelColor=102536" /></a>
+  <a href="#luồng-xử-lý"><img alt="Sentiment • PhoBERT-ABSA" src="https://img.shields.io/badge/Sentiment-PhoBERT--ABSA-6D4BCD?style=flat-square&amp;labelColor=102536" /></a>
+  <a href="#luồng-xử-lý"><img alt="Spillover • VAR-FEVD" src="https://img.shields.io/badge/Spillover-VAR--FEVD-B45309?style=flat-square&amp;labelColor=102536" /></a>
+  <a href="#hướng-dẫn-sử-dụng-dashboard"><img alt="Dashboard • FastAPI" src="https://img.shields.io/badge/Dashboard-FastAPI-087F8C?style=flat-square&amp;labelColor=102536" /></a>
 </p>
 
-**Tiến độ** · Đã hoàn thành Giai đoạn 1–4. Giai đoạn 5 đang triển khai. Dashboard có [bốn tab tương tác](#hướng-dẫn-sử-dụng-dashboard), hỗ trợ giao diện sáng và tối trên máy tính và điện thoại. Đã có backtest Preperiod. Đã có [bản phát lại Preperiod](data/preperiod/release/README.md). Còn hoàn tất [kế hoạch bàn giao](reports/project_review.md).
-
-[Mô tả đề tài](#mô-tả-đề-tài) · [Tiến độ](#tiến-độ) · [Chạy thử](#chạy-thử) · [Hướng dẫn Dashboard](#hướng-dẫn-sử-dụng-dashboard) · [Luồng xử lý](#luồng-xử-lý) · [Kết quả](#kết-quả) · [Cấu trúc](#cấu-trúc-dự-án) · [Tái lập](#tái-lập-thực-nghiệm) · [Kiểm thử](#kiểm-tra-trước-khi-commit)
+[Mô tả đề tài](#mô-tả-đề-tài) · [Chạy thử](#chạy-thử) · [Hướng dẫn Dashboard](#hướng-dẫn-sử-dụng-dashboard) · [Luồng xử lý](#luồng-xử-lý) · [Kết quả](#kết-quả) · [Cấu trúc](#cấu-trúc-dự-án) · [Tái lập](#tái-lập-thực-nghiệm) · [Kiểm thử](#kiểm-tra-trước-khi-commit)
 
 ## Mô tả đề tài
 
@@ -47,24 +53,6 @@ Mô hình **ST-GAT** kết hợp diễn biến theo thời gian với thông tin
 Trước phiên **03/03/2025**, hệ thống dùng dữ liệu đến hết phiên **28/02/2025** để đưa ra một dự báo cho mỗi mã. Nếu VieVolatility hiển thị **2,8%** ở cột *Dự báo ngày*, con số này ước lượng độ biến động trong phiên. Nó không cho biết chiều tăng giảm hay giới hạn dao động của giá.
 
 Sau khi phiên kết thúc, hệ thống dùng giá mở cửa, cao nhất, thấp nhất và đóng cửa để tính biến động thực tế theo công thức Garman–Klass và chấm sai số dự báo. Người dùng có thể xem kết quả trên [VieVolatility](#chạy-thử), đối chiếu với tin tức của từng mã và thử nghiệm cách phân bổ vốn trong danh mục mô phỏng.
-
-## Tiến độ
-
-| Giai đoạn | Trạng thái | Kết quả và việc còn lại |
-|---|---|---|
-| 1 · Dữ liệu và quy trình đánh giá | Hoàn thành | Chuẩn hóa lịch, đối chiếu giá, tách hai rổ, chia tập theo thời gian và kiểm tra đầu vào. Xem [quy ước đánh giá](reports/evaluation_protocol.md). |
-| 2 · PhoBERT-ABSA | Hoàn thành | Bổ sung 2.015 tin cho HAX, HT1, ITD, MBS, NLG. Cả hai rổ đều có lịch sử tin cho 30/30 mã. Đã xuất [nhãn, điểm đánh giá và tensor cảm xúc](reports/absa/README.md). |
-| 3 · ST-GAT đa phương thức | Hoàn thành | Kết hợp giá, đồ thị và tin tức. Đã lưu trọng số, dự báo và [đối chứng có và không có tin](reports/multimodal.md). Radar hỗ trợ cả hai kiến trúc. |
-| 4 · Thực nghiệm loại bỏ thành phần | Hoàn thành | [9 cấu hình × 3 seed × 2 rổ](reports/ablation/README.md), 54 lượt huấn luyện và 22 phép kiểm định theo cặp. |
-| 5 · Backtest và demo | Đang thực hiện | Đã có [backtest cơ sở](reports/portfolio_backtest_metrics.csv), danh mục mô phỏng và [VieVolatility](src/radar/README.md). Backtest đã có cả hai mô hình dùng đồ thị được chọn. Đã đóng gói bản phát lại với điểm PhoBERT có sẵn. Còn kiểm tra trên máy trình bày. |
-| 6 · Bàn giao | Chưa hoàn tất | Đã có báo cáo từng phần. Còn tổng hợp báo cáo cuối kỳ, slide, nội dung bảo vệ và hướng dẫn tái lập cho bản nộp. |
-
-### Việc ưu tiên cho Giai đoạn 5
-
-- [x] Đối chiếu 6.360 cặp ngày–mã của mô hình đa phương thức trên Preperiod, dùng seed 42 và đồ thị đã chọn.
-- [x] Chạy lại đối chứng giá và đồ thị cùng giai đoạn, kiểm tra QLIKE Test trong backtest với [bảng ST-GAT](reports/preperiod/multimodal_metrics.csv).
-- [x] Đóng gói checkpoint Preperiod và kiểm tra bốn tab qua API trong kho tạm.
-- [ ] Thử giao diện trên máy trình bày, kiểm tra mạng cho Plotly và chốt kịch bản demo.
 
 ## Chạy thử
 
@@ -391,7 +379,7 @@ Khi ghép tensor, đối chiếu cả tên rổ, ngày và thứ tự mã. Mỗi
 
 ## Tái lập thực nghiệm
 
-Chạy từ thư mục gốc sau khi kích hoạt môi trường Python 3.11. Chọn nhóm lệnh theo mục tiêu. Các kết quả tham chiếu của Giai đoạn 3 và 4 dùng PyTorch 2.15.0 trên CPU. Phiên bản thư viện và phần cứng khác có thể cho kết quả khác.
+Chạy từ thư mục gốc sau khi kích hoạt môi trường Python 3.11. Chọn nhóm lệnh theo mục tiêu. Các kết quả tham chiếu của ST-GAT và thí nghiệm loại bỏ thành phần dùng PyTorch 2.15.0 trên CPU. Phiên bản thư viện và phần cứng khác có thể cho kết quả khác.
 
 | Tệp phụ thuộc | Dùng cho |
 |---|---|
@@ -446,14 +434,14 @@ Mặc định bước bổ sung tin dùng bản lưu trong repo. Tùy chọn `--
 
 ### 4. Huấn luyện ST-GAT và chạy đối chứng
 
-Khi cả hai rổ đã có tensor giá, đồ thị và cảm xúc tương ứng, chạy cặp mô hình Giai đoạn 3. Có thể dùng ngay tensor trong repo nếu chưa thay đổi đầu vào. Nếu dùng môi trường nghiên cứu tối thiểu, cài `requirements-test.txt` trước khi chạy.
+Khi cả hai rổ đã có tensor giá, đồ thị và cảm xúc tương ứng, chạy cặp mô hình ST-GAT có và không có tin tức. Có thể dùng ngay tensor trong repo nếu chưa thay đổi đầu vào. Nếu dùng môi trường nghiên cứu tối thiểu, cài `requirements-test.txt` trước khi chạy.
 
 ```bash
 STOCK_COHORT=study python -m src.evaluation.multimodal
 STOCK_COHORT=preperiod python -m src.evaluation.multimodal
 ```
 
-Mỗi lệnh ghi checkpoint đa phương thức và bảng dự báo của rổ được chọn. Để chạy lại toàn bộ 54 lượt của Giai đoạn 4 với các seed 42, 123 và 2026, làm theo [hướng dẫn chạy từng seed và tổng hợp](reports/ablation/README.md#chạy-lại). Chỉ dùng `--resume` khi dữ liệu, cấu hình và mã huấn luyện vẫn khớp với lần chạy bị gián đoạn.
+Mỗi lệnh ghi checkpoint đa phương thức và bảng dự báo của rổ được chọn. Để chạy lại toàn bộ 54 lượt thí nghiệm loại bỏ thành phần với các seed 42, 123 và 2026, làm theo [hướng dẫn chạy từng seed và tổng hợp](reports/ablation/README.md#chạy-lại). Chỉ dùng `--resume` khi dữ liệu, cấu hình và mã huấn luyện vẫn khớp với lần chạy bị gián đoạn.
 
 ## Kiểm tra trước khi commit
 
