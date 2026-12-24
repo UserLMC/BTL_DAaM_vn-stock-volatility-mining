@@ -13,7 +13,10 @@ from datetime import datetime, timezone
 import inspect
 import json
 import logging
+import os
 from pathlib import Path
+import shutil
+from tempfile import TemporaryDirectory
 import uuid
 
 import numpy as np
@@ -288,6 +291,22 @@ class RadarModelRegistry:
         self.challenger_dir = self.registry_dir / "challenger"
         self.runs_path = self.registry_dir / "runs_history.json"
         self.baselines_cache_path = self.registry_dir / "baselines_predictions.npz"
+        seed = os.getenv("RADAR_REGISTRY_SEED")
+        if (seed and str(self.registry_dir) == os.getenv("RADAR_REGISTRY_DIR")
+                and not self.registry_dir.exists()):
+            self.registry_dir.parent.mkdir(parents=True, exist_ok=True)
+            with TemporaryDirectory(dir=self.registry_dir.parent) as temp:
+                staged = Path(temp) / "registry"
+                shutil.copytree(seed, staged)
+                for role in ("champion", "challenger"):
+                    for filename in ("metadata.json", "checkpoint.pt"):
+                        if not (staged / role / filename).is_file():
+                            raise FileNotFoundError(f"Kho mô hình nguồn thiếu {role}/{filename}")
+                try:
+                    staged.rename(self.registry_dir)
+                except OSError:
+                    if not self.has_champion() or not self.get_challenger_metadata():
+                        raise
         self.registry_dir.mkdir(parents=True, exist_ok=True)
 
     def missing_champion_files(self) -> list[str]:

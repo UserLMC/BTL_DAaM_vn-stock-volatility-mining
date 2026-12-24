@@ -72,6 +72,9 @@ class RadarConfig:
 
     @property
     def registry_dir(self) -> Path:
+        override = os.environ.get("RADAR_REGISTRY_DIR")
+        if override and self.live_dir == Path(os.environ.get("RADAR_LIVE_DIR", "")).resolve():
+            return Path(override)
         return self.live_dir / "registry"
 
     @property

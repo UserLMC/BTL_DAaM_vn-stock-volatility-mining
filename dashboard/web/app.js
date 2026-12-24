@@ -409,7 +409,7 @@ async function loadRadarTab() {
   el("radar-kpis").innerHTML = cards.map(([label, value, sub, visual]) =>
     '<div class="kpi-card"><div class="kpi-label">' + label + '</div><div class="kpi-value">' +
     escapeText(value) + '</div><div class="kpi-sub">' + escapeText(sub) + '</div>' + visual + '</div>').join("");
-  el("model-info").textContent = cm.name + " · " + cm.version + " · QLIKE kiểm thử " + fmt(cm.test_qlike,6);
+  el("model-info").textContent = "Mô hình chính: " + cm.name + " · " + cm.version + " · QLIKE kiểm thử " + fmt(cm.test_qlike,6);
   const select = el("sector-filter"), old = select.value;
   select.options.length = 1;
   [...new Set(radarCache.forecasts.map(r => r.sector))].sort().forEach(s => select.add(new Option(s,s)));
@@ -937,23 +937,29 @@ async function loadMlopsTab() {
   const value = (values, unit = "") => Number.isFinite(recent(values)) ? fmt(recent(values),unit ? 2 : 4)+unit : "—";
   const last = recent(series.dates);
   summaryCards("mlops", [
-    ["QLIKE · ST-GAT", value(series.st_gat_qlike), "20 phiên · càng thấp càng tốt", sparkline(series.st_gat_qlike)],
+    ["QLIKE · ST-GAT", value(series.st_gat_qlike), "Mô hình chính · 20 phiên", sparkline(series.st_gat_qlike)],
     ["QLIKE · HAR-RV", value(series.har_rv_qlike), "Đối chiếu 20 phiên", sparkline(series.har_rv_qlike)],
     ["Biến động thực tế", value(series.market_realized_vol_pct,"%"), last ? dateVN(last) : "—", sparkline(series.market_realized_vol_pct)],
-    ["Dự báo ST-GAT", value(series.market_predicted_vol_pct,"%"), last ? dateVN(last) : "—", sparkline(series.market_predicted_vol_pct)]
+    ["Dự báo ST-GAT", value(series.market_predicted_vol_pct,"%"), "Mô hình chính" + (last ? " · " + dateVN(last) : ""), sparkline(series.market_predicted_vol_pct)]
   ]);
   const range = el("monitor-range");
   function plotMonitoring() {
     if (!window.Plotly) return;
     const days = Number(range.querySelector('[aria-pressed="true"]').dataset.days);
     const rs = Object.fromEntries(Object.entries(series).filter(([,v]) => Array.isArray(v)).map(([k,v]) => [k,v.slice(-days)]));
+    const qlikeSeries = [
+      ["ST-GAT", rs.st_gat_qlike, "accent", "solid"],
+      ["HAR-RV", rs.har_rv_qlike, "warning", "dash"],
+      ["GARCH(1,1)", rs.garch_qlike, "blue", "dot"],
+      ["XGBoost", rs.xgboost_qlike, "purple", "dashdot"],
+      ["GRU", rs.gru_qlike, "negative", "longdash"]
+    ];
     Plotly.react(
       "chart-drift-qlike",
-      [
-        { x: rs.dates, y: rs.st_gat_qlike, name: "ST-GAT", type: "scatter", mode: "lines", line: { color: color("accent"), width: 2.2 } },
-        { x: rs.dates, y: rs.har_rv_qlike, name: "HAR-RV", type: "scatter", mode: "lines", line: { color: color("warning"), width: 1.5, dash: "dash" } },
-        { x: rs.dates, y: rs.garch_qlike, name: "GARCH(1,1)", type: "scatter", mode: "lines", line: { color: color("blue"), width: 1.4, dash: "dot" } },
-      ].filter(trace => trace.y.length),
+      qlikeSeries.filter(([, values]) => Array.isArray(values) && values.some(Number.isFinite)).map(([name, y, tone, dash]) => ({
+        x: rs.dates, y, name, type: "scatter", mode: "lines", connectgaps: false,
+        line: { color: color(tone), width: name === "ST-GAT" ? 2.2 : 1.5, dash }
+      })),
       {
         ...plotLayout(days ? "%d/%m" : "%m/%y"),
         legend: { orientation: "h", y: 1.03, yanchor:"bottom" },
@@ -962,12 +968,25 @@ async function loadMlopsTab() {
       { responsive: true, displayModeBar: false }
     );
 
+    const volSeries = [
+      ["Thực tế", rs.market_realized_vol_pct, "actual", "solid"],
+      ["ST-GAT", rs.market_predicted_vol_pct, "accent", "solid"],
+      ["HAR-RV", rs.har_rv_vol_pct, "warning", "dash"],
+      ["GARCH(1,1)", rs.garch_vol_pct, "blue", "dot"],
+      ["XGBoost", rs.xgboost_vol_pct, "purple", "dashdot"],
+      ["GRU", rs.gru_vol_pct, "negative", "longdash"]
+    ];
+    const gruVals = Array.isArray(rs.gru_vol_pct) ? rs.gru_vol_pct : [];
+    const lastGru = gruVals.findLastIndex(Number.isFinite);
+    el("monitor-gru-coverage").textContent = lastGru < 0
+      ? ""
+      : "Dự báo GRU đã lưu đến phiên " + dateVN(rs.dates[lastGru]) + ".";
     Plotly.react(
       "chart-realized-vs-pred",
-      [
-        { x: rs.dates, y: rs.market_realized_vol_pct, name: "Thực tế", type: "scatter", mode: "lines", line: { color: color("actual"), width: 1.4 } },
-        { x: rs.dates, y: rs.market_predicted_vol_pct, name: "ST-GAT", type: "scatter", mode: "lines", line: { color: color("accent"), width: 2.0 } },
-      ],
+      volSeries.filter(([, values]) => Array.isArray(values) && values.some(Number.isFinite)).map(([name, y, tone, dash]) => ({
+        x: rs.dates, y, name, type: "scatter", mode: "lines", connectgaps: false,
+        line: { color: color(tone), width: name === "ST-GAT" ? 2.0 : 1.5, dash }
+      })),
       {
         ...plotLayout(days ? "%d/%m" : "%m/%y"),
         legend: { orientation: "h", y: 1.03, yanchor:"bottom" },
@@ -988,38 +1007,51 @@ async function loadMlopsTab() {
   const graphParams = g => g && g.fevd_horizon != null
     ? `γ = ${fmt(g.gamma, 2)} · H = ${Number(g.fevd_horizon)} · W = ${Number(g.window_size)} · Top-${Number(g.top_k)}`
     : "Chưa có cấu hình";
-  const pair = m.competition;
-  el("competition-status").textContent = pair
-    ? `Đã đối chiếu ${pair.sessions}/${pair.window} phiên · Ứng viên thắng ${pair.challenger_wins} phiên`
-      + (pair.last_scored ? ` · Đến ${dateVN(pair.last_scored)}` : "")
-      + (pair.pending_date ? ` · Chờ kết quả ${dateVN(pair.pending_date)}` : "")
-    : "Chưa lưu đủ hai mô hình để đối chiếu.";
-  el("competition-rule").textContent = pair
-    ? `Champion cố định · ${m.champion.version} tạo dự báo chính thức. Kết quả ${pair.window} phiên gần nhất chỉ dùng để đối chiếu.`
-    : "";
-  if (m.champion.source === "research") {
-    const w = m.champion.window, scores = m.champion.metrics;
-    el("competition-status").textContent = "Đã đối chiếu " + w.n_predictions.toLocaleString("vi-VN") +
-      " dự báo · " + w.sessions + " phiên · " + dateVN(w.test_start) + " – " + dateVN(w.test_end);
-    el("competition-rule").textContent = "QLIKE Test " + fmt(scores.test_qlike,6) +
-      " · RMSE " + fmt(scores.test_rmse,6) + " · MAE " + fmt(scores.test_mae,6) +
-      ". Bản phát lại không chấm thi đua trực tiếp.";
+  const champ = m.champion || {};
+  const win = champ.window;
+  if (champ.source === "research" && win) {
+    const scores = champ.metrics;
+    el("competition-status").textContent = "Đã đối chiếu " + win.n_predictions.toLocaleString("vi-VN") +
+      " dự báo · " + win.sessions + " phiên · " + dateVN(win.test_start) + " – " + dateVN(win.test_end);
+    el("competition-rule").textContent = "Mô hình chính · QLIKE Test " + fmt(scores.test_qlike,6) +
+      " · RMSE " + fmt(scores.test_rmse,6) + " · MAE " + fmt(scores.test_mae,6) + ".";
+  } else {
+    el("competition-status").textContent = champ.model_name
+      ? `${champ.version || "v3"} · ${champ.model_name} là Mô hình chính đang phục vụ dự báo biến động, mạng lan truyền và danh mục mô phỏng.`
+      : "Chưa có thông tin Mô hình chính.";
+    el("competition-rule").textContent = win && win.train_start
+      ? `Tập huấn luyện: ${dateVN(win.train_start)} – ${dateVN(win.train_end)} · Tập kiểm thử: ${dateVN(win.test_start)} – ${dateVN(win.test_end)} (${win.n_dates} phiên).`
+      : "";
   }
-  const liveLoss = r => r.alias === "@champion" ? pair?.champion_qlike : pair?.challenger_qlike;
+  const newsLabel = hp => hp?.news_provider === "phobert_absa_v2" ? "PhoBERT-ABSA (8 kênh)" : "Không dùng tin";
   document.querySelector("#mlflow-table tbody").innerHTML = m.active_models
     .map(
       (r) => `
-      <tr class="${r.alias === "@champion" ? "row-highlight" : ""}">
-        <td>${r.alias === "@champion" ? '<span class="pill pill-ok">Champion</span>' : '<span class="pill pill-warn">Ứng viên</span>'}</td>
+      <tr class="row-highlight">
+        <td><span class="pill pill-ok">Mô hình chính</span></td>
         <td><strong>${escapeText(r.version)}</strong> · ${escapeText(r.model_name)}</td>
         <td>${graphParams(r.hyperparams)}</td>
-        <td>${Number.isFinite(liveLoss(r)) ? fmt(liveLoss(r), 6) : "—"}</td>
+        <td>${newsLabel(r.hyperparams)}</td>
         <td>${Number(r.metrics.val_qlike).toFixed(6)}</td>
-        <td><strong>${Number(r.metrics.test_qlike).toFixed(6)}</strong></td>
+        <td class="text-pos"><strong>${Number(r.metrics.test_qlike).toFixed(6)}</strong></td>
         <td>${Number(r.metrics.test_rmse).toFixed(5)}</td>
       </tr>`
     )
     .join("");
+
+  const comparison = m.research_comparison;
+  const scores = comparison?.scores || [];
+  el("benchmark-period").textContent = scores.length
+    ? `${comparison.cohort} · ${dateVN(comparison.first)} – ${dateVN(comparison.last)} · ${comparison.tickers} mã. QLIKE và MAE càng thấp càng tốt.`
+    : "Chưa có điểm trên cùng tập kiểm thử.";
+  document.querySelector("#benchmark-table tbody").innerHTML = scores.map(r => {
+    const isMain = Boolean(r.version && r.version === champ.version);
+    const badge = isMain ? ' <span class="pill pill-ok">Mô hình chính</span>' : "";
+    return `<tr class="${isMain ? "row-highlight" : ""}">
+    <td>${r.version ? "<strong>" + escapeText(r.version) + "</strong> · " : ""}${escapeText(r.name)}${badge}</td>
+    <td class="${isMain ? "text-pos" : ""}">${fmt(r.qlike, 6)}</td><td>${fmt(r.mae_pct, 4)}</td><td>${comparison.sessions}</td>
+  </tr>`;
+  }).join("");
 
   const p = m.plugins;
   const adf = m.research_evidence?.adf_arch_summary;

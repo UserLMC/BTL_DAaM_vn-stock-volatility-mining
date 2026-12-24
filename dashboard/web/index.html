@@ -11,7 +11,7 @@
       if (localStorage.getItem("radar.theme") === "light") document.documentElement.dataset.theme = "light";
     } catch {}
   </script>
-  <link rel="stylesheet" href="/static/styles.css?v=10" />
+  <link rel="stylesheet" href="/static/styles.css?v=11" />
 </head>
 <body>
   <header class="topbar">
@@ -362,16 +362,17 @@
         </div>
         <div class="card">
           <div class="card-header">
-            <h2>Biến động thực tế và dự báo ST-GAT (%)</h2>
+            <h2>Biến động thực tế và dự báo của các mô hình (%)</h2>
           </div>
           <div id="chart-realized-vs-pred" class="chart-box-sm"></div>
+          <p id="monitor-gru-coverage" class="micro-hint"></p>
         </div>
       </div>
 
       <div class="grid-2 mt-16">
         <div class="card">
           <div class="card-header">
-            <h2>Champion và ứng viên ST-GAT</h2>
+            <h2>Mô hình chính đang vận hành</h2>
           </div>
           <p id="competition-status" class="hint" aria-live="polite"></p>
           <p id="competition-rule" class="micro-hint"></p>
@@ -382,7 +383,7 @@
                   <th>Vai trò</th>
                   <th>Mô hình</th>
                   <th>Đồ thị</th>
-                  <th>QLIKE thực tế</th>
+                  <th>Kênh tin tức</th>
                   <th>Val QLIKE</th>
                   <th>Test QLIKE</th>
                   <th>Test RMSE</th>
@@ -398,6 +399,16 @@
             <h2>Thành phần hệ thống</h2>
           </div>
           <div id="plugins-panel" class="plugins-box"></div>
+        </div>
+      </div>
+
+      <div class="card mt-16">
+        <div class="card-header"><h2>Bảng điểm mô hình trên cùng tập kiểm thử</h2></div>
+        <p id="benchmark-period" class="hint"></p>
+        <div class="table-wrap">
+          <table id="benchmark-table"><thead><tr>
+            <th>Mô hình</th><th>QLIKE</th><th>MAE (điểm %)</th><th>Phiên chung</th>
+          </tr></thead><tbody></tbody></table>
         </div>
       </div>
 
@@ -431,6 +442,6 @@
   </main>
 
   <div id="sync-notices" role="status" aria-live="polite" aria-atomic="false"></div>
-  <script src="/static/app.js?v=10"></script>
+  <script src="/static/app.js?v=15"></script>
 </body>
 </html>

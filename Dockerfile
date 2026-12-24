@@ -24,6 +24,7 @@ RUN python -m pip install --no-cache-dir --upgrade pip && \
     python -m pip install --no-cache-dir -r requirements-prod.txt
 
 # Kiểm tra cả hai chiều NumPy ↔ PyTorch trước khi đóng gói ứng dụng.
+RUN python -m pip install --no-cache-dir "transformers==4.44.2"
 RUN python -c "import numpy as np, torch; mask = np.array([[True, False]]); np.testing.assert_array_equal(torch.tensor(mask, dtype=torch.bool).numpy(), mask)"
 
 COPY pipeline.toml README.md ./

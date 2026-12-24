@@ -33,6 +33,9 @@ services:
       dockerfile: Dockerfile
     container_name: vn-radar-api
     environment:
+      RADAR_REGISTRY_DIR: "${RADAR_REGISTRY_DIR:-/app/data/live/registry}"
+      RADAR_REGISTRY_SEED: "${RADAR_REGISTRY_SEED:-}"
+      RADAR_SENTIMENT: "${RADAR_SENTIMENT:-auto}"
       RADAR_COHORT: "preperiod"
       RADAR_LIVE_DIR: "/app/data/live"
       MLFLOW_TRACKING_URI: "http://mlflow:5000"
@@ -41,6 +44,9 @@ services:
     ports:
       - "8000:8000"
     volumes:
+      - ./data/absa/backbone:/app/data/absa/backbone:ro
+      - ./data/live/registry:/app/registry-seed:ro
+      - ./data/absa/cache:/app/data/absa/cache:ro
       - radar_live_data:/app/data/live
       - radar_mlruns:/app/mlruns
     depends_on:
@@ -60,12 +66,18 @@ services:
     container_name: vn-radar-scheduler
     command: ["python", "-m", "src.radar.cli", "scheduler"]
     environment:
+      RADAR_REGISTRY_SEED: "${RADAR_REGISTRY_SEED:-}"
+      RADAR_REGISTRY_DIR: "${RADAR_REGISTRY_DIR:-/app/data/live/registry}"
+      RADAR_SENTIMENT: "${RADAR_SENTIMENT:-auto}"
       RADAR_COHORT: "preperiod"
       RADAR_LIVE_DIR: "/app/data/live"
       MLFLOW_TRACKING_URI: "http://mlflow:5000"
       MLFLOW_EXPERIMENT_NAME: "vn_stock_risk_contagion_radar"
       MLFLOW_MODEL_NAME: "vn_volatility_stgat"
     volumes:
+      - ./data/live/registry:/app/registry-seed:ro
+      - ./data/absa/backbone:/app/data/absa/backbone:ro
+      - ./data/absa/cache:/app/data/absa/cache:ro
       - radar_live_data:/app/data/live
       - radar_mlruns:/app/mlruns
     depends_on:

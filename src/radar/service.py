@@ -12,6 +12,7 @@ from src.evaluation.protocol import EPS_VOL, split_by_date
 from .config import DEFAULT_MARKET_RULES, RadarConfig, get_radar_config
 from .competition import competition_status, frozen_forecasts, issue_forecasts, score_forecasts
 from .market_graph import build_live_panel_and_next_step, compute_spillover_analytics
+from .model_comparison import research_comparison
 from .mlflow_registry import (
     HAS_MLFLOW,
     RadarModelRegistry,
@@ -147,7 +148,7 @@ class RadarService:
             cache = self.registry.baselines_cache_path
             if not cache.is_file() or cache.stat().st_mtime_ns < state["price_mtime"]:
                 return None
-            key = {"HAR-RV": "har_rv", "GARCH(1,1)": "garch", "XGBoost": "xgboost"}[name]
+            key = {"HAR-RV": "har_rv", "GARCH(1,1)": "garch", "XGBoost": "xgboost", "GRU": "gru"}[name]
             with np.load(cache, allow_pickle=False) as data:
                 if ("dates" not in data or "tickers" not in data or key not in data
                         or data["dates"].tolist() != panel["dates"]
@@ -684,9 +685,51 @@ class RadarService:
             daily = np.mean(ratio - np.log(ratio) - 1.0, axis=1)
             return pd.Series(daily).rolling(rolling_window, min_periods=5).mean().bfill().round(4).tolist()
 
+        def vol_series(predictions):
+            if predictions is None:
+                return []
+            return (predictions[test_sl].mean(axis=1) * 100.0).round(4).tolist()
+
+        har_preds = self._baseline(state, "HAR-RV")
+        gar_preds = self._baseline(state, "GARCH(1,1)")
+        xgb_preds = self._baseline(state, "XGBoost")
+        gru_preds = self._baseline(state, "GRU")
+
         s_st = rolling(state["hist_preds"])
-        s_har = rolling(self._baseline(state, "HAR-RV"))
-        s_gar = rolling(self._baseline(state, "GARCH(1,1)"))
+        s_har = rolling(har_preds)
+        s_gar = rolling(gar_preds)
+        s_xgb = rolling(xgb_preds)
+        s_gru = rolling(gru_preds)
+        v_har = vol_series(har_preds)
+        v_gar = vol_series(gar_preds)
+        v_xgb = vol_series(xgb_preds)
+        v_gru = vol_series(gru_preds)
+
+        # Khi GRU được lưu ở cache phiên trước (lệch độ dài ngày), ghép các ngày kiểm thử trùng khớp.
+        if not s_gru and self.registry.baselines_cache_path.is_file():
+            with np.load(self.registry.baselines_cache_path, allow_pickle=False) as archive:
+                if {"dates", "tickers", "gru"}.issubset(archive.files) and archive["tickers"].tolist() == panel["tickers"]:
+                    saved_dates = archive["dates"].tolist()
+                    saved_test = split_by_date(saved_dates)["test"]
+                    saved_gru = archive["gru"][saved_test]
+                    y_by_date = dict(zip(dates_oos, y_oos))
+                    gru_vol_map = {}
+                    gru_q_map = {}
+                    for day, preds_row in zip(saved_dates[saved_test], saved_gru):
+                        if np.isfinite(preds_row).all():
+                            gru_vol_map[day] = round(float(preds_row.mean()) * 100.0, 4)
+                            if day in y_by_date:
+                                ratio = (y_by_date[day] / np.maximum(preds_row, EPS_VOL)) ** 2
+                                gru_q_map[day] = float(np.mean(ratio - np.log(ratio) - 1.0))
+                    if gru_vol_map:
+                        v_gru = [gru_vol_map.get(day) for day in dates_oos]
+                    q_gru_raw = pd.Series([gru_q_map.get(day, np.nan) for day in dates_oos], dtype="float64")
+                    if q_gru_raw.notna().sum() >= 5:
+                        first_v, last_v = q_gru_raw.first_valid_index(), q_gru_raw.last_valid_index()
+                        rolled = q_gru_raw.rolling(rolling_window, min_periods=5).mean()
+                        rolled.loc[first_v:last_v] = rolled.loc[first_v:last_v].bfill()
+                        s_gru = [round(float(v), 4) if pd.notna(v) else None for v in rolled]
+
         latest_st_q = s_st[-1]
         latest_har_q = s_har[-1] if s_har else None
         if latest_har_q is None:
@@ -729,16 +772,18 @@ class RadarService:
 
         champion = {**state["champion_meta"], "hyperparams": dict(state["champion_meta"]["hyperparams"])}
         champion["hyperparams"]["fevd_horizon"] = panel["fevd_horizon"]
-        challenger = state["challenger_meta"]
+        active_models = [champion]
         return {
-            "active_models": [champion] + ([challenger] if challenger else []),
-            "competition": competition_status(self.store, champion, challenger),
+            "active_models": active_models,
+            "research_comparison": research_comparison(self.config, active_models),
+            "competition": None,
             "drift_gate": {
                 "status": drift_status,
                 "rolling_window_days": rolling_window,
                 "latest_st_gat_qlike": round(latest_st_q, 4),
                 "latest_har_rv_qlike": latest_har_q,
                 "latest_garch_qlike": s_gar[-1] if s_gar else None,
+                "latest_xgboost_qlike": s_xgb[-1] if s_xgb else None,
                 "message": drift_msg,
             },
             "rolling_series": {
@@ -746,8 +791,14 @@ class RadarService:
                 "st_gat_qlike": s_st,
                 "har_rv_qlike": s_har,
                 "garch_qlike": s_gar,
+                "xgboost_qlike": s_xgb,
+                "gru_qlike": s_gru,
                 "market_realized_vol_pct": (y_oos.mean(axis=1) * 100.0).round(4).tolist(),
                 "market_predicted_vol_pct": (st_oos.mean(axis=1) * 100.0).round(4).tolist(),
+                "har_rv_vol_pct": v_har,
+                "garch_vol_pct": v_gar,
+                "xgboost_vol_pct": v_xgb,
+                "gru_vol_pct": v_gru,
             },
             "champion": state["champion_meta"],
             "forecast_graph": {key: state["panel"][key]
