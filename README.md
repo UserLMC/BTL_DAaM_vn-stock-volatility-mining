@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/UserLMC/BTL_DAaM_vn-stock-volatility-mining/actions/workflows/pr-checks.yml"><img alt="Kiểm tra trên GitHub Actions" src="https://github.com/UserLMC/BTL_DAaM_vn-stock-volatility-mining/actions/workflows/pr-checks.yml/badge.svg?branch=main" /></a>
+  <a href="https://github.com/UserLMC/BTL_DAaM_vn-stock-volatility-mining/actions/workflows/pr-checks.yml"><img alt="Kiểm tra trên GitHub Actions" src="https://github.com/UserLMC/BTL_DAaM_vn-stock-volatility-mining/actions/workflows/pr-checks.yml/badge.svg?branch=developing" /></a>
   <img alt="Python 3.11" src="https://img.shields.io/badge/Python-3.11-3776AB?logo=python&amp;logoColor=white" />
   <img alt="PyTorch" src="https://img.shields.io/badge/PyTorch-ST--GAT-EE4C2C?logo=pytorch&amp;logoColor=white" />
   <img alt="PhoBERT-ABSA" src="https://img.shields.io/badge/NLP-PhoBERT--ABSA-6842A1" />
@@ -39,6 +39,15 @@ docker compose up --build -d --wait
 ```
 
 Mở [Dashboard](http://127.0.0.1:8000). Bộ lập lịch chạy trên máy đang bật Docker, lấy tin lúc 08:00 và cập nhật giá đóng cửa lúc 15:45 theo giờ Việt Nam trong ngày giao dịch. Dừng bằng `docker compose down`.
+
+Nếu chạy trực tiếp bằng Python, cài `requirements/prod.txt` và chuẩn bị kho mô hình theo [hướng dẫn](docs/dashboard.md). Mở hai terminal tại thư mục dự án, mỗi cửa sổ chạy một lệnh sau trong cùng môi trường.
+
+```sh
+python -m uvicorn src.radar.api:app --host 127.0.0.1 --port 8000
+python -m src.radar.cli scheduler
+```
+
+Lịch tự động trên máy chỉ hoạt động khi tiến trình scheduler đang chạy. GitHub Actions chỉ chạy lịch trên nhánh mặc định. Dữ liệu cá nhân, kho mô hình và `.env` nằm ngoài Git.
 
 ## Kết quả nghiên cứu
 

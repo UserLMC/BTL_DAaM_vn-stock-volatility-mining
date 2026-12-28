@@ -2,7 +2,7 @@ name: Pull request checks
 
 on:
   push:
-    branches: [main, developing]
+    branches: [developing]
   pull_request:
     types: [opened, synchronize, reopened]
 
