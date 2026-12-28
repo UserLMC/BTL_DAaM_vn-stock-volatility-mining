@@ -498,7 +498,9 @@ Hai Notebook đầu là hai điểm vào quy trình tạo nhãn. Đợt công b�
 | [`src/radar/`](../src/radar/) và [`dashboard/web/`](../dashboard/web/) | Dịch vụ FastAPI, kho dữ liệu, mô hình phục vụ và giao diện bốn tab |
 | [`pipeline.toml`](../pipeline.toml) và [`src/pipeline.py`](../src/pipeline.py) | Cấu hình và quy trình nghiên cứu nền. Các tham số của lần chạy cuối được quy định trong từng bộ mã Kaggle |
 | [`scripts/`](../scripts/) và [`tests/`](../tests/) | Đối chiếu kết quả công khai và kiểm thử hồi quy |
-| [`docs/`]() | [Dữ liệu](data.md) · [Dashboard](dashboard.md) · [Tái thực nghiệm](reproduction.md) |
+| [`docs/submission/`](submission/) | [Bài báo](submission/vievolatility.pdf) · [Báo cáo kỹ thuật](submission/technical-report.pdf) · [Slide](submission/slides.pptx) |
+| [`requirements/`](../requirements/) | Môi trường cho bản phát lại, API, kiểm thử và thí nghiệm |
+| [`docs/`](./) | [Dữ liệu](data.md) · [Dashboard](dashboard.md) · [Tái thực nghiệm](reproduction.md) |
 
 [GitHub Actions](../.github/workflows/pr-checks.yml) kiểm tra khi mở, cập nhật hoặc mở lại pull request và khi push vào `developing`. Quy trình kiểm tra cú pháp, kết quả nghiên cứu công khai, dữ liệu hai rổ, độ phủ tin và kiểm thử hồi quy. [Đồng bộ Radar](../.github/workflows/daily-radar-sync.yml) lưu cấu hình cho GitHub Actions. Lịch GitHub chỉ áp dụng cho nhánh mặc định. Dùng bộ lập lịch Docker khi chạy nhánh `developing`.
 
