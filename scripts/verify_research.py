@@ -45,13 +45,17 @@ def check_sources():
             if cell["cell_type"] == "code":
                 require(not cell["outputs"], f"Remove private outputs from {file.name}")
                 compile("".join(cell["source"]), file.name, "exec")
-    manifest = json.loads((ROOT / "data/preperiod/release/manifest.json").read_text())
+    manifest = json.loads((ROOT / "data/preperiod/release/manifest.json").read_text(encoding="utf-8"))
     require(len(manifest["sha256"]) == 19, "Incomplete release manifest")
     for name, expected in manifest["sha256"].items():
-        require(hashlib.sha256((ROOT / name).read_bytes()).hexdigest() == expected,
+        data = (ROOT / name).read_bytes()
+        # Match the replay loader when Git checks out text with Windows line endings.
+        if Path(name).suffix in {".csv", ".toml"}:
+            data = data.replace(b"\r\n", b"\n")
+        require(hashlib.sha256(data).hexdigest() == expected,
                 f"Preperiod-2025.1 mismatch: {name}")
     labels = table(REPORTS / "phobert_final/balance_before_after.csv", "aspect", "label")
-    quality = json.loads((REPORTS / "phobert_final/quality.json").read_text())
+    quality = json.loads((REPORTS / "phobert_final/quality.json").read_text(encoding="utf-8"))
     aspects = {"EARNINGS", "FINANCIAL_HEALTH", "CORPORATE_ACTIONS", "GOVERNANCE",
                "MACRO_POLICY", "INDUSTRY", "MARKET_SENTIMENT", "BUSINESS_OUTLOOK"}
     states = {"Absent", "-2", "-1", "0", "1", "2"}

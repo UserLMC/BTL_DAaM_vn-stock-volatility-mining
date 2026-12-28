@@ -86,5 +86,5 @@ def get_production_absa_plugin():
     if mode == "keyword" or (mode == "auto" and not ready):
         return KeywordAspectSentimentV1()
     if not ready:
-        raise RuntimeError("Cần requirements-absa.txt, backbone và checkpoint PhoBERT-ABSA.")
+        raise RuntimeError("Cần requirements/absa.txt, backbone và checkpoint PhoBERT-ABSA.")
     return PhoBertABSA()

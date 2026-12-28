@@ -1,5 +1,5 @@
 # Python 3.11 · private archive audits and local notebook packaging only
--c requirements.txt
+-c ../requirements.txt
 numpy
 pandas
 pyarrow

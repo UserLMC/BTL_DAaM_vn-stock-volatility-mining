@@ -16,12 +16,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     tzdata \
     && rm -rf /var/lib/apt/lists/*
 
-COPY requirements.txt requirements-prod.txt ./
+COPY requirements.txt ./
+COPY requirements ./requirements
 
 # Cài bản PyTorch CPU mới tương thích NumPy 2.x trước, sau đó cài toàn bộ thư viện nghiên cứu & production
 RUN python -m pip install --no-cache-dir --upgrade pip && \
     python -m pip install --no-cache-dir "torch>=2.5" --index-url https://download.pytorch.org/whl/cpu && \
-    python -m pip install --no-cache-dir -r requirements-prod.txt
+    python -m pip install --no-cache-dir -r requirements/prod.txt
 
 # Kiểm tra cả hai chiều NumPy ↔ PyTorch trước khi đóng gói ứng dụng.
 RUN python -m pip install --no-cache-dir "transformers==4.44.2"

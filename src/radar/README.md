@@ -8,7 +8,7 @@ Tầng công nghiệp hóa (**Production MLOps & Quant Layer**) chuyển đổi 
 
 ## 1. Khởi chạy nhanh (Quickstart)
 
-Radar phục vụ dự báo từ [bộ checkpoint có sẵn](../../README.md#mở-dashboard-bằng-python). Không có lịch huấn luyện hằng tháng, ngưỡng 22 phiên hay tác vụ `retrain` qua API, CLI và GitHub Actions. Các hàm huấn luyện trong mã nghiên cứu vẫn tách riêng. Đồng bộ có thể dùng CPU để xử lý dữ liệu và suy luận.
+Radar phục vụ dự báo từ [bộ checkpoint có sẵn](../../docs/dashboard.md#mở-dashboard-bằng-python). Không có lịch huấn luyện hằng tháng, ngưỡng 22 phiên hay tác vụ `retrain` qua API, CLI và GitHub Actions. Các hàm huấn luyện trong mã nghiên cứu vẫn tách riêng. Đồng bộ có thể dùng CPU để xử lý dữ liệu và suy luận.
 
 - **Thiếu mô hình.** Trang chủ và `/api/v1/health` vẫn truy cập được. Trạng thái `checkpoint_missing` cho biết tệp còn thiếu. `/api/v1/ready` và các API cần mô hình trả HTTP 503. Kiểm tra `RADAR_LIVE_DIR` và `RADAR_COHORT` trước khi khôi phục tệp.
 - **Thiếu đối chứng.** Khi `baselines_predictions.npz` cũ hơn dữ liệu giá hoặc lệch trục ngày, mã, Radar chỉ hiển thị các chuỗi hợp lệ. Thiếu HAR-RV thì Giám sát báo `BASELINE_UNAVAILABLE`.

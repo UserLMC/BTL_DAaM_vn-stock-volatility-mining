@@ -208,7 +208,9 @@ class ResearchRadar(RadarService):
 def export_zip(destination: Path):
     """Portable source + exact input files only. Never include local databases or credentials."""
     read_release()
-    files = [*INPUTS, MANIFEST, *PROJECT_ROOT.glob("requirements*.txt"),
+    files = [*INPUTS, MANIFEST, PROJECT_ROOT / "data/reference/candidate_universe.csv",
+             PROJECT_ROOT / "requirements.txt", PROJECT_ROOT / "requirements/test.txt",
+             PROJECT_ROOT / "requirements/demo.txt", PROJECT_ROOT / "src/data_collection/aspect_keywords.json",
              *PROJECT_ROOT.glob("src/**/*.py"), *(PROJECT_ROOT / "dashboard/web" / name for name in (
                  "app.js", "index.html", "styles.css", "vievolatility.svg")),
              PROJECT_ROOT / "tests/test_research_release.py"]

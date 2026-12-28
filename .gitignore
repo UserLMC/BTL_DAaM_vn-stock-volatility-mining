@@ -23,3 +23,7 @@ __pycache__/
 .venv/
 .env.local
 .env.*.local
+.env
+~$*
+/output/
+/VieVolatility-*.zip

@@ -1,0 +1,665 @@
+% !TeX program = xelatex
+% !TeX encoding = UTF-8
+% VieVolatility | IEEEtran conference | XeLaTeX (2 lượt) hoặc Tectonic.
+% Tệp độc lập. Cả hình và danh mục tài liệu đều nằm trong tệp này.
+\documentclass[conference,a4paper]{IEEEtran}
+\usepackage{amsmath,amssymb,booktabs,cite,tikz}
+\usepackage[no-math]{fontspec}
+\setmainfont{texgyretermes}[Extension=.otf,UprightFont=*-regular,
+  BoldFont=*-bold,ItalicFont=*-italic,BoldItalicFont=*-bolditalic]
+\setsansfont{texgyreheros}[Extension=.otf,UprightFont=*-regular,
+  BoldFont=*-bold,ItalicFont=*-italic,BoldItalicFont=*-bolditalic]
+\usepackage[unicode,hidelinks]{hyperref}
+\DeclareMathSizes{8}{8}{7}{5}
+\renewcommand{\abstractname}{Tóm tắt}
+\renewcommand{\IEEEkeywordsname}{Từ khóa}
+\renewcommand{\figurename}{Hình}
+\renewcommand{\tablename}{BẢNG}
+\renewcommand{\refname}{Tài liệu tham khảo}
+\renewcommand{\arraystretch}{1.14}
+\setlength{\tabcolsep}{3.5pt}
+\setlength{\emergencystretch}{1em}
+\definecolor{ink}{HTML}{183950}
+\definecolor{sea}{HTML}{006B68}
+\definecolor{rust}{HTML}{B24B24}
+\definecolor{grid}{HTML}{C7D1D7}
+\newcommand{\Q}{\mathrm{QLIKE}}
+\newcommand{\ph}{p_{\mathrm{Holm}}}
+\newcommand{\pct}[1]{#1\,\%}
+\newcommand{\ci}[2]{\left[#1\,;\,#2\right]}
+\newcommand{\sourceurl}[2]{\href{#1}{#2}}
+\hypersetup{pdftitle={Giá trị của chủ đề tin tức trong dự báo biến động cổ phiếu Việt Nam trước giờ mở cửa},
+ pdfauthor={},pdfsubject={Khai phá và phân tích dữ liệu},
+ pdfkeywords={PhoBERT, ST-GAT, Garman-Klass, QLIKE, Việt Nam}}
+\begin{document}
+
+\title{Giá trị của chủ đề tin tức trong dự báo biến động\\
+cổ phiếu Việt Nam trước giờ mở cửa}
+% Giữ tên học phần, không hiển thị dòng tác giả.
+\author{%
+\IEEEauthorblockA{\textit{Học phần Khai phá và phân tích dữ liệu}}}
+\maketitle
+
+\begin{abstract}
+Khi đã biết số tin về một doanh nghiệp, việc đọc tiêu đề còn giúp dự báo mức dao động giá trong phiên tới hay không? Chúng tôi đánh giá hồi cứu trên hai rổ cổ phiếu Việt Nam, mỗi rổ gồm 30 mã và 445 phiên trong hai kỳ 2025 và 2026. Trên cùng đồ thị ngành, chúng tôi so sánh hai phương án dự báo có cùng quy tắc sử dụng tin mới. Một phương án chỉ đếm tin, phương án kia nhận thêm xác suất đề cập đến tám khía cạnh do PhoBERT ước lượng. Đặc trưng khía cạnh giúp giảm tổn thất QLIKE từ \pct{0,181} đến \pct{0,729} tùy rổ và kỳ. Sau hiệu chỉnh Holm, chỉ mức giảm \pct{0,479} trên rổ chính năm 2026 đạt ngưỡng ý nghĩa \pct{5}. Sai số tuyệt đối trung bình trên rổ này lại tăng nhẹ. Chúng tôi chưa tìm thấy bằng chứng về lợi thế ổn định của đặc trưng khía cạnh đối với lợi suất sau phí.
+\end{abstract}
+
+\begin{IEEEkeywords}
+dự báo biến động, tin tức tài chính, PhoBERT, phân tích cảm xúc theo khía cạnh, mạng chú ý đồ thị.
+\end{IEEEkeywords}
+
+\section{Đặt vấn đề}
+Một bản tin về kết quả kinh doanh và một thông báo lịch họp cổ đông đều làm số tin của doanh nghiệp tăng thêm một. Phép đếm giữ lại sự hiện diện của sự kiện nhưng bỏ qua khác biệt về nội dung. Ngược lại, mô hình ngôn ngữ có thể phân biệt hai chủ đề, song đặc trưng bổ sung cũng có thể làm tăng sai số khi tin đã cũ. Để đo giá trị của nội dung, cần đối chiếu hai dự báo có cùng thông tin về số tin và cùng thời điểm sử dụng tin.
+
+Trước giờ mở cửa, chúng tôi dự báo mức dao động của từng cổ phiếu trong phiên sắp tới. Hai phiên cùng mức thay đổi từ giá mở cửa tới giá đóng cửa vẫn có thể có biên độ cao--thấp khác nhau. Một dự báo biến động lớn vì thế không xác định chiều tăng hay giảm của giá.
+
+Chúng tôi tập trung vào hai câu hỏi. \textit{Thứ nhất}, sau khi kiểm soát số tin và quy tắc chọn mô hình, tám xác suất khía cạnh từ tiêu đề tiếng Việt giúp giảm bao nhiêu sai số dự báo? \textit{Thứ hai}, khi các giả định mô phỏng được giữ giống nhau, chênh lệch dự báo có đi kèm khác biệt về lợi suất sau phí hay không?
+
+Một khó khăn khi so sánh hai mô hình là tin của doanh nghiệp này có thể đi vào dự báo của doanh nghiệp khác qua đồ thị. Nếu thay đồng thời đồ thị và cách biểu diễn tiêu đề, chúng tôi khó xác định nguồn gốc của chênh lệch sai số. Vì vậy, chúng tôi khảo sát cấu trúc đồ thị trong một thí nghiệm riêng và giữ nguyên các cạnh khi đánh giá nội dung tin.
+
+\section{Nghiên cứu liên quan}
+\subsection{Đo lường và dự báo biến động}
+Garman và Klass~\cite{gk} khai thác bốn mức giá trong ngày để ước lượng phương sai. Đại lượng này có thể tính từ dữ liệu ngày, phù hợp với phạm vi dữ liệu của dự án. Khi thước đo quan sát chỉ là biến đại diện cho phương sai tiềm ẩn, hàm mất mát có thể ảnh hưởng đến thứ hạng mô hình~\cite{patton}. Các đặc trưng lịch sử ở ba thang thời gian kế thừa ý tưởng tự hồi quy không đồng nhất của Corsi~\cite{corsi}.
+
+\subsection{Thông tin văn bản và quan hệ giữa cổ phiếu}
+Kogan và cộng sự~\cite{kogan} kết hợp văn bản báo cáo tài chính với biến động quá khứ để dự báo rủi ro. Hisano và cộng sự~\cite{hisano} phân tách dòng tin theo chủ đề để nghiên cứu hoạt động giao dịch bất thường.
+
+Phân tích cảm xúc theo khía cạnh (ABSA) phân biệt nội dung được nhắc đến với thái độ thể hiện đối với nội dung đó~\cite{absa}. PhoBERT~\cite{phobert} cung cấp biểu diễn ngôn ngữ tiếng Việt cho hai nhiệm vụ này. Với mục tiêu dự báo độ lớn dao động, một thông báo lợi nhuận tăng mạnh và một thông báo lợi nhuận giảm mạnh đều có thể mang thông tin hữu ích dù sắc thái trái ngược nhau.
+
+Ở cấp thị trường, Diebold và Yilmaz~\cite{dy} đo mức liên hệ có hướng giữa các chuỗi biến động thông qua phân rã phương sai sai số dự báo. Ở cấp cổ phiếu, mạng chú ý đồ thị (GAT)~\cite{gat} học cách gán trọng số cho các nút lân cận. Hai cách tiếp cận này lần lượt gợi ý cách xác định các cạnh và cách tổng hợp thông tin trên những cạnh đó.
+
+\section{Dữ liệu và quy ước thời gian}\label{sec:data}
+\subsection{Hai rổ cổ phiếu}
+Chúng tôi chọn năm mã từ mỗi nhóm trong sáu nhóm ngành gồm ngân hàng, bất động sản, chứng khoán, thép và vật liệu, bán lẻ và công nghệ. Với rổ chính \textit{Preperiod}, chúng tôi dùng 250 phiên năm 2019 để xếp hạng thanh khoản trong từng nhóm. Trong 47 ứng viên, 46 mã có dữ liệu năm đó. Điều kiện sàng lọc gồm độ phủ tối thiểu \pct{80} và tỷ lệ phiên hoạt động tối thiểu \pct{90}. Điểm xếp hạng kết hợp hạng khối lượng trung vị với hạng đảo của mức biến động giá trên một đơn vị khối lượng, theo trọng số lần lượt \pct{60} và \pct{40}.
+
+Rổ \textit{Study} dùng thông tin thanh khoản trên cả giai đoạn khảo sát nên có nguy cơ thiên lệch nhìn trước. Chúng tôi dùng rổ này để kiểm tra độ nhạy với thành phần mẫu. Hai rổ trùng 25 mã và có cùng lịch giao dịch. Vì vậy, bốn tổ hợp rổ và kỳ trong Bảng~\ref{tab:coverage} không phải bốn lần lặp độc lập.
+
+% reports/final/forecast.csv, subset=all và fresh.
+\begin{table}[t]
+\centering
+\caption{Số cặp mã--phiên được chấm và độ phủ tin mới}
+\label{tab:coverage}
+\begin{tabular*}{\columnwidth}{@{\extracolsep{\fill}}lrrrr@{}}
+\toprule
+Rổ và kỳ & Phiên & Hợp lệ & Có tin mới & Tỷ lệ \\
+\midrule
+Preperiod 2025 & 212 & 6.360 & 1.852 & \pct{29,12}\\
+Preperiod 2026 & 233 & 6.983 & 2.077 & \pct{29,74}\\
+Study 2025     & 212 & 6.360 & 1.881 & \pct{29,58}\\
+Study 2026     & 233 & 6.986 & 2.111 & \pct{30,22}\\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+\subsection{Giá, lịch giao dịch và tin tức}
+Dữ liệu nền 2020--2025 dùng giá chủ yếu từ Vietcap, đối chiếu một số dòng bất thường với CafeF và DNSE. Kỳ đánh giá đầu kéo dài từ 03/03 đến 31/12/2025. Kỳ sau sử dụng chuỗi giá DNSE có lịch sử từ tháng 10/2025 để tạo đặc trưng trễ. Trong 243 phiên đầu năm 2026 tính đến 25/12, mười phiên đầu cung cấp lịch sử tin, 233 phiên từ 19/01 được chấm. Trong các phiên thiếu giá, chúng tôi giữ giá đóng cửa gần nhất và đặt khối lượng bằng 0 để duy trì cửa sổ đầu vào. Phép chấm loại bảy cặp thiếu giá ở Preperiod và bốn cặp ở Study năm 2026.
+
+Tin tức lấy từ CafeF. Với dữ liệu lịch sử, ngày đủ điều kiện là ngày muộn nhất trong ngày đăng, ngày giao dịch gắn với tin và ngày sửa nếu có. Chúng tôi chọn phiên đầu tiên từ ngày này, loại tiêu đề trùng theo mã và phiên, đồng thời loại bài có toàn bộ tệp PDF trùng với tài liệu đã thấy của mã đó. Ngày 28/12/2026, chúng tôi thu thập hồi cứu tiêu đề của kỳ thứ hai. Trong số đó, 2.287 tiêu đề ghi thời gian 00 giờ 00. Sau khi bỏ tám dòng trùng và 17 dòng ngoài lịch dự báo, còn 3.840 sự kiện trong 3.865 dòng thu thập cho 35 mã phân biệt.
+
+Theo giờ Việt Nam, tin sau 14 giờ 45 hoặc vào ngày nghỉ được gán sang phiên giao dịch kế tiếp. Tin ở phiên nguồn $s$ được dùng sớm nhất để dự báo phiên $s+1$. Chẳng hạn, nếu thứ Hai và thứ Ba đều giao dịch, một tin đăng tối thứ Sáu được gán cho thứ Hai và đi vào dự báo thứ Ba. Quy tắc này ưu tiên tính nhất quán theo lịch, đồng thời bỏ qua một phần tin đã có trước giờ mở cửa thứ Hai.
+
+\subsection{Biến mục tiêu}
+Với cổ phiếu $i$ trong phiên $t$, ký hiệu $O,H^{\max},L,C$ lần lượt là giá mở cửa, cao nhất, thấp nhất và đóng cửa. Lược chỉ số ở vế phải, biến đại diện Garman--Klass~\cite{gk} được tính bằng
+\begin{equation}
+ v_{it}=\tfrac{1}{2}\ln^2(H^{\max}/L)-(2\ln 2-1)\ln^2(C/O).
+ \label{eq:gk}
+\end{equation}
+Độ biến động cần dự báo là $y_{it}=\sqrt{\max(0,v_{it})}$. Bốn giá của phiên $t$ chỉ dùng để xác định nhãn sau khi phiên kết thúc. Công thức~\eqref{eq:gk} bỏ qua khoảng thay đổi từ giá đóng cửa phiên trước tới giá mở cửa phiên này.
+
+\section{Phương pháp nghiên cứu}
+\subsection{Đặc trưng thị trường}
+Với mỗi cổ phiếu, chúng tôi tính ba biến lịch sử từ $y$ ở~\eqref{eq:gk} gồm giá trị phiên trước và trung bình trượt 5, 22 phiên. Biến thứ tư đo mức bất thường của khối lượng, bằng $\ln(1+V_{i,t-1})$ trừ trung bình 20 phiên của chính đại lượng này, với $V$ là số cổ phiếu giao dịch. Biến cuối là chỉ số sức mạnh tương đối (RSI) 14 phiên tính đến hết $t-1$.
+
+Mạng chú ý đồ thị theo không gian và thời gian (ST-GAT) nhận hai phiên bản của năm biến trên. Chuẩn hóa riêng từng mã cho biết quan sát hiện tại khác lịch sử của mã đó đến đâu. Chuẩn hóa chung toàn rổ giữ lại khác biệt về mức giữa các mã. Chúng tôi ghép hai phiên bản thành vectơ $x$ có mười thành phần. Các tham số chuẩn hóa chỉ được ước lượng trên tập huấn luyện của từng cửa sổ.
+
+\subsection{Đồ thị ngành và đồ thị lan truyền}
+\label{sec:graph}
+\textit{Quan hệ cùng ngành.} Mỗi cổ phiếu là một nút. Chúng tôi nối hai nút có cùng mã ngành ICB cấp 2, kể cả chính nút đang xét, rồi chuẩn hóa từng hàng để được $A^{\mathrm{ICB}}$. Phân ngành ICB chi tiết hơn sáu nhóm dùng để lấy mẫu ở Mục~\ref{sec:data}.
+
+\textit{Quan hệ biến đổi theo thời gian.} Với mỗi phiên $t$, chúng tôi tính chuỗi biến động trung bình của từng nhóm lấy mẫu trong 30 phiên trước đó. Trên sáu chuỗi này, chúng tôi ước lượng mô hình tự hồi quy vectơ bậc một (VAR) có hệ số chặn
+\begin{equation}
+ u_s=c+B u_{s-1}+\varepsilon_s,\qquad
+ \mathrm{Cov}(\varepsilon_s)=\Sigma .
+\end{equation}
+Ở đây $u_s$ là vectơ sáu giá trị trung bình của phiên $s$. Để đo phần phương sai sai số dự báo của nhóm $a$ gắn với cú sốc ở nhóm $b$, chúng tôi dùng phân rã phương sai sai số dự báo tổng quát (FEVD)~\cite{dy,ps}. Đặt $\Phi_h=B^h$ và $\Phi_0=I$. Trước khi chuẩn hóa hàng, phần đóng góp ở chân trời $H$ là
+\begin{equation}
+ \theta_{ab}(H)=
+ \frac{\Sigma_{bb}^{-1}\sum_{h=0}^{H-1}
+       [\Phi_h\Sigma]_{ab}^{\,2}}
+      {\sum_{h=0}^{H-1}
+       [\Phi_h\Sigma\Phi_h^\top]_{aa}} .
+ \label{eq:fevd}
+\end{equation}
+Chúng tôi chia mỗi phần tử cho tổng hàng tương ứng để được $\widetilde{\theta}$. Chân trời $H$ điều khiển số bước phản ứng trong đồ thị. Đích dự báo của ST-GAT vẫn cách thời điểm quan sát một phiên.
+
+Gọi $s(i)$ là nhóm của mã $i$ và $\rho_{ij,t}$ là tương quan giữa hai chuỗi biến động cổ phiếu trên cùng cửa sổ. Với $j\ne i$, cạnh từ $j$ đến $i$ có trọng số ban đầu
+\begin{equation}
+ b_{ij,t}=\widetilde{\theta}_{s(i),s(j)}(H)\max(0,\rho_{ij,t}).
+\end{equation}
+Mỗi hàng giữ tối đa ba cạnh dương lớn nhất ngoài đường chéo. Chúng tôi thêm cạnh tự nối trọng số 1, chuẩn hóa hàng để được $A^{\mathrm{dyn}}_t$ rồi phối hợp hai đồ thị theo
+\begin{equation}
+ A_t(\gamma,H)=\gamma A^{\mathrm{ICB}}+(1-\gamma)A^{\mathrm{dyn}}_t(H).
+ \label{eq:mix}
+\end{equation}
+Khi $\gamma=1$, mọi giá trị $H$ cho cùng một ma trận kề.
+
+\subsection{Từ cảm xúc theo khía cạnh đến xác suất đề cập}
+\label{sec:absa}
+\textit{Bộ đặc trưng ban đầu.} Trong thí nghiệm đồ thị, chúng tôi dùng bốn điểm cảm xúc về kết quả kinh doanh, chính sách vĩ mô, quản trị và diễn biến thị trường hoặc ngành. Ba biến về lượng tin gồm log của một cộng số tin, mức bất thường của số tin và chỉ báo có tin. Độ phân tán của điểm cảm xúc là kênh thứ tám. Một số điểm có thể được kế thừa từ lịch sử hoặc từ ngành khi mã thiếu tin trực tiếp.
+
+\textit{Bộ đặc trưng cho câu hỏi chính.} Chúng tôi xét tám khía cạnh gồm kết quả kinh doanh, sức khỏe tài chính, hoạt động về vốn và quyền cổ đông, quản trị, chính sách vĩ mô, ngành, tâm lý thị trường và triển vọng kinh doanh. Mỗi bài có thể đề cập nhiều khía cạnh. Một ô nhãn tương ứng với một bài và một khía cạnh.
+
+Trong quá trình tạo nhãn, mô hình multilingual-E5-small truy hồi các đoạn liên quan từ tiêu đề, thân bài và tài liệu đính kèm, kể cả văn bản nhận dạng quang học (OCR). Qwen3-4B-Instruct-2507 đề xuất nhãn kèm đoạn dẫn chứng. Với khía cạnh được đề cập, nhãn cảm xúc nhận một trong năm giá trị từ $-2$ đến $+2$. Giá trị 0 biểu thị sắc thái trung tính. Trạng thái \textit{không đề cập} là một nhãn riêng. Các ô chưa chắc chắn hoặc không đủ căn cứ bị loại khỏi hàm mất mát.
+
+Trong 9.195 bài thuộc tập huấn luyện, 6.061 bài có ít nhất một ô đạt yêu cầu. Tổng số ô giữ lại là 31.759 trên 73.560 ô có thể có. Một số kết hợp khía cạnh và sắc thái rất hiếm, chẳng hạn chỉ còn một ô mức $+2$ cho hoạt động về vốn và quyền cổ đông.
+
+Ba cấu hình PhoBERT gồm T học từ tiêu đề có trọng số lớp, U học từ ngữ cảnh với trọng số đồng đều và W học từ ngữ cảnh có trọng số lớp. Chúng tôi khởi tạo từ phiên bản PhoBERT do Wonrax tinh chỉnh cho cảm xúc tiếng Việt, giữ cố định mười lớp đầu rồi huấn luyện hai lớp cuối và các đầu phân loại. Mỗi bài ở U và W có tối đa ba cửa sổ 224 token, lần lượt chứa tiêu đề, tiêu đề kèm nội dung và tiêu đề kèm trích đoạn tài liệu.
+
+Khi suy luận, chúng tôi chỉ cung cấp tiêu đề có tiền tố mã cổ phiếu, tối đa 96 token sau tách từ. Với cấu hình U, nhiệt độ hiệu chỉnh xác suất hiện diện lần lượt là $2{,}5$, $2$ và $2$ cho ba lần khởi tạo. Với $n_{is}>0$ tin về mã $i$ ở phiên nguồn $s$, đặc trưng của khía cạnh $k$ là
+\begin{equation}
+ a_{isk}=\frac{1}{3n_{is}}\sum_{j=1}^{n_{is}}\sum_{r=1}^{3}
+               p^{(r)}_{isjk},\quad k=1,\ldots,8,
+ \label{eq:aspect}
+\end{equation}
+trong đó $p^{(r)}_{isjk}$ là xác suất đã hiệu chỉnh của tiêu đề $j$ ở lần khởi tạo $r$. Vectơ tin gồm $\ln(1+n_{is})$ và tám giá trị $a_{isk}$. Khi $n_{is}=0$, toàn bộ vectơ bằng 0. Các kênh tin được chia cho căn trung bình bình phương trên các ô có tin của tập huấn luyện, giữ nguyên mốc 0.
+
+\subsection{Kết hợp dữ liệu thị trường và tin tức trong ST-GAT}
+Ở mỗi bước thời gian, chúng tôi kết hợp $x$ với vectơ tin $z$ bằng một cổng học được
+\begin{equation}
+ \widetilde{x}=x+\operatorname{sigmoid}(W_g[x;z]+b_g)
+                 \odot\tanh(W_z z).
+ \label{eq:fuse}
+\end{equation}
+Ở đây $[x;z]$ là phép ghép vectơ và $\odot$ là tích theo phần tử. Phép chiếu $W_z$ không có hệ số chặn, nên $z=0$ giữ nguyên $x$ ở bước đó. Tuy vậy, lịch sử các bước trước, thông tin từ mã lân cận và trọng số học riêng vẫn có thể khiến hai mô hình cho dự báo khác nhau.
+
+Mạng hồi tiếp có cổng (GRU)~\cite{gru} xử lý mười phiên của từng mã và trả về trạng thái ẩn 16 chiều. Hai tầng GAT truyền thông tin giữa các mã theo ma trận kề $A$. Với điểm chú ý học được $e_{ij}$, trọng số trước khi áp dụng dropout là
+\begin{equation}
+ \alpha_{ij}=\frac{A_{ij}\exp(e_{ij})}
+                   {\sum_{k=1}^{30}A_{ik}\exp(e_{ik})}.
+\end{equation}
+Đầu ra ghép trạng thái thời gian, biểu diễn đồ thị và ba đặc trưng biến động ở các thang 1, 5 và 22 phiên. Một lớp tuyến tính có hệ số chặn riêng theo mã và hàm softplus cho dự báo dương.
+
+% Hình vẽ vector, đơn vị cm. P2, P3, P4 được huấn luyện riêng.
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[x=1cm,y=1cm,font=\sffamily\footnotesize,
+ box/.style={draw=ink!68,fill=ink!4,rounded corners=2pt,
+   minimum height=0.88cm,align=center,inner sep=2pt},
+ link/.style={->,>=stealth,line width=.75pt,draw=ink},
+ note/.style={align=center,text=ink}]
+\node[box,minimum width=3.83cm] (m) at (1.92,4.64)
+ {\textbf{Dữ liệu thị trường}\\Giá và khối lượng trễ};
+\node[box,draw=sea,fill=sea!6,minimum width=3.83cm] (n) at (6.18,4.64)
+ {\textbf{Tiêu đề theo mã}\\Số tin và 8 xác suất chủ đề};
+\node[box,minimum width=8.1cm] (model) at (4.05,3.28)
+ {\textbf{Ba mô hình ST-GAT huấn luyện riêng}\\GRU 10 phiên $\rightarrow$ hai tầng GAT trên đồ thị ngành};
+\draw[link] (m.south) -- (1.92,3.73);
+\draw[link] (n.south) -- (6.18,3.73);
+\foreach \idx/\pos/\lab in {2/1.25/Chỉ thị trường,3/4.05/Thêm số tin,4/6.85/Số tin và chủ đề}{
+  \node[box,minimum width=2.49cm] (out\idx) at (\pos,1.91)
+    {\textbf{P\idx}\\\lab};
+  \draw[link] (\pos,2.83) -- (out\idx.north);
+}
+\node[box,draw=sea,fill=sea!6,minimum width=8.1cm] (gate) at (4.05,.46)
+ {\textbf{Chọn dự báo theo tin mới của từng mã}\\
+ Có tin mới\enspace P5 = P3,\enspace P6 = P4\qquad Thiếu tin mới\enspace P5 = P6 = P2};
+\foreach \i in {2,3,4}{\draw[link] (out\i.south) -- (out\i.south |- gate.north);}
+\end{tikzpicture}
+\caption{Luồng dự báo trong thực nghiệm chính. Mỗi nhánh tổng hợp thông tin trên toàn rổ trước khi chọn đầu ra cho từng mã.}
+\label{fig:model}
+\end{figure}
+
+\subsection{Chọn dự báo theo tin mới}
+\label{sec:gate}
+Gọi $f_{k,it}$ là dự báo của phương án P$k$ cho mã $i$ ở phiên $t$ (Hình~\ref{fig:model}). Chúng tôi đặt $g_{it}=1$ nếu mã $i$ có ít nhất một tin ở phiên nguồn $t-1$, và $g_{it}=0$ nếu thiếu tin mới. Từ ba dự báo gốc, chúng tôi tính dự báo của P5 và P6 theo công thức
+\begin{equation}
+ f_{k,it}=f_{2,it}+g_{it}(f_{k-2,it}-f_{2,it}),\quad k\in\{5,6\}.
+ \label{eq:gate}
+\end{equation}
+Tin cũ trong chín bước đầu của cửa sổ hoặc tin của mã lân cận có thể ảnh hưởng đến biểu diễn ẩn nhưng không làm thay đổi $g_{it}$. Quy tắc này không có tham số cần huấn luyện.
+
+\section{Thiết kế thực nghiệm}
+\subsection{Phân chia mẫu theo thời gian}
+\label{sec:design}
+Chúng tôi giữ tất cả cổ phiếu cùng ngày trong một tập. Hai thí nghiệm dùng chung kỳ kiểm tra 2025 ở Bảng~\ref{tab:coverage}, nhưng có lịch huấn luyện khác nhau vì đặc trưng văn bản thay đổi.
+
+\textit{Khảo sát đồ thị.} Từ 1.499 phiên của giai đoạn 2020--2025, chúng tôi dành phần đầu để tạo độ trễ và khởi tạo cửa sổ. Tập huấn luyện có 985 phiên từ 20/05/2020 đến 24/04/2024. Sau khi loại 12 cặp mã--phiên ngừng giao dịch do chuyển sàn, mỗi rổ còn 29.538 nhãn huấn luyện. Tập xác thực có 211 phiên tiếp theo đến 28/02/2025.
+
+\textit{Đánh giá nội dung tin.} Để tách dữ liệu dùng chọn PhoBERT khỏi dữ liệu học dự báo, chuỗi tin của thí nghiệm này bắt đầu ngày 25/04/2024, sau khi kết thúc xác thực ngôn ngữ. Ngày mục tiêu đầu tiên có đủ lịch sử là 14/05/2024. Chúng tôi mở rộng dần tập huấn luyện qua ba cửa sổ xác thực vào tháng 9--10/2024, 11--12/2024 và 1--2/2025, lần lượt có 42, 43 và 37 phiên. Lần huấn luyện cuối dùng cả 201 phiên đến hết tháng 2/2025.
+
+\subsection{Mô hình đối chứng}
+Bốn mô hình dùng dữ liệu thị trường làm mốc cho thí nghiệm đồ thị. HAR-RV~\cite{corsi} hồi quy riêng cho mỗi mã với ba biến lịch sử của độ biến động. GARCH(1,1)~\cite{garch} ước lượng phương sai có điều kiện từ lợi suất log giữa hai lần đóng cửa liên tiếp, do đó bao hàm biến động qua đêm. XGBoost~\cite{xgb} học trên năm đặc trưng thị trường với 150 cây độ sâu tối đa 3. GRU dùng chuỗi mười phiên với trạng thái ẩn 16 chiều. Hai mô hình sau học chung trên 30 mã trong mỗi rổ.
+
+\subsection{Chọn đồ thị bằng xác thực cuốn chiếu}
+Chúng tôi dùng xác thực cuốn chiếu (\textit{walk-forward}) để chọn $(H,\gamma)$ cho ST-GAT với bộ tin ban đầu. Lưới gồm $H\in\{1,3,5,10\}$ và $\gamma$ từ 0 đến 1, bước $0{,}25$. Theo~\eqref{eq:mix}, chỉ cần chấm ICB thuần một lần. Mỗi rổ có 17 cấu hình, ba lượt cuốn chiếu và ba hạt giống 42, 123, 2026, tương ứng 153 lần huấn luyện.
+
+% data/{preperiod/,}processed/graph_walk_forward.csv
+\begin{table}[t]
+\centering
+\caption{Lịch cuốn chiếu để chọn đồ thị. Cột đầu là ngày kết thúc huấn luyện. Mỗi lượt dành 70 phiên để chọn số vòng.}
+\label{tab:folds}
+\begin{tabular*}{\columnwidth}{@{\extracolsep{\fill}}lllr@{}}
+\toprule
+Học đến & Chọn số vòng & Chấm cấu hình & Phiên\\
+\midrule
+09/01/24 & 10/01--24/04/24 & 25/04--06/08/24 & 71\\
+25/04/24 & 26/04--06/08/24 & 07/08--14/11/24 & 70\\
+06/08/24 & 07/08--14/11/24 & 15/11/24--28/02/25 & 70\\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+Mỗi lượt ở Bảng~\ref{tab:folds} bắt đầu với mô hình và tham số chuẩn hóa mới. Khi chấm, chúng tôi giữ cố định trọng số mạng, cập nhật đặc trưng và đồ thị đến hết phiên trước. Chúng tôi xếp hạng theo QLIKE trung bình của chín lần chạy với trọng số bằng nhau, ưu tiên RMSE thấp hơn nếu hòa.
+
+Trên đồ thị đã chọn, chúng tôi huấn luyện lại hai mô hình có và không có tin với hạt giống 42, chọn số vòng trên cả tập xác thực. Thí nghiệm loại bỏ từng thành phần (\textit{ablation study}) xét chín biến thể với cả ba hạt giống. Chúng tôi thay đổi cạnh hoặc kênh tin, giữ nguyên $H$ đã chọn, khởi tạo nhánh giá và thứ tự lô trong từng cặp.
+
+\subsection{Chọn biểu diễn văn bản và huấn luyện ST-GAT}
+Với ba hạt giống như ở thí nghiệm đồ thị, chúng tôi chọn cấu hình PhoBERT, số vòng và ngưỡng trên 121 tiêu đề xác thực. Macro-F1 là trung bình F1 của các mức cảm xúc có trong tập tham chiếu. Lớp không đề cập bị loại khỏi trung bình, song nhận diện thừa hoặc bỏ sót vẫn tạo lỗi.
+
+Để so sánh sáu cách mã hóa đầu vào, chúng tôi cố định $A=A^{\mathrm{ICB}}$ cho mọi mô hình. Ba cách đầu ứng với P2, P3 và P4 trong Hình~\ref{fig:model}, trong đó P4 dùng xác suất khía cạnh của U. Cấu hình C dùng điểm cảm xúc từ phiên bản PhoBERT cũ. U-S và W-S bổ sung chiều và cường độ cảm xúc cho hai khía cạnh là kết quả kinh doanh và triển vọng. Mọi phương án có tin đều nhận số tin.
+
+Chúng tôi dùng Adam với tốc độ học $0{,}003$, hệ số suy giảm trọng số $10^{-4}$, dropout $0{,}2$ và lô 32 ngày. Thí nghiệm đồ thị chạy tối đa 60 vòng, dừng sau mười vòng không cải thiện. Thí nghiệm văn bản dùng 40 vòng xác thực với năm hạt giống 42, 123, 2026, 2027 và 3407. Trong mỗi rổ, chúng tôi dùng chung số vòng cho mọi nhánh theo QLIKE xác thực của P2. Các trọng số sau khi huấn luyện lại được giữ nguyên sang kỳ 2026.
+
+\subsection{Hàm mất mát và suy luận thống kê}
+Đặt $\epsilon=10^{-6}$ là sàn biến động. Với dự báo $f$ và nhãn $y$, định nghĩa tổn thất từng cặp mã--phiên
+\begin{equation}
+ q(y,f)=r-\ln r-1,\qquad
+ r=\left(\frac{\max(y,\epsilon)}{\max(f,\epsilon)}\right)^2 .
+ \label{eq:qlike}
+\end{equation}
+QLIKE là trung bình của $q$. Khi $y$ và $f$ đều vượt sàn, cùng một tỷ số $y/f$ cho cùng tổn thất dù mức biến động của hai cổ phiếu khác nhau. Tổn thất khi dự báo bằng một nửa mức quan sát lớn hơn khi dự báo gấp đôi mức đó.
+
+Hàm mất mát của ST-GAT cộng $0{,}04$ lần QLIKE vào sai số bình phương trung bình sau khi chia biến động cho trung bình nhãn huấn luyện. Sai số tuyệt đối trung bình (MAE) và căn sai số bình phương trung bình (RMSE) dùng thang biến động gốc. Cả ba chỉ tiêu càng thấp càng tốt.
+
+Khi so sánh các thành phần, chúng tôi lấy trung bình điểm từng lần chạy. Khi đánh giá tổ hợp P2--P6, chúng tôi lấy trung bình năm dự báo trước khi chấm. Hai cách gộp có thể cho kết quả khác nhau vì~\eqref{eq:qlike} phi tuyến.
+
+Đặt $I_t$ là tập mã có giá hợp lệ ở phiên $t$. Bảng mô tả cho mỗi cặp mã--phiên trọng số bằng nhau. Để kiểm định hai phương án $a,b$, chúng tôi tính chênh lệch theo ngày
+\begin{equation}
+ d_t=\frac{1}{|I_t|}\sum_{i\in I_t}
+       \big[q(y_{it},f_{a,it})-q(y_{it},f_{b,it})\big].
+ \label{eq:day}
+\end{equation}
+Trung bình của $d_t$ và hiệu hai điểm trong bảng có thể lệch nhẹ khi số mã hợp lệ thay đổi theo ngày.
+
+Mỗi thí nghiệm có một nhóm giả thuyết riêng. Với chín biến thể đồ thị và tin, chúng tôi dùng kiểm định Diebold--Mariano hai phía~\cite{dm} trên chênh lệch ngày đã bình quân theo hạt giống. Phương sai dài hạn dùng trọng số Bartlett, độ trễ 5. Khoảng tin cậy lấy từ 10.000 mẫu bootstrap theo khối tròn mười phiên~\cite{bootstrap}. Hiệu chỉnh Holm~\cite{holm} áp dụng cho 22 cặp trên hai rổ.
+
+Với các biểu diễn văn bản, chúng tôi dùng 5.000 mẫu bootstrap ghép cặp theo khối mười phiên và hiệu chỉnh chín phép thử định trước. Trong đánh giá cuối, mỗi kỳ và mỗi độ dài khối có 66 phép thử gồm 8 so sánh QLIKE, 28 so sánh lợi suất, 28 so sánh biến động và 2 kiểm định không thua kém một phía. Mỗi khối giữ nguyên các mã và mô hình của từng ngày. Chúng tôi kiểm tra thêm khối 5 và 20 phiên. Các khoảng \pct{95} là khoảng phân vị riêng từng cặp, còn $\ph$ ký hiệu giá trị $p$ sau hiệu chỉnh.
+
+\section{Kết quả thực nghiệm}
+\subsection{Mốc so sánh từ dữ liệu thị trường}
+% reports/{preperiod/,}baseline_metrics.csv
+\begin{table}[t]
+\centering
+\caption{QLIKE của các mô hình cơ sở theo lịch huấn luyện dài}
+\label{tab:base}
+\begin{tabular*}{\columnwidth}{@{\extracolsep{\fill}}lrrrr@{}}
+\toprule
+ & \multicolumn{2}{c}{Preperiod} & \multicolumn{2}{c}{Study}\\
+\cmidrule(lr){2-3}\cmidrule(l){4-5}
+Mô hình & Xác thực & Kiểm tra & Xác thực & Kiểm tra\\
+\midrule
+HAR-RV & \textbf{0,434779} & 0,599630 & \textbf{0,415613} & \textbf{0,563058}\\
+GARCH(1,1) & 0,564256 & 0,605030 & 0,565646 & 0,577855\\
+XGBoost & 0,438057 & \textbf{0,596747} & 0,418278 & 0,563133\\
+GRU & 0,551558 & 0,684835 & 0,524721 & 0,654265\\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+HAR-RV đứng đầu trên tập xác thực của cả hai rổ (Bảng~\ref{tab:base}). Khi kiểm tra năm 2025, XGBoost vượt HAR-RV ở Preperiod và chỉ kém dưới $0{,}0001$ QLIKE ở Study. GRU có sai số cao nhất trên cả hai rổ.
+
+\subsection{Kết quả chọn đồ thị}
+Trên Preperiod, cấu hình $(H,\gamma)=(1,0{,}25)$ đứng đầu với QLIKE cuốn chiếu $0{,}421776$. Trên Study, cấu hình $(1,0{,}75)$ đứng đầu với QLIKE $0{,}403858$. Khoảng cách với cấu hình kế tiếp ở cả hai rổ đều dưới $0{,}00011$ (Hình~\ref{fig:grid}). Khi đối chiếu riêng từng lượt, cấu hình được chọn có QLIKE thấp hơn ICB thuần ở hai trong ba lượt trên mỗi rổ.
+
+% 10^6 x (điểm của cấu hình - điểm thấp nhất trong cùng rổ).
+% Nguồn: graph_grid_search.csv ở data/processed và data/preperiod/processed.
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[x=.81cm,y=.51cm,font=\sffamily\footnotesize]
+\foreach \x/\lab in {0/Preperiod,5/Study}{
+  \node[text=ink,font=\sffamily\bfseries\footnotesize] at (\x+1.5,5.25) {\lab};
+  \foreach \j/\h in {0/1,1/3,2/5,3/10}
+    \node[text=ink] at (\x+\j,4.47) {\h};
+}
+\node[text=ink] at (-1.2,4.47) {$\gamma \backslash H$};
+\foreach \r/\g in {4/0,3/{0,25},2/{0,50},1/{0,75},0/1}
+  \node[text=ink] at (-1.2,\r-.35) {\g};
+\foreach \x/\y/\v in {
+  0/4/349,1/4/473,2/4/763,3/4/680,
+  0/3/0,1/3/107,2/3/175,3/3/220,
+  0/2/91,1/2/169,2/2/197,3/2/227,
+  0/1/60,1/1/67,2/1/61,3/1/119,
+  5/4/240,6/4/460,7/4/464,8/4/489,
+  5/3/125,6/3/257,7/3/231,8/3/230,
+  5/2/361,6/2/417,7/2/406,8/2/393,
+  5/1/0,6/1/103,7/1/552,8/1/664}{
+  \ifnum\v=0
+    \fill[sea] (\x-.48,\y-.8) rectangle (\x+.48,\y+.1);
+    \node[white,font=\sffamily\bfseries\footnotesize] at (\x,\y-.35) {0};
+  \else
+    \pgfmathtruncatemacro{\shadevalue}{6+0.047*\v}
+    \fill[rust!\shadevalue] (\x-.48,\y-.8) rectangle (\x+.48,\y+.1);
+    \node at (\x,\y-.35) {\v};
+  \fi
+}
+\foreach \x/\v in {0/{1.226},5/208}{
+  \fill[ink!8] (\x-.48,-.8) rectangle (\x+3.48,.1);
+  \node[text=ink] at (\x+1.5,-.35) {ICB thuần\enspace \v};
+}
+\end{tikzpicture}
+\caption{Phần QLIKE tăng thêm so với cấu hình tốt nhất của từng rổ, đơn vị $10^{-6}$. Cột biểu diễn $H$, hàng biểu diễn $\gamma$. Ô xanh có điểm thấp nhất. Hàng cuối gộp các cấu hình có cùng đồ thị ICB.}
+\label{fig:grid}
+\end{figure}
+
+Chúng tôi kiểm tra tác dụng của bộ tin ban đầu trên đồ thị đã chọn. Với một lần khởi tạo, QLIKE kiểm tra trên Preperiod thay đổi từ $0{,}562375$ khi chỉ dùng thị trường và đồ thị xuống $0{,}562169$ khi thêm tin. Trên Study, điểm tăng từ $0{,}532794$ lên $0{,}532904$. Hai thay đổi nhỏ và trái dấu này là lý do cần xem xét riêng từng thành phần qua nhiều lần khởi tạo.
+
+\subsection{Đóng góp của các cạnh và các kênh tin}
+% reports/ablation/summary.csv và comparisons.csv
+\begin{table}[t]
+\centering
+\caption{QLIKE kiểm tra của chín biến thể, trung bình ba lần chạy. Dấu * chỉ biến thể cộng trực tiếp tín hiệu tin.}
+\label{tab:ablate}
+\begin{tabular*}{\columnwidth}{@{\extracolsep{\fill}}llrr@{}}
+\toprule
+Quan hệ giữa các mã & Kênh tin & Preperiod & Study\\
+\midrule
+Chỉ tự nối & Không & 0,570585 & 0,539863\\
+Chỉ tự nối & Đủ tám kênh & 0,570410 & 0,538809\\
+\midrule
+ICB & Không & 0,566808 & \textbf{0,534358}\\
+ICB & Lượng tin & 0,566591 & 0,538328\\
+ICB & Cảm xúc & 0,566933 & 0,534536\\
+ICB & Đủ tám kênh & 0,566757 & 0,538464\\
+ICB & Đủ tám kênh* & 0,566730 & 0,538392\\
+\midrule
+Động & Đủ tám kênh & \textbf{0,564342} & 0,541000\\
+Trộn đều & Đủ tám kênh & 0,565594 & 0,534731\\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+Trên tập xác thực, mô hình chỉ dùng ICB và dữ liệu thị trường đứng đầu ở Preperiod, còn mô hình trộn đều hai đồ thị và dùng đủ tám kênh tin đứng đầu ở Study. Cả hai đều mất vị trí này trên tập kiểm tra (Bảng~\ref{tab:ablate}).
+
+\textit{Vai trò của các cạnh.} Khi chỉ giữ cạnh tự nối, mỗi mã chỉ nhận thông tin của chính nó. Chuyển từ tự nối sang ICB trong điều kiện không dùng tin làm giảm QLIKE ở cả hai rổ. Sau hiệu chỉnh, cả hai chênh lệch đều chưa đạt ngưỡng \pct{5}.
+
+Khi giữ đủ tám kênh tin, thay ICB bằng đồ thị động trên Preperiod cho chênh lệch $-0{,}002415$, khoảng \pct{95} từ $-0{,}007908$ đến $+0{,}001525$. Trên Study, trộn đều hai đồ thị giúp giảm $0{,}003733$ so với ICB ($\ph=0{,}0381$). Giá trị $p$ này chỉ kiểm định mức trộn cố định $\gamma=0{,}5$.
+
+\textit{Vai trò của tin.} Với ICB trên Study, đưa đủ tám kênh vào mô hình làm tăng QLIKE so với bỏ toàn bộ tin ($\ph=0{,}0154$) và so với chỉ giữ bốn điểm cảm xúc ($\ph=0{,}0155$). Dùng riêng lượng tin cũng kém hơn bỏ tin ($\ph=0{,}0157$). Cùng với phép so sánh đồ thị trộn đều, đây là bốn trong 22 phép thử đạt ngưỡng \pct{5}. Không cặp nào ở Preperiod đạt ngưỡng này. Việc bỏ cổng học được ở~\eqref{eq:fuse} không tạo ra khác biệt rõ rệt trên cả hai rổ.
+
+\subsection{Đánh giá PhoBERT và lựa chọn tín hiệu tiêu đề}
+\textit{Phân loại văn bản.} U đạt Macro-F1 cao nhất trên tập xác thực tiêu đề nên được chọn cho bước dự báo. Trên hai tập có nhãn do Qwen tạo, W lại có điểm cao hơn U (Bảng~\ref{tab:nlp}). Các hàng này phản ánh mức đồng thuận với mô hình gán nhãn. Do thành phần mẫu và nguồn nhãn thay đổi, chúng tôi chỉ so sánh các cấu hình trong cùng một hàng.
+
+\begin{table}[t]
+\centering
+\caption{Macro-F1 trung bình qua ba lần khởi tạo, thang 100}
+\label{tab:nlp}
+\begin{tabular*}{\columnwidth}{@{\extracolsep{\fill}}lrrrr@{}}
+\toprule
+Tập tham chiếu & Số bài & T & U & W\\
+\midrule
+Xác thực tiêu đề & 121 & 31,20 & \textbf{35,26} & 32,76\\
+Kiểm tra tiêu đề & 121 & 26,52 & \textbf{29,73} & 25,44\\
+Tự nhiên, nhãn Qwen & 400 & 17,10 & 22,02 & \textbf{25,41}\\
+Thử thách, nhãn Qwen & 200 & 23,94 & 32,77 & \textbf{34,27}\\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+\textit{Dự báo từ các đặc trưng đã trích.} Trong sáu cấu hình dùng ICB, P2 đạt QLIKE xác thực thấp nhất ở cả hai rổ. Số vòng huấn luyện chung được chọn là 16 cho Preperiod và 25 cho Study. Khi thêm hướng và cường độ vào xác suất đề cập, QLIKE kiểm tra trung bình của năm lần chạy tăng $0{,}001228$ trên Preperiod và $0{,}000614$ trên Study. Dù vậy, không cặp nào trong chín phép thử về biểu diễn văn bản đạt ngưỡng \pct{5} sau Holm.
+
+\textit{Căn cứ để chọn nhánh theo tin mới.} Khi phân tích sai số kiểm tra năm 2025 trên Preperiod, chúng tôi thấy P4 giảm QLIKE so với P2 ở nhóm có tin mới ($-0{,}025362$), nhưng tăng ở nhóm chỉ có tin cũ ($+0{,}005578$) và nhóm không có tin trong mười phiên ($+0{,}006587$). Study cũng có ba chênh lệch cùng chiều tương ứng. Kết quả thăm dò này dẫn đến quy tắc ở~\eqref{eq:gate}. Chúng tôi cố định quy tắc trước khi chấm năm 2026.
+
+\subsection{Dự báo tổ hợp trên hai kỳ đánh giá}
+\label{sec:main}
+
+
+% reports/final/forecast.csv và tests.csv (block=10).
+\begin{table*}[t]
+\centering
+\caption{QLIKE của năm phương án dùng ICB. Hai cột cuối so sánh P6 với P5 trên cùng rổ và kỳ, khối kiểm định 10 phiên.}
+\label{tab:forecast}
+\begin{tabular*}{\textwidth}{@{\extracolsep{\fill}}llrrrrrrr@{}}
+\toprule
+Rổ & Kỳ & P2 & P3 & P4 & P5 & P6 & Mức giảm tương đối & $\ph$\\
+\midrule
+Preperiod & 2025 & 0,691305 & 0,690086 & 0,687667 & 0,688898 & \textbf{0,683877} & \pct{0,729} & 0,3921\\
+Preperiod & 2026 & 0,608913 & 0,607563 & 0,607048 & 0,606771 & \textbf{0,603863} & \pct{0,479} & \textbf{0,0132}\\
+Study & 2025 & 0,665203 & 0,664682 & 0,662368 & 0,663872 & \textbf{0,661644} & \pct{0,336} & 1,0000\\
+Study & 2026 & 0,549150 & 0,548761 & 0,548453 & 0,548161 & \textbf{0,547166} & \pct{0,181} & 1,0000\\
+\bottomrule
+\end{tabular*}
+\end{table*}
+
+\textit{Số tin kết hợp chuyển nhánh.} P5 có QLIKE thấp hơn P2 ở cả bốn tổ hợp rổ và kỳ (Bảng~\ref{tab:forecast}). Trên cả hai rổ, giá trị $\ph$ là $0{,}0240$ năm 2025 và $0{,}0132$ năm 2026.
+
+\textit{Nội dung khi luôn dùng nhánh tin.} P4 có QLIKE thấp hơn P3 trong cả bốn tổ hợp, song không tổ hợp nào đạt ngưỡng \pct{5} sau hiệu chỉnh. Chênh lệch trên hai rổ năm 2026 đều nhỏ hơn $0{,}0006$.
+
+\textit{Nội dung khi có tin mới.} Mức giảm tương đối trong Bảng~\ref{tab:forecast} là $100(1-\Q_6/\Q_5)$ phần trăm. Trên Preperiod 2026, chênh lệch P6 trừ P5 theo ngày là $-0{,}002905$, khoảng \pct{95} từ $-0{,}004259$ đến $-0{,}001619$. Kết quả vẫn có ý nghĩa ở mức \pct{5} sau Holm với cả ba độ dài khối. Nếu dùng P2 làm đối chứng, mức giảm lên tới \pct{0,829}, nhưng phép so sánh này bao gồm cả số tin và quy tắc chọn nhánh.
+
+% Đơn vị là 10^{-3} QLIKE, không dùng điểm trung bình theo ô để vẽ.
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[x=.54cm,y=.55cm,font=\sffamily\footnotesize]
+\foreach \x in {-8,-6,-4,-2,0}{
+  \draw[grid,line width=.35pt] (\x,.5) -- (\x,4.55);
+  \node[below] at (\x,.5) {$\x$};
+}
+\draw[ink,line width=.7pt] (0,.5) -- (0,4.55);
+\foreach \y/\lab/\lo/\val/\hi/\col in {
+  4/Preperiod 2025/-8.721/-5.021/-2.155/ink,
+  3/Preperiod 2026/-4.259/-2.905/-1.619/sea,
+  2/Study 2025/-4.405/-2.227/-.330/ink,
+  1/Study 2026/-2.307/-.995/.288/ink}{
+  \node[anchor=east,text=\col] at (-9.04,\y) {\lab};
+  \draw[\col,line width=1pt] (\lo,\y) -- (\hi,\y);
+  \draw[\col,thin] (\lo,\y-.15) -- (\lo,\y+.15)
+                   (\hi,\y-.15) -- (\hi,\y+.15);
+  \fill[\col] (\val,\y) circle (2.2pt);
+}
+\node[below,align=center] at (-4.2,-.09) {Chênh lệch QLIKE theo ngày ($\times 10^{-3}$)};
+\end{tikzpicture}
+\caption{Chênh lệch P6 trừ P5 và khoảng bootstrap \pct{95} riêng từng cặp. Giá trị âm nghiêng về P6. Đường thẳng đứng đánh dấu trường hợp hai phương án có cùng tổn thất trung bình.}
+\label{fig:ci}
+\end{figure}
+
+Trên Preperiod, mức giảm ước lượng năm 2025 lớn hơn năm 2026, song khoảng tin cậy cũng rộng hơn (Hình~\ref{fig:ci}). Giá trị $p$ thô năm 2025 là $0{,}0074$. Khoảng tin cậy riêng của cặp này không chứa 0, song phép thử không còn đạt ngưỡng sau khi hiệu chỉnh cho cả nhóm.
+
+\textit{Phân rã theo trạng thái tin.} Gọi $w$ là tỷ lệ cặp mã--phiên có tin mới, $D_1$ và $D_0$ là chênh lệch QLIKE của P4 trừ P3 ở nhóm có và không có tin mới. Theo~\eqref{eq:gate},
+\begin{align}
+ \Q_6-\Q_5 &= wD_1, \label{eq:active}\\
+ \Q_4-\Q_3 &= wD_1+(1-w)D_0. \label{eq:always}
+\end{align}
+
+
+Trên Preperiod 2026, QLIKE của nhóm có tin mới giảm từ $0{,}702684$ xuống $0{,}692908$ (\pct{1,391}). Nếu luôn dùng nhánh tin, phần sai số tăng ở nhóm thiếu tin mới làm mất \pct{82,3} lợi ích sau khi tính trọng số (Bảng~\ref{tab:parts}). Riêng ở Study 2025, cả hai nhóm cùng góp phần giảm sai số.
+
+% Tính từ QLIKE các nhóm fresh/quiet, nhân trọng số quan sát trên toàn rổ.
+\begin{table}[t]
+\centering
+\caption{Phân rã chênh lệch P4 trừ P3, đơn vị $10^{-3}$ QLIKE}
+\label{tab:parts}
+\begin{tabular*}{\columnwidth}{@{\extracolsep{\fill}}lrrr@{}}
+\toprule
+Rổ và kỳ & $wD_1$ & $(1-w)D_0$ & Tổng \\
+\midrule
+Preperiod 2025 & $-5{,}021$ & $+2{,}602$ & $-2{,}419$\\
+Preperiod 2026 & $-2{,}908$ & $+2{,}393$ & $-0{,}515$\\
+Study 2025 & $-2{,}227$ & $-0{,}087$ & $-2{,}314$\\
+Study 2026 & $-0{,}995$ & $+0{,}687$ & $-0{,}308$\\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+\subsection{Độ nhạy và đối chứng bổ sung}
+\label{sec:sensitivity}
+\textit{Theo thời gian và theo mã.} Năm 2026, P6 vượt P5 về QLIKE ở 130/233 phiên và 23/30 mã của Preperiod, so với 117/233 phiên và 16/30 mã của Study. Trên Preperiod, chênh lệch vẫn âm khi lần lượt loại từng mã. Hai rổ khác nhau rõ nhất vào tháng 7, khi QLIKE giảm ở Preperiod và tăng ở Study (Hình~\ref{fig:months}).
+
+% reports/event_gated/results/months.csv. Chênh lệch theo cặp mã--phiên.
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[x=.635cm,y=.315cm,font=\sffamily\footnotesize]
+\foreach \j in {-6,-4,-2,0,2}{
+ \draw[grid,line width=.4pt] (.48,\j) -- (12.52,\j);
+ \node[left] at (.48,\j) {$\j$};
+}
+\draw[ink,thin] (.48,0) -- (12.52,0);
+\foreach \m/\a/\b in {1/-2.906/.691,2/-5.364/-5.366,3/-6.161/-2.519,
+ 4/-.132/-.836,5/-1.022/1.442,6/-.278/-.559,7/-5.680/1.320,
+ 8/-2.790/-4.537,9/-.262/1.429,10/-1.953/.991,11/-5.961/-3.482,12/-2.592/-1.211}{
+ \fill[sea] (\m-.35,0) rectangle (\m-.03,\a);
+ \fill[rust] (\m+.03,0) rectangle (\m+.35,\b);
+ \node[below] at (\m,-6.35) {\m};
+}
+\fill[sea] (3.1,3.25) rectangle (3.45,3.95);
+\node[anchor=west] at (3.5,3.6) {Preperiod};
+\fill[rust] (7.6,3.25) rectangle (7.95,3.95);
+\node[anchor=west] at (8,3.6) {Study};
+\end{tikzpicture}
+\caption{QLIKE của P6 trừ P5 theo tháng, đơn vị $10^{-3}$, năm 2026. Cột trái của mỗi tháng ứng với Preperiod. Các cột dưới 0 biểu thị sai số giảm. Tháng 1 và 12 chỉ gồm các phiên trong kỳ đánh giá.}
+\label{fig:months}
+\end{figure}
+
+% Chênh lệch được tính trên các số chưa làm tròn trong reports/final/forecast.csv.
+\begin{table}[t]
+\centering
+\caption{Chênh lệch sai số của P6 so với hai đối chứng, đơn vị $10^{-6}$ biến động. Số âm nghiêng về P6.}
+\label{tab:metrics}
+\begin{tabular*}{\columnwidth}{@{\extracolsep{\fill}}lrrrr@{}}
+\toprule
+&\multicolumn{2}{c}{P6 trừ P5}&\multicolumn{2}{c}{P6 trừ P2}\\
+\cmidrule(lr){2-3}\cmidrule(l){4-5}
+Rổ và kỳ & RMSE & MAE & RMSE & MAE\\
+\midrule
+Preperiod 2025 & $-15{,}23$ & $-2{,}14$ & $-22{,}14$ & $-3{,}20$\\
+Preperiod 2026 & $-5{,}76$ & $+7{,}38$ & $-10{,}82$ & $+9{,}32$\\
+Study 2025 & $-8{,}87$ & $-5{,}73$ & $-12{,}81$ & $-6{,}48$\\
+Study 2026 & $-1{,}45$ & $+3{,}35$ & $-3{,}92$ & $+4{,}40$\\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+\textit{Theo hàm mất mát.} Cả hai rổ đều có RMSE giảm và MAE tăng khi chuyển từ P5 sang P6 năm 2026 (Bảng~\ref{tab:metrics}). Trên Preperiod, 699 cặp thuộc nhóm \pct{10} có biến động quan sát lớn nhất đóng góp khoảng \pct{82,8} mức giảm QLIKE ròng. Trong nhóm này, cả RMSE và MAE đều giảm. Trên 6.284 cặp còn lại, MAE tăng khoảng $0{,}0000152$. Chỉ sau khi kết thúc phiên mới có thể xác định cặp nào thuộc nhóm biến động lớn.
+
+\textit{Theo chất lượng dấu thời gian.} Khi chỉ xét 985 cặp Preperiod năm 2026 có ít nhất một tin ghi giờ khác nửa đêm, P6 giảm QLIKE so với P5 ở mức \pct{1,842}. Trên 1.092 cặp chỉ có tin ghi giờ nửa đêm, mức giảm là \pct{0,949}. Thành phần sự kiện của hai nhóm có thể khác nhau.
+
+\textit{Đối chứng không đọc tiêu đề mới.} Trong phân tích hậu nghiệm, chúng tôi tính hệ số riêng cho mỗi rổ bằng trung bình $f_4/f_2$ trên các cặp có tin năm 2025. Sang năm 2026, chúng tôi nhân dự báo P2 với hệ số này khi có tin mới và giữ nguyên P2 khi thiếu tin.
+
+Đối chứng đạt QLIKE $0{,}603309$ ở Preperiod và $0{,}546290$ ở Study, đều thấp hơn P6. Hai khoảng \pct{95} cho hiệu P6 trừ đối chứng đều chứa 0, lần lượt là $\ci{-0{,}000471}{0{,}001567}$ và $\ci{-0{,}000409}{0{,}002215}$.
+
+\section{Đánh giá mô phỏng sau phí}
+\subsection{Thiết kế đối chứng}
+Để trả lời câu hỏi thứ hai, chúng tôi đối chiếu các mô phỏng sau phí trên cùng rổ và kỳ. Mỗi kỳ khởi tạo độc lập với 100 triệu đồng. Kịch bản chính giả định khớp ở giá mở cửa, cho phép phần lẻ, thanh toán ngay, tiền mặt không sinh lãi và phí \pct{0,10} mỗi chiều kể cả lần đầu. Giá trị cuối kỳ được ghi theo giá đóng cửa và chưa trừ phí thanh lý. Lợi suất tính cho cả kỳ, còn biến động là độ lệch chuẩn mẫu của lợi suất ngày nhân $\sqrt{252}$.
+
+Các mô phỏng P5 và P6 cùng phân bổ theo nghịch đảo phương sai dự báo. Với FIXED, chúng tôi giữ cố định tỷ lệ vốn dành cho cổ phiếu trong từng kỳ. Với COST, chúng tôi điều chỉnh tỷ lệ này theo mục tiêu biến động \pct{15} năm và giới hạn giao dịch. So sánh P6 với P5 trong từng nhóm giúp tách giá trị của thông tin khỏi thay đổi trong quy tắc phân bổ. Chỉ số VN-Index không trừ phí và có phạm vi khác rổ 30 mã, nên chỉ đóng vai trò tham chiếu.
+
+\begin{table}[t]
+\centering
+\caption{Kết quả mô phỏng trên Preperiod, đơn vị phần trăm}
+\label{tab:sim}
+\begin{tabular*}{\columnwidth}{@{\extracolsep{\fill}}lrrrr@{}}
+\toprule
+ & \multicolumn{2}{c}{Lợi suất kỳ} & \multicolumn{2}{c}{Biến động năm hóa}\\
+\cmidrule(lr){2-3}\cmidrule(l){4-5}
+Phương án & 2025 & 2026 & 2025 & 2026\\
+\midrule
+Mua giữ chia đều & 18,06 & $-31{,}98$ & 27,85 & 20,82\\
+P5\_FIXED & 10,92 & $-28{,}15$ & 15,03 & 17,94\\
+P6\_FIXED & 10,95 & $-28{,}12$ & 15,03 & 17,95\\
+P5\_COST & 3,81 & $-26{,}12$ & 18,94 & 12,09\\
+P6\_COST & 3,87 & $-26{,}16$ & 18,93 & 12,10\\
+\midrule
+VN-Index & 36,54 & $-16{,}97$ & 22,58 & 19,12\\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+\subsection{Lợi suất và mức độ biến động}
+Trên Preperiod 2026, khi cùng tỷ lệ vốn cố định, chênh lệch lợi suất P6 trừ P5 là $+0{,}029$ điểm phần trăm, với khoảng \pct{95} từ $-0{,}111$ đến $+0{,}179$ điểm. Khi hai nhánh tự điều chỉnh tỷ lệ vốn, chênh lệch chuyển thành $-0{,}041$ điểm. Trong năm 2025, chênh lệch tương ứng là $+0{,}024$ và $+0{,}059$ điểm. Không phép nào trong 56 so sánh lợi suất chính đạt ngưỡng \pct{5} sau Holm.
+
+Bảng~\ref{tab:sim} cũng cho thấy ngay cả khi giữ nguyên dự báo P6, thay đổi quy tắc phân bổ có thể tạo ra chênh lệch lớn hơn nhiều. Năm 2026, biến động năm hóa của P6\_COST thấp hơn P6\_FIXED $5{,}847$ điểm phần trăm ($\ph=0{,}0132$). Tỷ lệ tiền mặt bình quân đồng thời tăng từ \pct{12,49} lên \pct{36,38}. Năm 2025, biến động của P6\_COST lại cao hơn $3{,}902$ điểm. Do đó, khó quy mức giảm biến động năm 2026 cho nội dung tiêu đề.
+
+Trong kịch bản lô 100 cổ phiếu với vốn 100 triệu đồng và giả định thanh toán trễ, các nhánh COST dùng P2, P5 và P6 có chuỗi lợi suất ngày trùng khớp ở cả hai rổ trong cả hai kỳ. Việc làm tròn theo lô có thể xóa những khác biệt nhỏ về tỷ trọng mục tiêu.
+
+\section{Thảo luận và giới hạn}
+\subsection{Đồ thị truyền được thông tin gì?}
+Với $H=1$, tổng trong~\eqref{eq:fevd} chỉ chứa $\Phi_0=I$. Khi đó $\theta_{ab}(1)=\Sigma_{ab}^2/(\Sigma_{aa}\Sigma_{bb})$, tức bình phương tương quan phần dư trước khi chuẩn hóa hàng. Đồ thị được chọn vì thế chủ yếu mô tả đồng biến tức thời sau khi đã loại phần dự báo từ quá khứ. Chuẩn hóa và lọc cạnh theo từng hàng có thể làm trọng số hai chiều khác nhau. Chỉ riêng sự bất đối xứng này chưa cho biết ngành nào dẫn dắt ngành nào theo thời gian.
+
+Thí nghiệm với tiêu đề chỉ ước lượng đóng góp của chủ đề khi các mã trao đổi thông tin theo ngành. Để kiểm tra xem lợi ích của chủ đề có thay đổi theo cấu trúc cạnh hay không, cần đánh giá từng cách biểu diễn tin trên từng loại đồ thị, với cùng lịch huấn luyện và cùng dữ liệu.
+
+\subsection{Phạm vi của kết luận về nội dung}
+Hai tiêu đề có thể cùng báo hiệu một sự kiện mới dù nói về các chủ đề khác nhau. Đối chứng dùng hệ số chung ở Mục~\ref{sec:sensitivity} gợi ý rằng một phần lợi thế có thể đến từ thay đổi mức dự báo mỗi khi có sự kiện. Để quy phần còn lại cho khả năng phân biệt chủ đề, có thể hoán vị các vectơ khía cạnh giữa những mã có cùng số tin trong một phiên rồi đo mức suy giảm trên dữ liệu mới. Cách này giữ nguyên số tin và thời điểm xuất hiện của tin.
+
+Cần phân biệt xác suất đề cập, chiều cảm xúc và cường độ. Cấu hình U-S thay hai đặc trưng sau cùng lúc. Nhãn do Qwen đề xuất cũng chưa được chuyên gia thẩm định độc lập. Việc truy hồi đoạn văn để tạo nhãn có thể bỏ sót bằng chứng, nhất là ở tài liệu dài. Với thiết kế hiện có, chúng tôi không tách được đóng góp riêng của PDF, OCR hoặc từng mức cảm xúc.
+
+Sự khác biệt giữa các hàm mất mát cũng ảnh hưởng đến cách diễn giải. Một số ít dự báo quá thấp trong các phiên biến động mạnh có thể chi phối QLIKE. Giảm những sai số này có thể kéo QLIKE xuống ngay cả khi sai lệch tuyệt đối tăng nhẹ trên nhiều quan sát khác. Vì vậy, mức cải thiện trung bình chưa cho biết một mã bất kỳ có được dự báo sát hơn trong phiên thông thường hay không.
+
+\subsection{Giới hạn của so sánh hồi cứu}
+Bảng~\ref{tab:base} và Bảng~\ref{tab:forecast} có cùng ngày kiểm tra năm 2025. Tuy nhiên, HAR-RV và XGBoost học từ chuỗi dài hơn. Cả hai cho QLIKE thấp hơn P6 trên kỳ này ở cả hai rổ. Khác biệt về dữ liệu huấn luyện ngăn việc quy thứ hạng cho kiến trúc. Mặt khác, lịch sử tin trước ngày khóa mô hình ngôn ngữ ở thí nghiệm đồ thị có phần trùng với dữ liệu xây dựng bộ phân tích cảm xúc ban đầu.
+
+Một dấu thời gian trên trang tin không xác nhận phiên bản tiêu đề mà hệ thống thực sự nhận được trước giờ mở cửa. Các nguồn giá cũng có thể điều chỉnh hồi tố. Vì hai kỳ đều đã được quan sát trong quá trình phát triển, kết quả năm 2026 cần được hiểu là phép đánh giá hồi cứu với trọng số cố định. Việc chuyển nguồn giá, sử dụng phân ngành tĩnh và giới hạn mẫu ở các mã thanh khoản cao làm giảm khả năng khái quát sang thị trường rộng hơn.
+
+\subsection{Độ bất định và khả năng kiểm chứng}
+Bootstrap theo phiên đo biến thiên do lấy mẫu thời gian với mô hình đã cố định. Phép thử không phản ánh toàn bộ bất định nếu huấn luyện lại hoặc thay nguồn dữ liệu. Với 5.000 lần lấy mẫu và cách tính $p$ có cộng một vào cả tử và mẫu, giá trị nhỏ nhất có thể báo cáo là $1/5001$. Trong kỳ 2026, 16 phép thử cùng chạm ngưỡng này, nên chúng cùng có $\ph=66/5001\approx0{,}0132$. Cần đọc giá trị này cùng ước lượng chênh lệch và khoảng tin cậy.
+
+Chúng tôi sử dụng các bảng kết quả của VieVolatility tại phiên bản \textsf{1082b23}. Nhật ký cuốn chiếu và bảng xếp hạng trong thư mục \textsf{processed} của mỗi rổ cho phép tính lại Hình~\ref{fig:grid}. Các bảng trong \textsf{reports/ablation} và \textsf{reports/stgat\_final} lưu điểm từng lần chạy. Thư mục \textsf{reports/final} chứa số liệu dự báo, mô phỏng và kiểm định tổng kết. Người đọc có thể kiểm tra các phép gộp và hiệu chỉnh Holm từ các bảng này. Để huấn luyện lại hoặc lặp lại bootstrap từ dự báo từng mã cần thêm các gói dữ liệu riêng.
+
+\section{Kết luận và hướng nghiên cứu}
+Trong nghiên cứu này, kết hợp đếm tin với chuyển nhánh theo sự kiện giúp giảm QLIKE nhất quán hơn việc bổ sung chủ đề. Mức cải thiện khi đọc thêm tiêu đề phụ thuộc vào rổ cổ phiếu, kỳ đánh giá và thước đo sai số. Trong mô phỏng, cách kiểm soát tỷ lệ vốn ảnh hưởng đến kết quả nhiều hơn cách biểu diễn tin. Chúng tôi chưa có đủ bằng chứng để kết luận rằng việc phân biệt chủ đề làm tăng lợi suất sau phí.
+
+Chúng tôi đề xuất khóa trước ba đối chứng gồm đếm tin, điều chỉnh chung khi có tin và phân biệt chủ đề. Trong 126 phiên mới liên tiếp, cần lưu thời điểm nhận tin đầu tiên, phiên bản tiêu đề và dự báo có dấu thời gian trước mở cửa. Việc chấm độc lập một mẫu tiêu đề theo từng khía cạnh sẽ giúp phân biệt lỗi nhận diện nội dung với lỗi dự báo biến động.
+
+% Bắt đầu danh mục ở cột phải của trang cuối.
+\newpage
+% Liên kết nằm trên nhan đề của các công trình.
+\begin{thebibliography}{16}
+
+\bibitem{gk}
+M.~B. Garman and M.~J. Klass, “\sourceurl{https://doi.org/10.1086/296072}{On the estimation of security price volatilities from historical data},” \emph{The Journal of Business}, vol.~53, no.~1, pp.~67--78, 1980.
+
+\bibitem{patton}
+A.~J. Patton, “\sourceurl{https://doi.org/10.1016/j.jeconom.2010.03.034}{Volatility forecast comparison using imperfect volatility proxies},” \emph{Journal of Econometrics}, vol.~160, no.~1, pp.~246--256, 2011.
+
+\bibitem{corsi}
+F.~Corsi, “\sourceurl{https://doi.org/10.1093/jjfinec/nbp001}{A simple approximate long-memory model of realized volatility},” \emph{Journal of Financial Econometrics}, vol.~7, no.~2, pp.~174--196, 2009.
+
+\bibitem{kogan}
+S.~Kogan, D.~Levin, B.~R. Routledge, J.~S. Sagi, and N.~A. Smith, “\sourceurl{https://aclanthology.org/N09-1031/}{Predicting risk from financial reports with regression},” in \emph{Proc. NAACL-HLT}, 2009, pp.~272--280.
+
+\bibitem{hisano}
+R.~Hisano, D.~Sornette, T.~Mizuno, T.~Ohnishi, and T.~Watanabe, “\sourceurl{https://doi.org/10.1371/journal.pone.0064846}{High quality topic extraction from business news explains abnormal financial market volatility},” \emph{PLoS ONE}, vol.~8, no.~6, Art.~no.~e64846, 2013.
+
+\bibitem{absa}
+M.~Pontiki, D.~Galanis, J.~Pavlopoulos, H.~Papageorgiou, I.~Androutsopoulos, and S.~Manandhar, “\sourceurl{https://aclanthology.org/S14-2004/}{SemEval-2014 Task 4: Aspect based sentiment analysis},” in \emph{Proc. 8th Int. Workshop on Semantic Evaluation}, 2014, pp.~27--35.
+
+\bibitem{phobert}
+D.~Q. Nguyen and A.~T. Nguyen, “\sourceurl{https://aclanthology.org/2020.findings-emnlp.92/}{PhoBERT: Pre-trained language models for Vietnamese},” in \emph{Findings of the Association for Computational Linguistics: EMNLP}, 2020, pp.~1037--1042.
+
+\bibitem{dy}
+F.~X. Diebold and K.~Yilmaz, “\sourceurl{https://doi.org/10.1016/j.ijforecast.2011.02.006}{Better to give than to receive: Predictive directional measurement of volatility spillovers},” \emph{International Journal of Forecasting}, vol.~28, no.~1, pp.~57--66, 2012.
+
+\bibitem{gat}
+P.~Veličković, G.~Cucurull, A.~Casanova, A.~Romero, P.~Liò, and Y.~Bengio, “\sourceurl{https://openreview.net/forum?id=rJXMpikCZ}{Graph attention networks},” in \emph{Proc. 6th Int. Conf. Learning Representations}, 2018.
+
+\bibitem{ps}
+H.~H. Pesaran and Y.~Shin, “\sourceurl{https://doi.org/10.1016/S0165-1765(97)00214-0}{Generalized impulse response analysis in linear multivariate models},” \emph{Economics Letters}, vol.~58, no.~1, pp.~17--29, 1998.
+
+\bibitem{gru}
+K.~Cho \emph{et al.}, “\sourceurl{https://aclanthology.org/D14-1179/}{Learning phrase representations using RNN encoder--decoder for statistical machine translation},” in \emph{Proc. EMNLP}, 2014, pp.~1724--1734.
+
+\bibitem{garch}
+T.~Bollerslev, “\sourceurl{https://doi.org/10.1016/0304-4076(86)90063-1}{Generalized autoregressive conditional heteroskedasticity},” \emph{Journal of Econometrics}, vol.~31, no.~3, pp.~307--327, 1986.
+
+\bibitem{xgb}
+T.~Chen and C.~Guestrin, “\sourceurl{https://doi.org/10.1145/2939672.2939785}{XGBoost: A scalable tree boosting system},” in \emph{Proc. 22nd ACM SIGKDD Int. Conf. Knowledge Discovery and Data Mining}, 2016, pp.~785--794.
+
+\bibitem{dm}
+F.~X. Diebold and R.~S. Mariano, “\sourceurl{https://doi.org/10.1080/07350015.1995.10524599}{Comparing predictive accuracy},” \emph{Journal of Business \& Economic Statistics}, vol.~13, no.~3, pp.~253--263, 1995.
+
+\bibitem{bootstrap}
+D.~N. Politis and J.~P. Romano, “\sourceurl{https://mathweb.ucsd.edu/~politis/DPpublication.html}{A circular block-resampling procedure for stationary data},” in \emph{Exploring the Limits of Bootstrap}, R.~LePage and L.~Billard, Eds. New York, NY, USA: Wiley, 1992, pp.~263--270.
+
+\bibitem{holm}
+S.~Holm, “\sourceurl{https://www.jstor.org/stable/4615733}{A simple sequentially rejective multiple test procedure},” \emph{Scandinavian Journal of Statistics}, vol.~6, no.~2, pp.~65--70, 1979.
+\end{thebibliography}
+
+\end{document}

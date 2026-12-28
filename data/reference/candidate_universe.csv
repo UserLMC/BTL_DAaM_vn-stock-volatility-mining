@@ -1,0 +1,48 @@
+ticker,sector,icb_code2,exchange_2019,listed_before_2020,note
+VCB,Ngân hàng,8300,HOSE,true,
+BID,Ngân hàng,8300,HOSE,true,
+CTG,Ngân hàng,8300,HOSE,true,
+TCB,Ngân hàng,8300,HOSE,true,
+MBB,Ngân hàng,8300,HOSE,true,
+VPB,Ngân hàng,8300,HOSE,true,
+ACB,Ngân hàng,8300,HNX,true,Chuyển sàn HNX -> HOSE ngày 09/12/2020 (ngoài VNAllshare 2019)
+STB,Ngân hàng,8300,HOSE,true,
+VHM,Bất động sản,8600,HOSE,true,
+VIC,Bất động sản,8600,HOSE,true,
+NVL,Bất động sản,8600,HOSE,true,
+KDH,Bất động sản,8600,HOSE,true,
+NLG,Bất động sản,8600,HOSE,true,
+PDR,Bất động sản,8600,HOSE,true,
+DIG,Bất động sản,8600,HOSE,true,
+DXG,Bất động sản,8600,HOSE,true,
+SSI,Chứng khoán,8700,HOSE,true,
+VND,Chứng khoán,8700,HOSE,true,Tạm chuyển HOSE -> HNX -> HOSE năm 2021 (xem transfers.csv)
+VCI,Chứng khoán,8700,HOSE,true,
+HCM,Chứng khoán,8700,HOSE,true,
+SHS,Chứng khoán,8700,HNX,true,Niêm yết HNX (ngoài VNAllshare)
+MBS,Chứng khoán,8700,HNX,true,Niêm yết HNX (ngoài VNAllshare)
+FTS,Chứng khoán,8700,HOSE,true,
+VIX,Chứng khoán,8700,HNX,true,Chuyển sàn HNX -> HOSE ngày 08/01/2021 (ngoài VNAllshare 2019)
+HPG,Thép & Vật liệu,1700,HOSE,true,
+HSG,Thép & Vật liệu,1700,HOSE,true,
+NKG,Thép & Vật liệu,1700,HOSE,true,
+HT1,Thép & Vật liệu,2300,HOSE,true,
+BCC,Thép & Vật liệu,2300,HNX,true,Niêm yết HNX (ngoài VNAllshare)
+KSB,Thép & Vật liệu,2300,HOSE,true,
+PLC,Thép & Vật liệu,1300,HNX,true,Niêm yết HNX (ngoài VNAllshare)
+MWG,Bán lẻ,5300,HOSE,true,
+PNJ,Bán lẻ,3700,HOSE,true,ICB 3700 (Hàng cá nhân & Gia dụng) - gom vào nhóm Bán lẻ
+FRT,Bán lẻ,5300,HOSE,true,
+DGW,Bán lẻ,5300,HOSE,true,
+PET,Bán lẻ,5300,HOSE,true,
+HAX,Bán lẻ,3300,HOSE,true,ICB 3300 (Ô tô & phụ tùng) - gom vào nhóm Bán lẻ
+MSN,Bán lẻ,3500,HOSE,true,ICB 3500 (Thực phẩm & Đồ uống) - gom vào nhóm Bán lẻ
+AST,Bán lẻ,5300,HOSE,true,
+FPT,Công nghệ,9500,HOSE,true,
+CMG,Công nghệ,9500,HOSE,true,
+ELC,Công nghệ,9500,HOSE,true,
+CTR,Công nghệ,2300,UPCoM,true,Chuyển sàn UPCoM -> HOSE ngày 23/02/2022 (ngoài VNAllshare 2019; xem transfers.csv)
+ITD,Công nghệ,9500,HOSE,true,
+SGT,Công nghệ,9500,HOSE,true,
+VGI,Công nghệ,6500,UPCoM,true,Đăng ký giao dịch UPCoM (ngoài VNAllshare)
+ICT,Công nghệ,9500,NOT_LISTED,false,Niêm yết HOSE ngày 15/01/2020 (không có dữ liệu 2019)

@@ -1,6 +1,6 @@
 # Production dependencies for VN Stock Risk & Contagion Radar
 # Kế thừa toàn bộ thư viện cốt lõi của nhóm nghiên cứu (không sửa requirements.txt gốc)
--r requirements.txt
+-r ../requirements.txt
 
 fastapi>=0.110
 uvicorn[standard]>=0.29

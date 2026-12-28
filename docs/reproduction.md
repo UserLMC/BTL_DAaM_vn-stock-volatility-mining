@@ -32,7 +32,7 @@ Dùng hai tệp riêng tư cùng lần chạy. Đặt Notebook `VieVolatility-Fi
 ```bash
 python3.11 -m venv .venv
 source .venv/bin/activate
-python -m pip install -r requirements-research.txt
+python -m pip install -r requirements/research.txt
 python reports/final/audit.py ~/Downloads/VieVolatility-Final-Results.zip
 python reports/final/figure.py
 python scripts/verify_research.py

@@ -42,7 +42,7 @@ git clone https://github.com/UserLMC/BTL_DAaM_vn-stock-volatility-mining.git
 cd BTL_DAaM_vn-stock-volatility-mining
 python3.11 -m venv "$HOME/.venvs/vn-stock-radar"
 source "$HOME/.venvs/vn-stock-radar/bin/activate"
-python -m pip install -r requirements-prod.txt
+python -m pip install -r requirements/prod.txt
 python -m uvicorn src.radar.api:app --host 127.0.0.1 --port 8000
 ```
 
@@ -68,7 +68,7 @@ Chế độ `RADAR_SENTIMENT=auto` chọn PhoBERT khi đủ thư viện và tr�
 
 ### Chạy bằng Docker Compose
 
-[Dịch vụ Compose](../docker-compose.yml) gồm FastAPI, MLflow và bộ lập lịch Radar. Bộ lập lịch có thể tải dữ liệu mới. Cấu hình Compose trong repo dùng PhoBERT và khởi tạo từ kho mô hình có sẵn. Cần chuẩn bị data/live/registry, data/absa/backbone và data/absa/cache trước khi dùng cấu hình này. Nếu chỉ cần xem dữ liệu đã lưu, ưu tiên cách chạy Python bên trên.
+[Dịch vụ Compose](../docker-compose.yml) gồm FastAPI, MLflow và bộ lập lịch Radar. Bộ lập lịch có thể tải dữ liệu mới. Sao chép `.env.example` thành `.env` nếu chưa có. Cấu hình mẫu dùng PhoBERT và khởi tạo từ kho mô hình có sẵn. Cần chuẩn bị data/live/registry, data/absa/backbone và data/absa/cache trước khi dùng cấu hình này. Nếu chỉ cần xem dữ liệu đã lưu, ưu tiên cách chạy Python bên trên.
 
 ```bash
 docker compose up --build -d --wait
@@ -177,7 +177,7 @@ Các tác vụ trong **Đồng bộ** cần kết nối tới nguồn dữ liệ
 |---|---|
 | **Chưa có mô hình dự báo** | Kiểm tra `registry/champion/` theo [hướng dẫn chuẩn bị](#mở-dashboard-bằng-python). API trạng thái báo `checkpoint_missing`. API dự báo và `/api/v1/ready` trả HTTP 503. |
 | Thiếu đường HAR-RV, GARCH hoặc XGBoost | Kiểm tra `registry/baselines_predictions.npz`. Sau đồng bộ, các chuỗi đối chứng có thể hết hạn. Radar bỏ qua chuỗi thiếu thay vì tự khớp lại mô hình. |
-| `No module named uvicorn` | Kích hoạt lại môi trường ảo đã tạo, chạy `python -m pip install -r requirements-prod.txt` rồi khởi động bằng `python -m uvicorn` như [hướng dẫn](#mở-dashboard-bằng-python). |
+| `No module named uvicorn` | Kích hoạt lại môi trường ảo đã tạo, chạy `python -m pip install -r requirements/prod.txt` rồi khởi động bằng `python -m uvicorn` như [hướng dẫn](#mở-dashboard-bằng-python). |
 | Không mở được Dashboard | Giữ terminal chạy máy chủ, kiểm tra [API trạng thái](http://127.0.0.1:8000/api/v1/health) và đối chiếu cổng với lệnh khởi động. |
 | Tổng quan hoạt động nhưng ba tab còn lại thiếu biểu đồ | Kiểm tra trình duyệt có tải được Plotly từ `cdn.plot.ly` rồi nhấn **Thử lại**. |
 | Vẫn thấy giao diện cũ | Tải lại bỏ qua bộ nhớ đệm bằng `⌘ + Shift + R` trên macOS hoặc `Ctrl + Shift + R` trên Windows/Linux. |

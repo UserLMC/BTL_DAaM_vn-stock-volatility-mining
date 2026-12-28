@@ -7,7 +7,7 @@ Bản phát lại phiên 31/12/2025 dùng ST-GAT đa phương thức đã huấn
 Giải nén nếu dùng ZIP. Mở Terminal tại thư mục chứa `pipeline.toml`. Dùng môi trường Python 3.11 của dự án. Trên máy mới, tạo và kích hoạt môi trường ảo rồi cài thư viện một lần.
 
 ```sh
-python -m pip install -r requirements-test.txt "uvicorn[standard]>=0.29"
+python -m pip install -r requirements/demo.txt
 ```
 
 Kiểm tra trước khi trình bày và mở [Dashboard](http://127.0.0.1:8000).

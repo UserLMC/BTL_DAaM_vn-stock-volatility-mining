@@ -67,7 +67,7 @@ Kênh thứ tám ngoài bốn điểm và ba biến lượng tin là độ phân
 
 ## Chạy lại
 
-Dùng Python 3.11 và `requirements-test.txt`. Các tensor đầu vào đã được lưu. Để tính lại bảng và vẽ hình từ dự báo đã lưu, chạy tại thư mục gốc.
+Dùng Python 3.11 và `requirements/test.txt`. Các tensor đầu vào đã được lưu. Để tính lại bảng và vẽ hình từ dự báo đã lưu, chạy tại thư mục gốc.
 
 ```bash
 python -m src.evaluation.ablation_stats

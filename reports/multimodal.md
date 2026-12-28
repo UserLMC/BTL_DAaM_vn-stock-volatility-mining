@@ -47,7 +47,7 @@ Ví dụ dự báo sáng thứ Hai 03/03/2025 dùng điểm tin của phiên th�
 
 ## Tái lập và kiểm tra
 
-Dùng Python 3.11 và các thư viện trong requirements-test.txt. Lần chạy này dùng PyTorch 2.15.0 trên CPU. Các lệnh sau dùng tensor đã có và ghi lại checkpoint cùng bảng kết quả từng rổ.
+Dùng Python 3.11 và các thư viện trong requirements/test.txt. Lần chạy này dùng PyTorch 2.15.0 trên CPU. Các lệnh sau dùng tensor đã có và ghi lại checkpoint cùng bảng kết quả từng rổ.
 
 ```bash
 STOCK_COHORT=study python -m src.evaluation.multimodal
@@ -59,14 +59,6 @@ python -m unittest discover -s tests -p test_multimodal.py -v
 - [Checkpoint Preperiod](../data/preperiod/tensors/multimodal_st_gat.pt) và [dự báo Preperiod](preperiod/multimodal_predictions.csv). File dự báo này dùng được với tùy chọn `--custom-preds` của backtest.
 - Kiểm thử nạp lại trọng số và scaler, dự báo lại toàn bộ Test, đối chiếu CSV và mô phỏng phiên cuối như một phiên chưa mở cửa. Thay đổi tin của riêng phiên dự báo tiếp theo phải giữ nguyên các dự báo trước đó.
 
-## Radar
+## Đối chiếu trên giao diện
 
-Radar dùng kho checkpoint riêng. Để kiểm tra độc lập sau khi [cài PhoBERT](absa/README.md), chạy trong thư mục gốc với kho tạm. Lệnh này huấn luyện từ snapshot trong kho riêng.
-
-```bash
-demo_dir="$(mktemp -d)"
-RADAR_LIVE_DIR="$demo_dir" MLFLOW_TRACKING_URI="sqlite:///$demo_dir/mlflow.db" \
-  RADAR_SENTIMENT=phobert python -m src.radar.cli bootstrap
-```
-
-Với kho đang vận hành, xem [cách đăng ký ứng viên](../src/radar/README.md#chấm-cảm-xúc). Kiểm tra `forecaster.active_provider` để biết mô hình phục vụ. Checkpoint giá và đồ thị cũ vẫn dùng được. Nếu thiếu đầu vào PhoBERT cho checkpoint đa phương thức, Radar báo lỗi để tránh dự báo với dữ liệu sai.
+Xem [hướng dẫn phát lại](../data/preperiod/release/README.md) để so sánh kết quả Preperiod với dự báo của checkpoint đã lưu.

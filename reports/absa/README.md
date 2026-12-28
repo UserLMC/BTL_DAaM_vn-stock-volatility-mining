@@ -59,7 +59,7 @@ Các tensor dùng một checkpoint chung. Phần lịch sử trước 25/04/2024
 Từ thư mục gốc, cài thêm thư viện trong môi trường của dự án. Lần đầu chạy encoder cần mạng để tải đúng phiên bản trọng số. Thư mục backbone và cache được loại khỏi Git. Chạy riêng hai dòng đầu nếu chỉ cần mở Radar với checkpoint đã lưu.
 
 ```bash
-python -m pip install -r requirements-absa.txt
+python -m pip install -r requirements/absa.txt
 python -c 'from src.sentiment_absa.encoder import download; download()'
 python -m src.data_collection.preperiod_news
 python -m src.sentiment_absa.train
