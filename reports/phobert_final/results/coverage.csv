@@ -1,0 +1,5 @@
+cohort,period,news,npz,updated_after_day
+study,development,2492,0,26
+study,test_period,2938,781,51
+preperiod,development,2415,0,21
+preperiod,test_period,2791,734,46

@@ -1223,3 +1223,80 @@ document.addEventListener("DOMContentLoaded", async () => {
   bindEvents();
   await initAll();
 });
+
+// Du lieu F chi o trinh duyet, tach khoi luong dong bo Radar.
+function setupRiskReport() {
+  const get = id => document.getElementById("risk-" + id);
+  const period = get("period"), cohort = get("cohort"), scenario = get("scenario"), control = get("control");
+  const report = get("report"), file = get("file"), status = get("status");
+  const scenarioNames = {
+    main:"10 bps · Hằng ngày", free:"Miễn phí", fee5:"5 bps", fee20:"20 bps", fee30:"30 bps",
+    weekly:"Hằng tuần", delay1:"Trễ một phiên", adv1pct:"1% thanh khoản", target10:"Mục tiêu 10%",
+    target20:"Mục tiêu 20%", vndirect:"Giá VNDIRECT", settled:"T+2,5 · Lẻ · 100 triệu",
+    lots100:"T+2,5 · Lô 100 · 100 triệu", lots1000:"T+2,5 · Lô 100 · 1 tỷ",
+    frac1000:"T+2,5 · Lẻ · 1 tỷ", slip15:"T+2,5 · Lô 100 · Trượt 15 bps"
+  };
+  const labels = {preperiod:"Preperiod", study:"Study", forward:"126 phiên mới", ...scenarioNames};
+  const number = (v, suffix = "") => Number.isFinite(v)
+    ? v.toLocaleString("vi-VN", {minimumFractionDigits:3, maximumFractionDigits:3}) + suffix : "—";
+  let rows = [];
+  function choices(select, values, fallback) {
+    const previous = select.value;
+    const items = [...new Set(values)];
+    select.replaceChildren(...items.map(v => new Option(labels[v] || v, v)));
+    select.value = items.includes(previous) ? previous : items.includes(fallback) ? fallback : items[0];
+  }
+  function render() {
+    const year = rows.filter(r => r.period === period.value);
+    choices(cohort, year.map(r => r.cohort), "preperiod");
+    const basket = year.filter(r => r.cohort === cohort.value);
+    choices(scenario, basket.map(r => r.scenario), "main");
+    const selected = basket.filter(r => r.scenario === scenario.value);
+    choices(control, selected.map(r => r.strategy), "P1");
+    const ref = selected.find(r => r.strategy === control.value);
+    const settled = ["settled","lots100","lots1000","frac1000","slip15"].includes(scenario.value);
+    get("context").textContent = (period.value === "forward" ? "126 phiên mới · Cần xác minh biên nhận" :
+      "Hồi cứu · " + ref.sessions + " phiên") + (ref.capital === 1e9 ? " · Vốn 1 tỷ đồng" : " · Vốn 100 triệu đồng") +
+      " · Chênh lệch lợi nhuận so với " +
+      ref.strategy + (settled ? " · Mô phỏng T+2,5. Tiền và cổ phiếu dùng lại từ mở cửa T+3. Phí gồm trượt giá."
+        : " · Mô phỏng thanh toán ngay.");
+    get("rows").replaceChildren(...selected.map(r => {
+      const tr = document.createElement("tr");
+      if (r === ref) tr.className = "risk-selected";
+      for (const value of [r.strategy, number(r.end_nav / 1e6), number(r.net_pct,"%"),
+        number(r.net_pct - ref.net_pct), number(r.vol_pct,"%"), number(r.max_dd_pct,"%"),
+        number(r.sharpe), r.fee_vnd == null ? "—" : number(r.fee_vnd / 1e6), number(r.mean_cash_pct,"%")]) {
+        tr.insertCell().textContent = value;
+      }
+      return tr;
+    }));
+  }
+  for (const input of [period,cohort,scenario,control]) input.onchange = render;
+  get("open").onclick = () => file.click();
+  file.onchange = async () => {
+    const source = file.files[0];
+    if (!source) return;
+    report.hidden = true;
+    file.value = "";
+    try {
+      if (source.size > 5000000) throw Error();
+      const data = JSON.parse(await source.text());
+      if (!["vie-risk-1","vie-final-1"].includes(data.schema) || data.decision?.simulated === true || !Array.isArray(data.rows) || !data.rows.length ||
+          data.rows.length > 3000 || !data.rows.every(r =>
+            ["2025","2026","forward"].includes(r.period) && ["study","preperiod"].includes(r.cohort) &&
+            Object.hasOwn(scenarioNames,r.scenario) && typeof r.strategy === "string" &&
+            ["net_pct","vol_pct","max_dd_pct","end_nav","sessions"].every(k => Number.isFinite(r[k])))) throw Error();
+      rows = data.rows;
+      choices(period, rows.map(r => r.period), "2026");
+      render();
+      status.textContent = (data.schema === "vie-final-1" ? "G1–G4 · P6_COST dùng VT mới. P5 là đối chứng đếm tin. " : "F1–F4 · ") + (data.decision?.forward === "SCORED_126_VERIFY_RECEIPTS"
+        ? "Đã có chuỗi 126 phiên cần kiểm tra." : data.decision?.forward === "REJECTED_FORWARD_INPUT"
+        ? "Nhật ký bị từ chối. Xem forward_error.txt." : "Chưa đủ 126 phiên tương lai.") +
+        (data.decision?.mv_convergence_warning ? " Kiểm tra sai số tối ưu trong optimization.csv." : "");
+      report.hidden = false;
+    } catch {
+      status.textContent = "Không đọc được báo cáo. Hãy mở dashboard.json đã giải nén từ ZIP kết quả F hoặc G.";
+    }
+  };
+}
+document.addEventListener("DOMContentLoaded", setupRiskReport);

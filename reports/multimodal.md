@@ -1,5 +1,7 @@
 # Giai đoạn 3 • Dự báo biến động với ST-GAT và PhoBERT
 
+> Tài liệu của bản đa phương thức ban đầu. Xem [giao thức cuối](../docs/reproduction.md) và [kết quả G](final/README.md).
+
 Xem thêm [thực nghiệm Giai đoạn 4](ablation/README.md) để đối chiếu kết quả một seed dưới đây với ba seed và các biến thể đồ thị, lượng tin, cảm xúc và cổng kết hợp.
 
 ## Chọn đồ thị trước khi huấn luyện lại

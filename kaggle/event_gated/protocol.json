@@ -1,0 +1,21 @@
+{
+  "study": "D4-D5 Event-Gated U-P Ensemble v1",
+  "design_cutoff": "2025-12-31",
+  "news_start": "2026-01-01",
+  "snapshot_end": "2026-12-25",
+  "warmup_sessions": 10,
+  "evaluation": "retrospective_2026",
+  "primary": "preperiod",
+  "sensitivity": "study",
+  "variants": ["M0","M1","U-P","Gate-M1","Gate-U-P"],
+  "contrasts": [["Gate-U-P","M0"],["Gate-U-P","Gate-M1"]],
+  "seeds": [42,123,2026,2027,3407],
+  "nlp": ["U42","U123","U2026"],
+  "fusion": "mean of five forecasts per ticker before scoring",
+  "gate": "use news branch only for tickers with at least one new eligible event on the prior trading session, else M0",
+  "adjustment": "Holm over both contrasts and both baskets",
+  "loss": "QLIKE on squared volatility with sigma floor 1e-6",
+  "bootstrap": {"draws":5000,"block":10,"seed":42},
+  "evidence": "retrospective publication proxy only, no historical first-seen timestamps",
+  "prospective": "first 126 consecutive trading sessions with forecasts logged before open after freezing and starting a live feed"
+}

@@ -1,5 +1,7 @@
 # Cảm xúc tài chính theo khía cạnh
 
+> Đối chứng 4 khía cạnh cho bản phát lại 2025. Xem [PhoBERT Final với 8 khía cạnh](../phobert_final/results/README.md) cho nghiên cứu cuối.
+
 ## Dữ liệu
 
 Nguồn bổ sung là [lịch sử tin theo mã trên CafeF](https://cafef.vn/du-lieu/Ajax/Events_RelatedNews_New.aspx?symbol=HAX&floorID=0&configID=0&PageIndex=1&PageSize=50&Type=2). Lưu 2.130 dòng gốc trong `data/preperiod/raw/news_supplement.parquet`. Sau chuẩn hóa, lọc tiêu đề ngắn, loại trùng theo mã–URL và mã–tiêu đề, còn 2.015 tin bổ sung.

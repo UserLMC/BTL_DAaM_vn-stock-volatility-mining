@@ -178,6 +178,32 @@
 
     <!-- TAB 3: LIVE PAPER-TRADING & VN T+2.5 BACKTEST -->
     <section id="tab-portfolio" class="tab-panel">
+      <div class="card risk-import">
+        <div class="card-header">
+          <div>
+            <h2>Đối chứng và quản trị rủi ro · F và G</h2>
+            <p class="hint" id="risk-status" role="status">Mở dashboard.json từ ZIP kết quả Kaggle. Trình duyệt chỉ đọc tệp trên máy.</p>
+          </div>
+          <button type="button" id="risk-open" class="btn btn-secondary">Mở kết quả</button>
+          <input id="risk-file" type="file" accept=".json,application/json" hidden />
+        </div>
+        <div id="risk-report" hidden>
+          <div class="risk-options">
+            <label>Kỳ <select id="risk-period" class="input-sm"></select></label>
+            <label>Rổ <select id="risk-cohort" class="input-sm"></select></label>
+            <label>Kịch bản <select id="risk-scenario" class="input-sm"></select></label>
+            <label>Mẫu so sánh <select id="risk-control" class="input-sm"></select></label>
+          </div>
+          <p id="risk-context" class="hint"></p>
+          <div class="table-wrap">
+            <table aria-label="Kết quả quản trị rủi ro sau phí">
+              <thead><tr><th>Chiến lược</th><th>NAV (triệu đồng)</th><th>Lãi ròng</th><th>Chênh (điểm %)</th><th>Biến động năm</th><th>Sụt giảm</th><th>Sharpe</th><th>Phí (triệu đồng)</th><th>Tiền mặt TB</th></tr></thead>
+              <tbody id="risk-rows"></tbody>
+            </table>
+          </div>
+          <p class="hint">BUY_HOLD mua giữ · SECTOR cân bằng ngành · SHARED dùng chung tỷ lệ theo giá · FVT mục tiêu cũ · VT theo mục tiêu biến động · MV phương sai tối thiểu · RP cân bằng rủi ro · COST hạn chế giao dịch · MATCH cùng tỷ lệ cổ phiếu mục tiêu với P6_VT · FIXED tỷ lệ cố định. VN-Index là chỉ số giá tham chiếu.</p>
+        </div>
+      </div>
       <div class="card" id="published-results" hidden>
         <div class="card-header"><div>
           <h2>Kết quả công bố · Preperiod</h2>

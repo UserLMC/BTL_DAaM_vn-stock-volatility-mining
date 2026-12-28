@@ -1,5 +1,7 @@
 # Quy ước đánh giá dự báo biến động
 
+> Phạm vi của tài liệu này là pipeline 2020–2025. Giao thức PhoBERT Final, ST-GAT và danh mục được mô tả trong [hướng dẫn tái lập](../docs/reproduction.md).
+
 Trước giờ mở cửa phiên giao dịch (t), mô hình xuất một dự báo biến động Garman–Klass theo ngày cho mỗi mã trong danh sách 30 cổ phiếu. Nhãn là `y[t]` của phiên đó. Naive Random Walk, bốn baseline, mô hình đa phương thức và các biến thể ablation đều dùng quy ước này.
 
 ## Chia tập theo ngày mục tiêu

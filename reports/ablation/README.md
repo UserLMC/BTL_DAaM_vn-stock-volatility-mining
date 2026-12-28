@@ -1,5 +1,7 @@
 # Giai đoạn 4 • Tác động của tin tức và đồ thị lên dự báo biến động
 
+> Thí nghiệm đối chứng cho kiến trúc ban đầu. [So sánh ST-GAT Final](../stgat_final/README.md) sử dụng dữ liệu và lịch huấn luyện khác.
+
 ## Câu hỏi thực nghiệm
 
 Trước giờ mở cửa, liệu tin tức đã công bố và quan hệ giữa các mã có giúp dự báo biến động ngày tốt hơn? Dùng [quy ước đánh giá](../evaluation_protocol.md) trên hai rổ. Study phục vụ khảo sát. Preperiod chọn mã bằng thanh khoản 2019 để giảm thiên lệch nhìn trước. Hai rổ có 25 mã chung, nên kết quả trên hai rổ có liên hệ với nhau.

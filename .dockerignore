@@ -9,3 +9,9 @@ data/absa/cache/
 data/absa/backbone/
 mlruns/
 *.pdf
+LOCAL_ARCHIVE/
+dist/
+.venv/
+.env
+.env.*
+.pytest_cache/

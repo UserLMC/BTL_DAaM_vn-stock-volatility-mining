@@ -1,17 +1,25 @@
-.DS_Store
-/*.pdf
-__pycache__/
-*.py[cod]
+# Local archive and private research bundles
+/LOCAL_ARCHIVE/
+/dist/
 /.build-*/
+/*.pdf
 TV2_tu_du_lieu_den_do_thi.ipynb
-.ipynb_checkpoints/
+
+# Runtime data, model caches and intermediate training outputs
 /data/live/
 /mlruns/
 /data/absa/backbone/
 /data/absa/cache/
-
-
 /reports/ablation/runs/
 /reports/preperiod/ablation/runs/
+/radar_status.json
 
-/dist/VieVolatility-*.zip
+# Local tooling
+.DS_Store
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+.pytest_cache/
+.venv/
+.env.local
+.env.*.local
