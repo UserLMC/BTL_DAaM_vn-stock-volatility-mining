@@ -101,7 +101,7 @@ body {
   line-height: 1.45;
 }
 
-#sync-notices {
+#notices {
   position: fixed;
   right: 16px;
   bottom: 16px;
@@ -112,7 +112,7 @@ body {
   pointer-events: none;
 }
 
-.sync-notice {
+.notice {
   --tone: var(--success);
   padding: 13px 16px;
   background: var(--bg-card);
@@ -122,14 +122,14 @@ body {
   box-shadow: 0 8px 24px #0005;
 }
 
-.sync-notice strong {
+.notice strong {
   display: block;
   color: var(--tone);
   margin-bottom: 3px;
 }
 
-.sync-notice.warning { --tone: var(--warn); }
-.sync-notice.error { --tone: var(--danger); }
+.notice.warning { --tone: var(--warn); }
+.notice.error { --tone: var(--danger); }
 
 .container {
   max-width: 1560px;
@@ -543,12 +543,8 @@ button:disabled {cursor:wait; opacity:.6}
 .topbar-actions {margin-left:auto; gap:20px}
 #health-pill {font-size:12px;color:var(--muted)}
 .online::before {content:""; display:inline-block; width:7px;height:7px; border-radius:50%; background:var(--success); margin-right:8px; box-shadow:0 0 0 4px #10b98119}
-#sync-menu {position:relative}
 summary {list-style:none; gap:10px}
 summary::-webkit-details-marker {display:none}
-#sync-menu div {position:absolute;right:0;top:calc(100% + 10px);z-index:10; width:258px; background:var(--bg-elev);padding:6px;border:1px solid var(--border);border-radius:10px;box-shadow:0 12px 32px #0006}
-#sync-menu :is(button,a) {display:block; text-decoration:none; color:inherit;width:100%;text-align:left;padding:11px;border-radius:6px}
-#sync-menu :is(button,a):hover {background:var(--bg-card);color:var(--accent)}
 .page-head,.chart-head {justify-content:space-between; gap:10px; flex-wrap:wrap}
 .page-head {margin:5px 0 20px}
 h1 {font-size:26px; letter-spacing:-.65px}
@@ -773,7 +769,6 @@ input[type="range"],input[type="checkbox"] {accent-color:var(--accent)}
 #backtest-table th:first-child {z-index:3}
 #backtest-table tr.row-highlight td:first-child {background:var(--selected)}
 tr.row-highlight td:first-child {box-shadow:inset 3px 0 var(--accent);color:var(--accent)}
-#audit-table :is(td,th):last-child {white-space:normal;min-width:220px;overflow-wrap:anywhere}
 #paper-kpis .kpi-card {background:var(--input)}
 #chart-network-graph {height:586px}
 @media(max-width:1390px) {
@@ -826,23 +821,11 @@ tr.row-highlight td:first-child {box-shadow:inset 3px 0 var(--accent);color:var(
 }
 @media(max-width:580px) {
   .topbar-actions {gap:7px}
-  #sync-menu summary {gap:6px;padding-inline:9px}
 }
 @media(max-width:355px) {
-  #sync-menu summary svg {display:none}
   .topbar {padding-inline:10px;column-gap:4px}
 }
 
-#status.checkpoint {
-  max-width:620px;
-  margin:40px auto;
-  border:1px solid var(--border);
-  border-radius:16px;
-  background:var(--bg-card);
-  line-height:1.7;
-}
-#status.checkpoint strong {display:block;font-size:19px;color:var(--text);margin-bottom:8px}
-#status.checkpoint button {display:block;margin:18px auto 0}
 #baseline-note {margin:0 0 12px;color:var(--warning)}
 @media(max-width:930px) {
   .topbar .nav-tabs {gap:6px}
@@ -850,7 +833,6 @@ tr.row-highlight td:first-child {box-shadow:inset 3px 0 var(--accent);color:var(
 }
 @media(max-width:365px) {
   .brand {font-size:15px;gap:5px}
-  #sync-menu summary {gap:4px;padding-inline:6px}
 }
 
 #research-label,#realized-check,#research-info {

@@ -1,11 +1,11 @@
-"""Quant Engine: Mô phỏng Danh mục Đầu tư & Live Paper-Trading chuẩn vi cấu trúc TTCK Việt Nam.
+"""Mô phỏng danh mục lịch sử theo quy tắc của thị trường chứng khoán Việt Nam.
 
-Cài đặt đầy đủ các ràng buộc thực chiến:
+Các giả định trong mô phỏng gồm
 1. Chu kỳ thanh toán T+2.5 (mua ATO phiên t -> bị khóa tại ATO t+1 và ATO t+2, bán được từ ATO t+3).
 2. Kiểm soát Turnover (No-trade band + EWMA weight smoothing + trần tỷ trọng từng mã + kỳ tái cân bằng).
 3. Chi phí bất đối xứng tại VN: Mua 15 bps (0.15%), Bán 25 bps (0.15% phí CTCK + 0.10% thuế TNCN bán CK).
 4. Kiểm tra khóa thanh khoản biên độ trần/sàn HOSE (+/-7%).
-5. Sổ lệnh Live Paper-Trading vốn 1 tỷ VND khớp theo lô chẵn 100 cổ phiếu.
+5. Sổ lệnh mô phỏng lịch sử vốn 1 tỷ VND khớp theo lô chẵn 100 cổ phiếu.
 """
 
 from __future__ import annotations
@@ -291,7 +291,7 @@ def run_paper_trading_ledger(
     rebalance_freq: int | None = None,
 ) -> dict:
     """
-    Sổ cái Live Paper-Trading vốn 1 tỷ VND khớp lệnh lô chẵn 100 cổ phiếu + quản lý kho T+2.5:
+    Sổ cái mô phỏng lịch sử vốn 1 tỷ VND khớp lệnh lô chẵn 100 cổ phiếu + quản lý kho T+2.5:
     - Tự động quy đổi đơn vị giá (nếu giá lưu theo nghìn đồng như 25.4 -> nhân 1,000 thành 25,400 VND/cp).
     - Theo dõi chính xác từng lô mua chờ về: `locked_t1_shares` (mới mua hôm qua), `locked_t2_shares` (mua hôm kia, chiều nay mới về), và `sellable_shares` (khả dụng bán ngay tại ATO).
     """

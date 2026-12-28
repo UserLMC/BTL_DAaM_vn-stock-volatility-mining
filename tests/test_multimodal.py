@@ -7,7 +7,7 @@ import torch
 from src.evaluation.portfolio_backtest import SpilloverSTGAT, load_custom_predictions
 from src.evaluation.protocol import score_predictions, split_by_date
 from src.models.multimodal_st_gat import FullMultimodalSTGAT, MODEL_NAME, news_features
-from src.radar.mlflow_registry import predict_with_saved_st_gat
+from src.models.st_gat import predict_with_saved_st_gat
 from src.settings import PROJECT
 
 

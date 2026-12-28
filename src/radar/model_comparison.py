@@ -5,17 +5,17 @@ import pandas as pd
 from .config import PROJECT_ROOT
 
 
-def research_comparison(config, models):
+def research_comparison(cohort, models):
     folder = PROJECT_ROOT / "reports"
-    if config.cohort == "preperiod":
+    if cohort == "preperiod":
         folder /= "preperiod"
-    result = {"scores": [], "cohort": config.cohort}
+    result = {"scores": [], "cohort": cohort}
     files = [folder / name for name in ("baseline_metrics.csv", "multimodal_metrics.csv",
                                         "multimodal_predictions.csv")]
     if not all(path.is_file() for path in files):
         return result
     baselines, multimodal, predictions = (pd.read_csv(path) for path in files)
-    keys = predictions.loc[predictions.cohort == config.cohort, ["trading_date", "ticker"]]
+    keys = predictions.loc[predictions.cohort == cohort, ["trading_date", "ticker"]]
     days = keys.trading_date.nunique()
     count = len(keys)
     if not days or keys.duplicated().any() or count != days * keys.ticker.nunique():
@@ -25,7 +25,7 @@ def research_comparison(config, models):
     base = baselines.loc[(baselines.first_date == first) & (baselines.last_date == last)]
     scores = pd.concat([base.rename(columns={"n_predictions": "n"}), multimodal])
     for row in scores.itertuples():
-        if (row.cohort != config.cohort or row.split != "test" or row.n != count
+        if (row.cohort != cohort or row.split != "test" or row.n != count
                 or not np.isfinite([row.qlike, row.mae]).all()):
             continue
         model = next((m for m in models if m["model_name"] == row.model

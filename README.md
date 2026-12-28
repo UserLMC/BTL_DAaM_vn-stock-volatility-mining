@@ -28,17 +28,20 @@
 
 Dự án nghiên cứu liệu nội dung tin tức tiếng Việt có giúp dự báo **mức biến động trong phiên** của cổ phiếu hay không. Mô hình ST-GAT kết hợp lịch sử giá, đồ thị lan truyền giữa các ngành và đặc trưng tin tức do PhoBERT trích xuất.
 
-## Demo live trên nhánh `developing`
+## Phát lại phiên 31/12/2025
 
-Nhánh này giữ API, kho mô hình và bộ lập lịch cho phiên giao dịch tiếp theo. Để trình bày với dữ liệu cố định, dùng nhánh `main`.
-
-Chuẩn bị [checkpoint và dữ liệu cục bộ](docs/dashboard.md#mở-dashboard-bằng-python) trước khi chạy. Với Docker, sao chép `.env.example` thành `.env` nếu chưa có, kiểm tra thư mục trọng số rồi làm theo [hướng dẫn vận hành](src/radar/README.md). Lệnh sau khởi động cả API và bộ lập lịch.
+Nhánh `main` chỉ có demo phát lại. Chương trình dùng dữ liệu đã đóng gói và mô hình đã huấn luyện. Từ thư mục chứa `pipeline.toml`, chạy bằng **Python 3.11** trong môi trường ảo.
 
 ```sh
-docker compose up --build -d --wait
+python -m pip install -r requirements/demo.txt
+python -m src.radar.research
 ```
 
-Mở [Dashboard](http://127.0.0.1:8000). Bộ lập lịch chạy trên máy đang bật Docker, lấy tin lúc 08:00 và cập nhật giá đóng cửa lúc 15:45 theo giờ Việt Nam trong ngày giao dịch. Dừng bằng `docker compose down`.
+Mở [VieVolatility](http://127.0.0.1:8000), chọn **FPT** và đối chiếu biến động dự báo khoảng **1,163%** với thực tế. Tab **Giám sát** có 6.360 dự báo trên 212 phiên kiểm thử. Dừng máy chủ bằng `Ctrl+C`.
+
+[Thiết lập Windows, macOS và Linux](docs/research.md#mở-bản-phát-lại) · [Hướng dẫn bốn tab](docs/dashboard.md) · [Kiểm tra và xuất ZIP](data/preperiod/release/README.md#kiểm-tra-và-xuất-gói)
+
+Ba tab ngoài Tổng quan cần kết nối mạng để tải Plotly. Bản phát lại minh họa mô hình Preperiod-2025.1. Kết quả nghiên cứu cuối bên dưới dùng thiết kế thí nghiệm riêng.
 
 ## Kết quả nghiên cứu
 

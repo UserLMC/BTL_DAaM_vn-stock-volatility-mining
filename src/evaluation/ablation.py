@@ -10,7 +10,7 @@ from src.evaluation.multimodal import load_panel
 from src.evaluation.portfolio_backtest import SpilloverSTGAT
 from src.evaluation.protocol import split_by_date
 from src.models.multimodal_st_gat import FullMultimodalSTGAT, NEWS_DIM
-from src.radar.mlflow_registry import train_st_gat_bundle
+from src.models.st_gat import train_st_gat_bundle
 from src.settings import COHORT, REPORTS, TENSORS_DIR
 
 SEEDS = (42, 123, 2026)

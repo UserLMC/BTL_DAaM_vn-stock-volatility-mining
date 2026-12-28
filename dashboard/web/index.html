@@ -11,7 +11,7 @@
       if (localStorage.getItem("radar.theme") === "light") document.documentElement.dataset.theme = "light";
     } catch {}
   </script>
-  <link rel="stylesheet" href="/static/styles.css?v=11" />
+  <link rel="stylesheet" href="/static/styles.css?v=replay-1" />
 </head>
 <body>
   <header class="topbar">
@@ -33,16 +33,7 @@
           <path class="moon" d="M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10Z"/>
         </svg>
       </button>
-      <span id="research-label" hidden>Preperiod</span>
-      <details id="sync-menu">
-        <summary class="btn btn-primary"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M21 10A9 9 0 0 0 5 6L3 9m0-6v6h6M3 14a9 9 0 0 0 16 4l2-3m0 6v-6h-6"/></svg><span id="sync-label">Đồng bộ</span> <span aria-hidden="true">⌄</span></summary>
-        <div>
-          <button id="btn-sync-pre">Quét tin trước phiên</button>
-          <button id="btn-sync-post">Cập nhật giá đóng cửa</button>
-          <button id="btn-catchup" title="Giữ nguyên mô hình hiện tại">Bù giá và tin còn thiếu</button>
-          <a href="/docs" target="_blank" rel="noopener">Tài liệu API ↗</a>
-        </div>
-      </details>
+      <span id="research-label">Preperiod</span>
     </div>
   </header>
   <main class="container">
@@ -398,12 +389,12 @@
       <div class="grid-2 mt-16">
         <div class="card">
           <div class="card-header">
-            <h2>Mô hình chính đang vận hành</h2>
+            <h2>Mô hình phát lại</h2>
           </div>
           <p id="competition-status" class="hint" aria-live="polite"></p>
           <p id="competition-rule" class="micro-hint"></p>
           <div class="table-wrap max-h-340">
-            <table id="mlflow-table">
+            <table id="model-table">
               <thead>
                 <tr>
                   <th>Vai trò</th>
@@ -438,36 +429,10 @@
         </div>
       </div>
 
-      <div class="card mt-16">
-        <div class="card-header">
-          <div>
-            <h2>Nhật ký kiểm tra dữ liệu</h2>
-            <p class="hint">Theo dõi đồng bộ, đối chiếu giá và các điều chỉnh dữ liệu.</p>
-          </div>
-          <select class="input-sm" id="audit-filter" aria-label="Mức độ sự kiện">
-            <option value="">Tất cả mức độ</option><option value="WARNING">Cảnh báo</option><option value="ERROR">Lỗi</option><option value="INFO">Thông tin</option>
-          </select>
-        </div>
-        <div class="table-wrap max-h-340">
-          <table id="audit-table">
-            <thead>
-              <tr>
-                <th>Thời gian (UTC)</th>
-                <th>Hạng mục</th>
-                <th>Mức độ</th>
-                <th>Mã</th>
-                <th>Phiên</th>
-                <th>Thông điệp kiểm toán</th>
-              </tr>
-            </thead>
-            <tbody></tbody>
-          </table>
-        </div>
-      </div>
     </section>
   </main>
 
-  <div id="sync-notices" role="status" aria-live="polite" aria-atomic="false"></div>
-  <script src="/static/app.js?v=15"></script>
+  <div id="notices" role="status" aria-live="polite" aria-atomic="false"></div>
+  <script src="/static/app.js?v=replay-1"></script>
 </body>
 </html>

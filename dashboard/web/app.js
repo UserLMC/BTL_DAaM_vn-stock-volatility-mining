@@ -27,7 +27,7 @@ function setupTheme() {
     const theme = lightMode() ? "dark" : "light";
     applyTheme(theme);
     try { localStorage.setItem("radar.theme", theme); }
-    catch { showSyncNotice("Không lưu được giao diện", "Lựa chọn chỉ áp dụng cho lần mở này.", "warning"); }
+    catch { showNotice("Không lưu được giao diện", "Lựa chọn chỉ áp dụng cho lần mở này.", "warning"); }
   };
   window.addEventListener("storage", e => {
     if (e.key === "radar.theme") applyTheme(e.newValue === "light" ? "light" : "dark");
@@ -65,21 +65,6 @@ let spilloverCache = null;
 
 async function apiGet(path) {
   const res = await fetch(path, { signal: AbortSignal.timeout(30000) });
-  if (res.status === 503) {
-    const error = await res.json();
-    if (error.code === "checkpoint_missing") throw Object.assign(new Error(error.detail), {code:error.code});
-    throw new Error("Service unavailable");
-  }
-  if (!res.ok) throw new Error(`API error ${res.status}: ${await res.text()}`);
-  return res.json();
-}
-
-async function apiPost(path, body = {}) {
-  const res = await fetch(path, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
   if (!res.ok) throw new Error(`API error ${res.status}: ${await res.text()}`);
   return res.json();
 }
@@ -133,7 +118,6 @@ async function showPage(id) {
   document.querySelectorAll(".tab-panel").forEach(p => p.classList.toggle("active", p.id === id));
   el("page-title").textContent = pages[id][0];
   const status = el("status");
-  status.classList.remove("checkpoint");
   el(id).hidden = false;
   status.hidden = loaded.has(id);
   status.textContent = "Đang tải dữ liệu…";
@@ -143,12 +127,9 @@ async function showPage(id) {
         if (!radarCache) {
           const health = await apiGet("/api/v1/health");
           if (request !== viewRequest) return;
-          if (health.status === "checkpoint_missing") {
-            throw Object.assign(new Error(health.message), {code:health.status});
-          }
           setSession(health);
         }
-        await chartsReady().catch(() => showSyncNotice("Không tải được biểu đồ", "Kiểm tra kết nối và thử lại.", "warning"));
+        await chartsReady().catch(() => showNotice("Không tải được biểu đồ", "Kiểm tra kết nối và thử lại.", "warning"));
         if (request !== viewRequest) return;
       }
       await pages[id][1]();
@@ -163,25 +144,6 @@ async function showPage(id) {
     return true;
   } catch (err) {
     if (request !== viewRequest) return;
-    if (err.code === "checkpoint_missing") {
-      loaded.clear();
-      radarCache = null;
-      el(id).hidden = true;
-      el("health-pill").className = "";
-      el("health-pill").textContent = "Thiếu checkpoint";
-      el("as-of").textContent = "";
-      el("session").textContent = "";
-      status.hidden = false;
-      status.classList.add("checkpoint");
-      const title = document.createElement("strong");
-      title.textContent = "Chưa có mô hình dự báo";
-      const retry = document.createElement("button");
-      retry.className = "btn btn-primary";
-      retry.textContent = "Thử lại";
-      retry.onclick = initAll;
-      status.replaceChildren(title, err.message, retry);
-      return false;
-    }
     if (!radarCache && id === "tab-radar") el("health-pill").textContent = "Chưa kết nối";
     status.hidden = false;
     const message = err.name === "TimeoutError" ? "Máy chủ chưa phản hồi sau 30 giây." :
@@ -200,12 +162,6 @@ try {
 
 function setupTabs() {
   document.querySelectorAll(".tab-btn").forEach(b => b.onclick = () => showPage(b.dataset.tab));
-  document.addEventListener("click", e => {
-    if (!e.target.closest("#sync-menu summary")) el("sync-menu").open = false;
-  });
-  document.addEventListener("keydown", e => {
-    if (e.key === "Escape") el("sync-menu").open = false;
-  });
   el("saved-only").onclick = () => {
     const btn = el("saved-only");
     btn.setAttribute("aria-pressed", btn.getAttribute("aria-pressed") !== "true");
@@ -240,18 +196,14 @@ function setupTabs() {
 }
 
 function setSession(data) {
-  const replay = Boolean(data.research_mode);
-  el("sync-menu").hidden = replay;
-  el("research-label").hidden = el("research-info").hidden = !replay;
-  if (replay) {
-    el("research-caption").textContent = "Tổng quan và Lan truyền dùng dữ liệu đến " +
-      dateVN(data.last_closed_date) + ". Danh mục và Giám sát gồm cả kết quả phiên " +
-      dateVN(data.target_date || data.next_trading_date) + ".";
-  }
+  el("research-info").hidden = false;
+  el("research-caption").textContent = "Tổng quan và Lan truyền dùng dữ liệu đến " +
+    dateVN(data.last_closed_date) + ". Danh mục và Giám sát gồm cả kết quả phiên " +
+    dateVN(data.target_date || data.next_trading_date) + ".";
   el("health-pill").textContent = "Đã kết nối";
   el("health-pill").className = "online";
   el("as-of").textContent = "Dữ liệu đóng cửa đến " + dateVN(data.last_closed_date);
-  el("session").textContent = (replay ? "Phiên phát lại  ·  " : "Phiên dự báo  ·  ") + dateVN(data.target_date || data.next_trading_date);
+  el("session").textContent = "Phiên phát lại  ·  " + dateVN(data.target_date || data.next_trading_date);
 }
 
 function renderRadarTable() {
@@ -859,7 +811,7 @@ async function loadBacktestAndPaperTab() {
   chartRenderers.set("tab-portfolio", plotPortfolio);
   plotPortfolio();
 
-  // Live Paper-Trading 1B VND Account
+  // Tài khoản mô phỏng lịch sử 1 tỷ đồng
   const s = pt.summary;
   const retCls = s.total_return_pct >= 0 ? "text-pos" : "text-neg";
   document.getElementById("paper-kpis").innerHTML = `
@@ -1015,16 +967,9 @@ async function loadMlopsTab() {
       " dự báo · " + win.sessions + " phiên · " + dateVN(win.test_start) + " – " + dateVN(win.test_end);
     el("competition-rule").textContent = "Mô hình chính · QLIKE Test " + fmt(scores.test_qlike,6) +
       " · RMSE " + fmt(scores.test_rmse,6) + " · MAE " + fmt(scores.test_mae,6) + ".";
-  } else {
-    el("competition-status").textContent = champ.model_name
-      ? `${champ.version || "v3"} · ${champ.model_name} là Mô hình chính đang phục vụ dự báo biến động, mạng lan truyền và danh mục mô phỏng.`
-      : "Chưa có thông tin Mô hình chính.";
-    el("competition-rule").textContent = win && win.train_start
-      ? `Tập huấn luyện: ${dateVN(win.train_start)} – ${dateVN(win.train_end)} · Tập kiểm thử: ${dateVN(win.test_start)} – ${dateVN(win.test_end)} (${win.n_dates} phiên).`
-      : "";
   }
   const newsLabel = hp => hp?.news_provider === "phobert_absa_v2" ? "PhoBERT-ABSA (8 kênh)" : "Không dùng tin";
-  document.querySelector("#mlflow-table tbody").innerHTML = m.active_models
+  document.querySelector("#model-table tbody").innerHTML = m.active_models
     .map(
       (r) => `
       <tr class="row-highlight">
@@ -1060,7 +1005,7 @@ async function loadMlopsTab() {
     <div class="plugin-card">
       <h4>Cảm xúc theo khía cạnh (ABSA)</h4>
       <p class="hint">Đang dùng: <strong>${p.sentiment.active_provider}</strong> &bull; Trạng thái: <span class="pill pill-ok">${p.sentiment.status}</span></p>
-      <p class="micro-hint">${p.sentiment.status === "snapshot" ? "Đang dùng điểm PhoBERT đã công bố." : p.sentiment.phobert_ready ? "PhoBERT đang chấm tin mới." : "Đang chấm tin bằng từ khóa."} Tensor nghiên cứu: ${p.sentiment.research_tensor_available ? "đã có" : "chưa có"}.</p>
+      <p class="micro-hint">Đang dùng điểm PhoBERT đã công bố. Tensor nghiên cứu: ${p.sentiment.research_tensor_available ? "đã có" : "chưa có"}.</p>
     </div>
     <div class="plugin-card">
       <h4>Đồ thị lan truyền Diebold–Yilmaz</h4>
@@ -1080,86 +1025,16 @@ async function loadMlopsTab() {
     </div>
   `;
 
-  const filter = el("audit-filter");
-  filter.onchange = () => {
-    const events = m.audit_events.filter(ev => !filter.value || ev.severity === filter.value);
-    el("audit-table").tBodies[0].innerHTML = events
-      .map((ev) => {
-        const sevCls = ev.severity === "ERROR" ? "pill-danger" : ev.severity === "WARNING" ? "pill-warn" : "pill-ok";
-        return `
-        <tr>
-          <td>${ev.created_at}</td>
-          <td><code>${ev.category}</code></td>
-          <td><span class="pill ${sevCls}">${ev.severity}</span></td>
-          <td>${ev.ticker || "—"}</td>
-          <td>${ev.trading_date || "—"}</td>
-          <td>${escapeText(ev.message)}</td>
-        </tr>`;
-      })
-      .join("") || '<tr><td colspan="6">Không có sự kiện phù hợp.</td></tr>';
-  };
-  filter.onchange();
 }
 
-function showSyncNotice(title, message, tone = "success") {
+function showNotice(title, message, tone = "success") {
   const notice = document.createElement("div");
-  notice.className = `sync-notice ${tone}`;
+  notice.className = `notice ${tone}`;
   const heading = document.createElement("strong");
   heading.textContent = title;
   notice.append(heading, message);
-  document.getElementById("sync-notices").append(notice);
+  document.getElementById("notices").append(notice);
   setTimeout(() => notice.remove(), 7000);
-}
-
-function syncSummary(job, { market, news, state }) {
-  const date = (iso) => iso.split("-").reverse().join("/");
-  if (job === "pre_market") {
-    const articles = news.new_articles ? `${news.new_articles} tin mới` : "Không có tin mới";
-    return `${articles}. Đã cập nhật dự báo phiên ${date(state.next_trading_date)}.`;
-  }
-  if (job === "post_market") {
-    const sessions = market.new_sessions ? `Đã thêm ${market.new_sessions} phiên` : "Không có phiên mới";
-    return `${sessions}. Giá đóng cửa đến ${date(market.last_trading_date)}.`;
-  }
-  const added = [];
-  if (market.new_sessions) added.push(`${market.new_sessions} phiên`);
-  if (news.new_articles) added.push(`${news.new_articles} tin`);
-  const summary = added.length ? `Đã bổ sung ${added.join(" và ")}.` : "Không có phiên hoặc tin mới.";
-  return summary;
-}
-
-function bindSyncButton(id, job, pendingLabel, body = {}) {
-  const btn = document.getElementById(id);
-  const label = btn.textContent;
-  btn.addEventListener("click", async () => {
-    const buttons = document.querySelectorAll("#sync-menu button");
-    buttons.forEach(b => b.disabled = true);
-    el("sync-label").textContent = "Đang tải…";
-    btn.textContent = pendingLabel;
-    try {
-      const result = await apiPost(`/api/v1/jobs/${job}`, body);
-      try {
-        const refreshed = await initAll();
-        if (result.state?.status === "checkpoint_missing") {
-          showSyncNotice("Đã đồng bộ dữ liệu", "Thiếu checkpoint nên chưa cập nhật dự báo.", "warning");
-          return;
-        }
-        if (!refreshed) throw new Error("refresh");
-      } catch (err) {
-        console.error(err);
-        showSyncNotice(`${label} đã hoàn tất`, "Chưa tải lại được dữ liệu. Hãy làm mới trang.", "warning");
-        return;
-      }
-      showSyncNotice(`${label} đã hoàn tất`, syncSummary(job, result));
-    } catch (err) {
-      console.error(err);
-      showSyncNotice(`${label} chưa hoàn tất`, "Không thể đồng bộ dữ liệu. Vui lòng thử lại.", "error");
-    } finally {
-      buttons.forEach(b => b.disabled = false);
-      el("sync-label").textContent = "Đồng bộ";
-      btn.textContent = label;
-    }
-  });
 }
 
 function bindEvents() {
@@ -1172,7 +1047,7 @@ function bindEvents() {
     try { await loadSpilloverTab(select.value); }
     catch {
       select.value = spilloverCache.target_date;
-      showSyncNotice("Chưa tải được phiên", "Đang giữ phiên trước.", "error");
+      showNotice("Chưa tải được phiên", "Đang giữ phiên trước.", "error");
     } finally { select.disabled = false; }
   });
   el("focus-node").onchange = renderSpilloverGraph;
@@ -1199,16 +1074,13 @@ function bindEvents() {
       note.classList.remove("pending");
       note.textContent = "Đã cập nhật kết quả kiểm thử lịch sử.";
     } catch {
-      showSyncNotice("Chưa chạy được mô phỏng", "Kiểm tra tham số rồi thử lại.", "error");
+      showNotice("Chưa chạy được mô phỏng", "Kiểm tra tham số rồi thử lại.", "error");
     } finally {
       for (const field of form.elements) field.disabled = false;
       btn.textContent = "Chạy mô phỏng";
     }
   };
 
-  bindSyncButton("btn-catchup", "catchup", "Đang kéo bù dữ liệu...");
-  bindSyncButton("btn-sync-pre", "pre_market", "Đang quét tin...", { max_news_pages: 1 });
-  bindSyncButton("btn-sync-post", "post_market", "Đang đồng bộ giá...");
 }
 
 async function initAll() {
@@ -1224,7 +1096,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   await initAll();
 });
 
-// Du lieu F chi o trinh duyet, tach khoi luong dong bo Radar.
+// Trình duyệt đọc kết quả thí nghiệm tại máy.
 function setupRiskReport() {
   const get = id => document.getElementById("risk-" + id);
   const period = get("period"), cohort = get("cohort"), scenario = get("scenario"), control = get("control");

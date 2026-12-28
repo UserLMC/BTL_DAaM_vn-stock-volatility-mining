@@ -8,9 +8,8 @@ from fastapi.testclient import TestClient
 import pandas as pd
 import torch
 
-from src.radar.api import app, get_service
-from src.radar.research import REPORTS, ResearchRadar, read_release
-from src.radar.mlflow_registry import RadarModelRegistry
+from src.radar.api import app
+from src.radar.research import REPORTS, read_release
 
 
 class ReleaseTest(unittest.TestCase):
@@ -22,14 +21,14 @@ class ReleaseTest(unittest.TestCase):
 
     def test_preperiod_replay(self):
         with TemporaryDirectory() as tmp:
-            service = ResearchRadar(Path(tmp))
-            with (patch.dict(app.dependency_overrides, {get_service: lambda: service}),
-                  patch.dict("os.environ", RADAR_SYNC_ON_STARTUP="true"),
-                  patch("src.radar.api.catchup_and_refresh_flow", side_effect=AssertionError) as sync,
-                  patch.object(RadarModelRegistry, "train_and_register_walk_forward", side_effect=AssertionError),
+            with (patch.dict("os.environ", RADAR_SYNC_ON_STARTUP="true", RADAR_LIVE_DIR=tmp),
                   patch.object(torch.optim.Optimizer, "__init__", side_effect=AssertionError),
-                  patch("src.radar.api.get_radar_config", return_value=service.config),
                   TestClient(app) as client):
+                self.assertIn("Preperiod", client.get("/").text)
+                self.assertNotIn("sync-menu", client.get("/").text)
+                self.assertNotIn("/api/v1/jobs/", client.get("/static/app.js").text)
+                self.assertTrue(all(set(route) == {"get"} for route in app.openapi()["paths"].values()))
+
                 def get(path):
                     response = client.get("/api/v1/" + path)
                     self.assertEqual(response.status_code, 200, response.text[:180])
@@ -65,6 +64,5 @@ class ReleaseTest(unittest.TestCase):
                 self.assertEqual(m["rolling_series"]["dates"][-1], radar["target_date"])
                 self.assertEqual(bt["metrics"][0]["test_vol_qlike"], radar["champion_model"]["test_qlike"])
                 self.assertAlmostEqual(m["champion"]["metrics"]["test_qlike"], 0.562169, places=6)
-                self.assertEqual(client.post("/api/v1/jobs/catchup", json={},
-                                             headers={"X-Radar-Token": service.config.admin_token}).status_code, 409)
-                sync.assert_not_called()
+                self.assertEqual(client.post("/api/v1/jobs/catchup", json={}).status_code, 404)
+            self.assertEqual(list(Path(tmp).iterdir()), [])

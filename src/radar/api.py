@@ -1,105 +1,45 @@
-"""FastAPI Serving Layer + Interactive Dashboard Host cho VieVolatility.
-
-Chạy local:
-    uvicorn src.radar.api:app --host 0.0.0.0 --port 8000 --reload
-"""
-
-from __future__ import annotations
-
+"""API chỉ đọc cho bản phát lại Preperiod-2025.1."""
 from contextlib import asynccontextmanager
-import os
-import threading
-from typing import Literal
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query
-from fastapi.middleware.cors import CORSMiddleware
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
 
-from .config import DEFAULT_MARKET_RULES, PROJECT_ROOT, get_radar_config
-from .flows import (
-    bootstrap_radar_flow,
-    catchup_and_refresh_flow,
-    post_market_sync_flow,
-    pre_market_forecast_flow,
-)
-from .service import CheckpointUnavailable, RadarService
+from .config import DEFAULT_MARKET_RULES, PROJECT_ROOT
+from .service import ResearchRadar
 
 DASHBOARD_DIR = PROJECT_ROOT / "dashboard/web"
 
-_service_singleton: RadarService | None = None
-
-
-def get_service() -> RadarService:
-    global _service_singleton
-    if _service_singleton is None:
-        _service_singleton = RadarService(get_radar_config())
-    return _service_singleton
-
 
 @asynccontextmanager
-async def lifespan(_app: FastAPI):
-    provider = _app.dependency_overrides.get(get_service, get_service)
-    svc = provider()
-    state = svc.ensure_ready()
-    if state["status"] == "checkpoint_missing":
-        print(state["message"], flush=True)
-    # Nếu bật cờ RADAR_SYNC_ON_STARTUP=true, chạy ngầm luồng kéo bù dữ liệu mới nhất ngay khi mở server
-    if not svc.research_mode and os.environ.get("RADAR_SYNC_ON_STARTUP", "").lower() in {"1", "true", "yes"}:
-        threading.Thread(target=catchup_and_refresh_flow, args=(svc.config,), daemon=True).start()
-    yield
+async def lifespan(app: FastAPI):
+    # Fail startup if the release does not match the published results.
+    app.state.replay = ResearchRadar()
+    try:
+        yield
+    finally:
+        del app.state.replay
 
 
-app = FastAPI(
-    title="VieVolatility API",
-    description=(
-        "Hệ thống MLOps & Định lượng dự báo biến động Garman-Klass, phân tích mạng lan truyền rủi ro "
-        "liên ngành Diebold-Yilmaz, và mô phỏng danh mục Paper-Trading T+2.5 có kiểm soát Turnover."
-    ),
-    version="1.0.0",
-    lifespan=lifespan,
-)
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+def get_service(request: Request) -> ResearchRadar:
+    return request.app.state.replay
 
 
-@app.exception_handler(CheckpointUnavailable)
-async def missing_checkpoint(_request, exc):
-    return JSONResponse(status_code=503, content={"code": "checkpoint_missing", "detail": str(exc)})
-
-
-class JobTriggerRequest(BaseModel):
-    max_news_pages: int = Field(default=1, ge=1, le=5, description="Số trang tin quét mỗi mã.")
-
-
-def _verify_admin_token(x_radar_token: str | None = Header(default=None)) -> None:
-    expected = get_radar_config().admin_token
-    if expected and x_radar_token != expected:
-        raise HTTPException(status_code=401, detail="Thiếu hoặc sai X-Radar-Token.")
+app = FastAPI(title="VieVolatility · Preperiod-2025.1", lifespan=lifespan)
 
 
 @app.get("/api/v1/ready", tags=["System"])
-def api_ready(service: RadarService = Depends(get_service)):
-    """Sau lifespan, Docker chỉ cần kiểm tra kho dữ liệu và checkpoint còn sẵn sàng."""
-    service.require_checkpoint()
-    if not service.store.is_bootstrapped():
-        raise HTTPException(status_code=503, detail="Thiếu dữ liệu hoặc mô hình Radar.")
+def api_ready(service: ResearchRadar = Depends(get_service)):
     return {"status": "ready"}
 
 
 @app.get("/api/v1/health", tags=["System"])
-def api_health(service: RadarService = Depends(get_service)):
+def api_health(service: ResearchRadar = Depends(get_service)):
     return service.get_health()
 
 
 @app.get("/api/v1/radar/latest", tags=["Risk Radar"])
-def api_pre_market_radar(service: RadarService = Depends(get_service)):
+def api_pre_market_radar(service: ResearchRadar = Depends(get_service)):
     return service.get_pre_market_radar()
 
 
@@ -107,7 +47,7 @@ def api_pre_market_radar(service: RadarService = Depends(get_service)):
 def api_ticker_detail(
     ticker: str,
     lookback: int = Query(default=90, ge=20, le=300),
-    service: RadarService = Depends(get_service),
+    service: ResearchRadar = Depends(get_service),
 ):
     try:
         return service.get_ticker_detail(ticker=ticker, lookback=lookback)
@@ -118,7 +58,7 @@ def api_ticker_detail(
 @app.get("/api/v1/spillover/network", tags=["Contagion Graph"])
 def api_spillover_network(
     date: str | None = Query(default=None, description="Ngày ISO YYYY-MM-DD (mặc định: phiên dự báo mới nhất)."),
-    service: RadarService = Depends(get_service),
+    service: ResearchRadar = Depends(get_service),
 ):
     return service.get_spillover_network(target_date=date)
 
@@ -162,7 +102,7 @@ def api_portfolio_backtest(
         le=100.0,
         description="Phí bán + thuế TNCN 0.1% (bps).",
     ),
-    service: RadarService = Depends(get_service),
+    service: ResearchRadar = Depends(get_service),
 ):
     return service.run_backtest_comparison(
         enforce_t25=enforce_t25,
@@ -176,37 +116,16 @@ def api_portfolio_backtest(
 
 
 @app.get("/api/v1/portfolio/paper-trading", tags=["Quant & Paper-Trading"])
-def api_paper_trading(service: RadarService = Depends(get_service)):
+def api_paper_trading(service: ResearchRadar = Depends(get_service)):
     return service.get_paper_trading_summary()
 
 
-@app.get("/api/v1/monitoring/overview", tags=["MLOps & Monitoring"])
+@app.get("/api/v1/monitoring/overview", tags=["Đánh giá mô hình"])
 def api_monitoring_overview(
     rolling_window: int = Query(default=20, ge=5, le=60),
-    service: RadarService = Depends(get_service),
+    service: ResearchRadar = Depends(get_service),
 ):
     return service.get_monitoring_overview(rolling_window=rolling_window)
-
-
-@app.post("/api/v1/jobs/{job_name}", tags=["Orchestration"])
-def api_trigger_job(
-    job_name: Literal["bootstrap", "catchup", "pre_market", "post_market"],
-    body: JobTriggerRequest = JobTriggerRequest(),
-    _auth: None = Depends(_verify_admin_token),
-    service: RadarService = Depends(get_service),
-):
-    if service.research_mode:
-        raise HTTPException(status_code=409, detail="Bản nghiên cứu chỉ đọc, không đồng bộ dữ liệu.")
-    cfg = service.config
-    if job_name == "bootstrap":
-        return bootstrap_radar_flow(cfg)
-    if job_name == "catchup":
-        return catchup_and_refresh_flow(cfg)
-    if job_name == "pre_market":
-        return pre_market_forecast_flow(cfg, max_news_pages=body.max_news_pages)
-    if job_name == "post_market":
-        return post_market_sync_flow(cfg)
-    raise HTTPException(status_code=400, detail=f"Job không hỗ trợ: {job_name}")
 
 
 if DASHBOARD_DIR.exists():

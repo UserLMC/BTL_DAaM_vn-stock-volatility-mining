@@ -1,13 +1,11 @@
 """Inference provider for the four financial aspects."""
-from functools import cached_property, lru_cache
-from importlib.util import find_spec
-import os
+from functools import cached_property
 
 import pandas as pd
 import torch
 
 from src.radar.plugins import ASPECT_NAMES, SCORE_COLUMNS, KeywordAspectSentimentV1
-from .encoder import BACKBONE, CHECKPOINT, REVISION, ROOT, Encoder
+from .encoder import CHECKPOINT, REVISION, ROOT, Encoder
 from .labels import CLASSES
 from .model import AspectModel, aspect_scores
 
@@ -74,17 +72,3 @@ class PhoBertABSA(KeywordAspectSentimentV1):
     def score_article(self, title, sapo=""):
         row = self.annotate_news_frame(pd.DataFrame([dict(title=title, sapo=sapo)])).iloc[0]
         return row.aspect, float(row.sentiment_score), dict(zip(ASPECT_NAMES, row[SCORE_COLUMNS]))
-
-
-@lru_cache(maxsize=1)
-def get_production_absa_plugin():
-    mode = os.environ.get("RADAR_SENTIMENT", "auto")
-    if mode not in {"auto", "keyword", "phobert"}:
-        raise ValueError("RADAR_SENTIMENT phải là auto, keyword hoặc phobert.")
-    ready = (CHECKPOINT.exists() and (BACKBONE / "pytorch_model.bin").exists()
-             and find_spec("transformers") and find_spec("underthesea"))
-    if mode == "keyword" or (mode == "auto" and not ready):
-        return KeywordAspectSentimentV1()
-    if not ready:
-        raise RuntimeError("Cần requirements/absa.txt, backbone và checkpoint PhoBERT-ABSA.")
-    return PhoBertABSA()

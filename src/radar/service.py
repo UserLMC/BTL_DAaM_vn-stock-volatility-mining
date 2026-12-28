@@ -1,259 +1,63 @@
-"""Tầng dịch vụ nghiệp vụ trung tâm (RadarService) kết nối Storage, Registry, Spillover và Quant Engine."""
-
+"""Dữ liệu của bốn tab phát lại, giữ trong bộ nhớ suốt phiên chạy."""
 from __future__ import annotations
 
-from threading import Lock
+import json
 
 import numpy as np
 import pandas as pd
 
 from src.evaluation.protocol import EPS_VOL, split_by_date
 
-from .config import DEFAULT_MARKET_RULES, RadarConfig, get_radar_config
-from .competition import competition_status, frozen_forecasts, issue_forecasts, score_forecasts
-from .market_graph import build_live_panel_and_next_step, compute_spillover_analytics
+from .config import DEFAULT_MARKET_RULES, PROJECT_ROOT
+from .market_graph import compute_spillover_analytics
 from .model_comparison import research_comparison
-from .mlflow_registry import (
-    HAS_MLFLOW,
-    RadarModelRegistry,
-    compute_pointwise_qlike,
-    predict_with_saved_st_gat,
-)
+from .research import GRAPH_KEYS, RELEASE, ROOT, check, read_release
 from .plugins import ASPECT_NAMES, get_plugin_status
 from .quant_engine import (
     compute_capped_inverse_variance_weights,
     run_paper_trading_ledger,
     simulate_vn_portfolio,
 )
-from .storage import LiveRadarStore
-
-# Prefect tạo RadarService riêng cho từng flow trong cùng tiến trình API.
-_state_lock = Lock()
-_baseline_lock = Lock()
 
 
-class CheckpointUnavailable(RuntimeError):
-    """Radar can still serve the dashboard and sync raw data."""
+class ResearchRadar:
+    def __init__(self):
+        market, graph, sentiment, preds, baselines, meta = read_release()
+        dates = market["dates"]
+        self.ohlcv = pd.read_parquet(ROOT / "processed/market_ohlcv_vol.parquet")
+        self.vnindex = pd.read_parquet(ROOT / "processed/vnindex_ohlcv_vol.parquet")
+        articles = pd.read_parquet(ROOT / "processed/news_aligned.parquet")
+        scores = pd.read_parquet(RELEASE / "news_scores.parquet")
+        check(len(scores) == len(articles), "Lệch số lượng bài báo.")
+        articles = articles.reset_index(drop=True)
+        articles[scores.columns] = scores.reset_index(drop=True)
+        articles["trading_date"] = articles.trading_date.dt.strftime("%Y-%m-%d")
+        self.news = articles[articles.trading_date <= dates[-2]]
 
-
-class RadarService:
-    """Quản lý bộ nhớ đệm thông minh theo mtime và phục vụ dữ liệu cho FastAPI / CLI / Dashboard."""
-
-    research_mode = False
-
-    def __init__(self, config: RadarConfig | None = None):
-        self.config = config or get_radar_config()
-        self.store = LiveRadarStore(self.config)
-        self.registry = RadarModelRegistry(self.store)
-        self._cache_signature: tuple | None = None
-        self._cached_state: dict | None = None
-
-    def _current_signature(self) -> tuple:
-        ohlcv_m = self.store.ohlcv_path.stat().st_mtime_ns if self.store.ohlcv_path.exists() else 0
-        news_m = self.store.news_path.stat().st_mtime_ns if self.store.news_path.exists() else 0
-        files = [folder / name for folder in (self.registry.champion_dir, self.registry.challenger_dir)
-                 for name in ("checkpoint.pt", "metadata.json")]
-        files.append(self.registry.baselines_cache_path)
-        return (ohlcv_m, news_m, *(p.stat().st_mtime_ns if p.exists() else 0 for p in files))
-
-    def require_checkpoint(self) -> None:
-        missing = self.registry.missing_champion_files()
-        if missing:
-            raise CheckpointUnavailable(
-                f"Thiếu {', '.join(missing)} trong registry/champion của kho {self.config.cohort}. "
-                "Hãy khôi phục bộ checkpoint và metadata cùng phiên bản rồi nhấn Thử lại. "
-                "VieVolatility không tự huấn luyện."
-            )
-
-    def ensure_ready(self) -> dict:
-        boot = self.store.bootstrap_from_research(force=False)
-        try:
-            state = self._get_or_compute_state()
-        except CheckpointUnavailable as exc:
-            return {"status": "checkpoint_missing", "message": str(exc), "bootstrap": boot,
-                    "training": None}
-        issued = False
-        scored = score_forecasts(self.store, state["panel"])
-        if state["challenger_meta"]:
-            issued = issue_forecasts(self.store, state["panel"], dict(zip(
-                state["runs"], (state["next_pred"], state["challenger_next"])
-            )))
-        self._materialize_ledgers(state)
-        return {
-            "bootstrap": boot,
-            "status": "ready", "training": None,
-            "last_closed_date": state["panel"]["last_closed_date"],
-            "next_trading_date": state["panel"]["next_trading_date"],
-            "champion_version": state["champion_meta"].get("version", "v1"),
-            "paired_sessions_scored": scored, "paired_forecast_issued": issued,
-            "competition": competition_status(self.store, state["champion_meta"], state["challenger_meta"]),
-        }
-
-    def _get_or_compute_state(self) -> dict:
-        # Kiểm tra lại chữ ký sau khi lấy khóa để các request chờ dùng chung kết quả.
-        with _state_lock:
-            return self._load_state()
-
-    def _load_state(self) -> dict:
-        self.require_checkpoint()
-        if not self.store.is_bootstrapped():
-            self.store.bootstrap_from_research(force=False)
-
-        sig = self._current_signature()
-        if self._cached_state is not None and self._cache_signature == sig:
-            return self._cached_state
-
-        bundle, challenger = self.registry.load_active_bundles()
-        panel = build_live_panel_and_next_step(self.store, checkpoint=bundle["hyperparams"])
-        hist_preds, next_pred = predict_with_saved_st_gat(bundle, panel)
-        runs = (bundle["metadata"]["run_id"],)
-        challenger_next = None
-        if challenger:
-            runs += (challenger["metadata"]["run_id"],)
-            hp = challenger["hyperparams"]
-            other = panel
-            if any(hp.get(k) != panel[k] for k in ("window_size", "fevd_horizon", "top_k", "gamma")):
-                other = build_live_panel_and_next_step(self.store, checkpoint=hp)
-                if any(other[k] != panel[k] for k in ("tickers", "dates", "next_trading_date")):
-                    raise ValueError("Hai mô hình phải dự báo cùng phiên và cùng rổ.")
-            _, challenger_next = predict_with_saved_st_gat(challenger, other)
-            frozen = frozen_forecasts(self.store, panel, runs)
-            if frozen:
-                next_pred, challenger_next = frozen
-        spill_latest = compute_spillover_analytics(panel, target_date=panel["next_trading_date"])
-
-        self._cached_state = {
-            "panel": panel,
-            "champion_meta": bundle.get("metadata", {}),
-            "challenger_meta": challenger["metadata"] if challenger else None,
-            "runs": runs,
-            "challenger_next": challenger_next,
-            "hist_preds": hist_preds,
-            "next_pred": next_pred,
-            "baselines": {},
-            "price_mtime": sig[0],
-            "spill_latest": spill_latest,
-            "sent_panel": panel["sent_panel"],
-        }
-        self._cache_signature = sig
-        return self._cached_state
-
-    def _baseline(self, state: dict, name: str) -> np.ndarray | None:
-        """Only use saved predictions aligned with the current price snapshot."""
-        with _baseline_lock:
-            values = state["baselines"]
-            if name in values:
-                return values[name]
-            panel = state["panel"]
-            cache = self.registry.baselines_cache_path
-            if not cache.is_file() or cache.stat().st_mtime_ns < state["price_mtime"]:
-                return None
-            key = {"HAR-RV": "har_rv", "GARCH(1,1)": "garch", "XGBoost": "xgboost", "GRU": "gru"}[name]
-            with np.load(cache, allow_pickle=False) as data:
-                if ("dates" not in data or "tickers" not in data or key not in data
-                        or data["dates"].tolist() != panel["dates"]
-                        or data["tickers"].tolist() != panel["tickers"]):
-                    return None
-                preds = data[key]
-                # Warm-up and training dates can legitimately have no predictions.
-                test = split_by_date(panel["dates"])["test"]
-                if preds.shape != tuple(panel["y"].shape) or not np.isfinite(preds[test]).all():
-                    return None
-                values[name] = preds
-                return preds
-
-    def _materialize_ledgers(self, state: dict) -> None:
-        """Cập nhật bảng forecast_ledger và sổ cái Paper-Trading 1 tỷ VND trong SQLite."""
-        panel = state["panel"]
-        dates = panel["dates"]
-        next_date = panel["next_trading_date"]
-        tickers = panel["tickers"]
-        sectors = panel["sectors"]
-        y_np = panel["y"].numpy()
-        hist_preds = state["hist_preds"]
-        next_pred = state["next_pred"]
-        champ_ver = str(state["champion_meta"].get("version", "v1"))
-        top_sources = state["spill_latest"]["top_source_per_ticker"]
-        sent_arr = state["sent_panel"]["sentiment"]
-        cnt_arr = state["sent_panel"]["news_count"]
-
-        # Ghi 25 phiên đóng cửa gần nhất (có cả pred_vol & realized_vol) + phiên kế tiếp (chưa có realized_vol)
-        recent_start = max(10, len(dates) - 25)
-        forecast_rows: list[dict] = []
-
-        for ti in range(recent_start, len(dates)):
-            for ni, tk in enumerate(tickers):
-                pv = float(hist_preds[ti, ni])
-                rv = float(y_np[ti, ni])
-                hist_col = y_np[:ti, ni]
-                pct = float(np.mean(hist_col <= pv) * 100.0) if len(hist_col) > 0 else 50.0
-                regime = (
-                    "HIGH" if pct >= 90 else ("ELEVATED" if pct >= 75 else ("NORMAL" if pct >= 30 else "LOW"))
-                )
-                asp_vec = sent_arr[ti, ni]
-                dom_idx = int(np.argmax(np.abs(asp_vec)))
-                forecast_rows.append(
-                    {
-                        "target_date": dates[ti],
-                        "ticker": tk,
-                        "sector": sectors[ni],
-                        "model_name": state["champion_meta"]["model_name"],
-                        "model_version": champ_ver,
-                        "pred_vol": round(pv, 6),
-                        "realized_vol": round(rv, 6),
-                        "qlike_error": round(compute_pointwise_qlike(rv, pv), 6),
-                        "sq_error": round((rv - pv) ** 2, 10),
-                        "risk_regime": regime,
-                        "vol_percentile": round(pct, 1),
-                        "top_spillover_from": top_sources.get(tk, ""),
-                        "news_count_3d": int(cnt_arr[max(0, ti - 2) : ti + 1, ni].sum()),
-                        "sentiment_score": round(float(asp_vec.sum()), 4),
-                        "aspect_driver": ASPECT_NAMES[dom_idx],
-                    }
-                )
-
-        # Phiên kế tiếp T_next (Pre-Market Forecast)
-        ti_next = len(dates)
-        for ni, tk in enumerate(tickers):
-            pv = float(next_pred[ni])
-            pct = float(np.mean(y_np[:, ni] <= pv) * 100.0)
-            regime = (
-                "HIGH" if pct >= 90 else ("ELEVATED" if pct >= 75 else ("NORMAL" if pct >= 30 else "LOW"))
-            )
-            asp_vec = sent_arr[ti_next, ni]
-            dom_idx = int(np.argmax(np.abs(asp_vec)))
-            forecast_rows.append(
-                {
-                    "target_date": next_date,
-                    "ticker": tk,
-                    "sector": sectors[ni],
-                    "model_name": state["champion_meta"]["model_name"],
-                    "model_version": champ_ver,
-                    "pred_vol": round(pv, 6),
-                    "realized_vol": None,
-                    "qlike_error": None,
-                    "sq_error": None,
-                    "risk_regime": regime,
-                    "vol_percentile": round(pct, 1),
-                    "top_spillover_from": top_sources.get(tk, ""),
-                    "news_count_3d": int(cnt_arr[max(0, ti_next - 2) : ti_next + 1, ni].sum()),
-                    "sentiment_score": round(float(asp_vec.sum()), 4),
-                    "aspect_driver": ASPECT_NAMES[dom_idx],
-                }
-            )
-
-        self.store.upsert_forecasts(forecast_rows)
-
-        self._materialize_paper(panel, hist_preds)
+        # Forecast and spillover views end one session earlier than the scored backtest.
+        adjacency = graph["A_t"].numpy()
+        sector = graph["sector_spillover"].numpy()
+        panel = dict(market, sector_names=graph["sector_names"], last_closed_date=dates[-2],
+                     next_trading_date=dates[-1], **{k: graph[k] for k in GRAPH_KEYS})
+        forecast = dict(panel, dates=dates[:-1], y=market["y"][:-1],
+                        sector_spillover=sector[:-1], sector_spillover_next=sector[-1],
+                        A_contagion=adjacency[:-1], A_contagion_next=adjacency[-1])
+        daily = {k: sentiment[k].numpy() for k in ("sentiment", "news_count", "news_shock", "dispersion")}
+        self.evaluation = dict(panel=panel, hist_preds=preds, baselines=baselines, champion_meta=meta,
+                               sent_panel=daily, next_pred=preds[-1])
+        self.forecast = dict(self.evaluation, panel=forecast, hist_preds=preds[:-1],
+                             baselines={k: a[:-1] for k, a in baselines.items()},
+                             spill_latest=compute_spillover_analytics(forecast))
+        self._materialize_paper(panel, preds)
 
     def _materialize_paper(self, panel, hist_preds):
         dates, tickers, sectors = panel["dates"], panel["tickers"], panel["sectors"]
-        # Khởi tạo / cập nhật sổ cái Live Paper-Trading trên tập Out-of-Sample (Test -> phiên mới nhất)
+        # Khởi tạo / cập nhật sổ cái mô phỏng trên tập Test
         periods = split_by_date(dates)
         test_sl = periods["test"]
         oos_dates = dates[test_sl]
         opens, closes, _ = self._extract_price_matrices(oos_dates, tickers)
-        vni_df = self.store.load_vnindex().set_index("trading_date").loc[oos_dates]
+        vni_df = self.vnindex.set_index("trading_date").loc[oos_dates]
         targets = compute_capped_inverse_variance_weights(hist_preds[test_sl])
         ledger = run_paper_trading_ledger(
             dates=oos_dates,
@@ -265,16 +69,16 @@ class RadarService:
             vni_opens_raw=vni_df["open"].to_numpy(dtype=np.float64),
             vni_closes_raw=vni_df["close"].to_numpy(dtype=np.float64),
         )
-        self.store.save_paper_trading_snapshot(
-            nav_rows=ledger["nav_rows"],
-            position_rows=ledger["position_rows"],
-            order_rows=ledger["order_rows"],
-        )
+        self.paper = {
+            "nav_history": ledger["nav_rows"],
+            "positions": ledger["position_rows"],
+            "orders": ledger["order_rows"][-150:][::-1],
+        }
 
     def _extract_price_matrices(
         self, dates_subset: list[str], tickers: list[str]
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray | None]:
-        ohlcv = self.store.load_ohlcv()
+        ohlcv = self.ohlcv
         all_dates = sorted(ohlcv["trading_date"].unique().tolist())
         first_idx = all_dates.index(dates_subset[0])
         prev_close_vec = None
@@ -290,37 +94,22 @@ class RadarService:
         )
         return panel_px[:, :, 0], panel_px[:, :, 1], prev_close_vec
 
-    def _forecast_state(self):
-        return self._get_or_compute_state()
-
     def get_health(self) -> dict:
-        try:
-            state = self._forecast_state()
-        except CheckpointUnavailable as exc:
-            return {"status": "checkpoint_missing", "service": "VieVolatility", "message": str(exc)}
-        panel = state["panel"]
+        panel = self.forecast["panel"]
         return {
             "status": "ok",
             "service": "VieVolatility",
-            "cohort": self.config.cohort,
-            "research_mode": self.research_mode,
+            "cohort": panel["cohort"],
+            "research_mode": True,
             "last_closed_date": panel["last_closed_date"],
             "next_trading_date": panel["next_trading_date"],
             "n_tickers": len(panel["tickers"]),
             "total_sessions": len(panel["dates"]),
-            "storage": self.store.engine_info(),
-            "mlflow": {
-                "sdk_installed": HAS_MLFLOW,
-                "tracking_uri": self.config.mlflow_tracking_uri,
-                "experiment": self.config.mlflow_experiment,
-                "champion": state["champion_meta"],
-                "challenger": state["challenger_meta"],
-            },
-            "plugins": get_plugin_status(state["champion_meta"]),
+            "plugins": get_plugin_status(self.forecast["champion_meta"]),
         }
 
     def get_pre_market_radar(self) -> dict:
-        state = self._forecast_state()
+        state = self.forecast
         panel = state["panel"]
         dates = panel["dates"]
         next_date = panel["next_trading_date"]
@@ -374,7 +163,7 @@ class RadarService:
         rows.sort(key=lambda r: r["pred_daily_vol_pct"], reverse=True)
 
         # Tin tức gần nhất để hiển thị bên cạnh cảnh báo rủi ro
-        news_df = self.store.load_news()
+        news_df = self.news
         recent_news = []
         if not news_df.empty:
             latest_n = news_df.sort_values("trading_date", ascending=False).head(25)
@@ -388,7 +177,7 @@ class RadarService:
 
         return {
             "target_date": next_date,
-            "research_mode": self.research_mode,
+            "research_mode": True,
             "last_closed_date": panel["last_closed_date"],
             "champion_model": {
                 "name": state["champion_meta"].get("model_name", "ST-GAT (Price + Graph)"),
@@ -409,7 +198,7 @@ class RadarService:
         }
 
     def get_ticker_detail(self, ticker: str, lookback: int = 90) -> dict:
-        state = self._forecast_state()
+        state = self.forecast
         panel = state["panel"]
         tk = ticker.upper()
         if tk not in panel["tickers"]:
@@ -418,12 +207,12 @@ class RadarService:
         dates = panel["dates"][-lookback:]
         realized = (panel["y"].numpy()[-lookback:, ni] * 100.0).round(4).tolist()
         predicted = (state["hist_preds"][-lookback:, ni] * 100.0).round(4).tolist()
-        har = self._baseline(state, "HAR-RV")
+        har = state["baselines"].get("HAR-RV")
         har_pred = []
         if har is not None and np.isfinite(har[-lookback:, ni]).all():
             har_pred = (har[-lookback:, ni] * 100.0).round(4).tolist()
 
-        news_df = self.store.load_news()
+        news_df = self.news
         tk_news = []
         if not news_df.empty:
             sub = news_df[news_df["ticker"] == tk].sort_values("trading_date", ascending=False).head(15)
@@ -437,6 +226,7 @@ class RadarService:
             "next_trading_date": panel["next_trading_date"],
             "next_pred_daily_vol_pct": round(float(state["next_pred"][ni] * 100.0), 4),
             "dates": dates,
+            "test_realized_pct": float(self.evaluation["panel"]["y"][-1, ni]) * 100,
             "realized_daily_vol_pct": realized,
             "st_gat_pred_daily_vol_pct": predicted,
             "har_rv_pred_daily_vol_pct": har_pred,
@@ -444,7 +234,7 @@ class RadarService:
         }
 
     def get_spillover_network(self, target_date: str | None = None) -> dict:
-        state = self._forecast_state()
+        state = self.forecast
         return compute_spillover_analytics(state["panel"], target_date=target_date)
 
     def run_backtest_comparison(
@@ -458,7 +248,7 @@ class RadarService:
         sell_cost_bps: float = DEFAULT_MARKET_RULES.total_sell_cost_bps,
     ) -> dict:
         """So sánh trực tiếp chiến lược ST-GAT có T+2.5 & Turnover Control với bản Naive Daily và các Baseline."""
-        state = self._get_or_compute_state()
+        state = self.evaluation
         panel = state["panel"]
         periods = split_by_date(panel["dates"])
         test_sl = periods["test"]
@@ -503,7 +293,7 @@ class RadarService:
         ]
 
         for b_name in ("GARCH(1,1)", "HAR-RV", "XGBoost"):
-            baseline = self._baseline(state, b_name)
+            baseline = state["baselines"].get(b_name)
             if baseline is None:
                 continue
             b_targets = compute_capped_inverse_variance_weights(baseline[test_sl], max_weight=max_weight)
@@ -579,7 +369,7 @@ class RadarService:
             dd_series[strat_name] = np.round(res["net_drawdown"] * 100.0, 3).tolist()
 
         # Benchmark VN-Index
-        vni_df = self.store.load_vnindex().set_index("trading_date").loc[test_dates]
+        vni_df = self.vnindex.set_index("trading_date").loc[test_dates]
         vni_o = vni_df[["open"]].to_numpy(dtype=np.float64)
         vni_c = vni_df[["close"]].to_numpy(dtype=np.float64)
         vni_res = simulate_vn_portfolio(
@@ -612,7 +402,9 @@ class RadarService:
                 sector_alloc.append({"sector": sec, "mean_weight_pct": round(w_sec, 2)})
             sector_alloc.sort(key=lambda x: x["mean_weight_pct"], reverse=True)
 
+        published = pd.read_csv(PROJECT_ROOT / "reports/portfolio_backtest_metrics.csv")
         return {
+            "published": json.loads(published.to_json(orient="records", double_precision=15)),
             "first_date": test_dates[0],
             "last_date": test_dates[-1],
             "n_sessions": n_days,
@@ -635,12 +427,7 @@ class RadarService:
         }
 
     def get_paper_trading_summary(self) -> dict:
-        self.require_checkpoint()
-        pt = self.store.get_paper_trading_state(max_orders=150)
-        if not pt["nav_history"]:
-            self.ensure_ready()
-            pt = self.store.get_paper_trading_state(max_orders=150)
-
+        pt = self.paper
         navs = pt["nav_history"]
         latest = navs[-1] if navs else {}
         init_cap = DEFAULT_MARKET_RULES.initial_capital_vnd
@@ -668,8 +455,8 @@ class RadarService:
         }
 
     def get_monitoring_overview(self, rolling_window: int = 20) -> dict:
-        """Theo dõi Drift mô hình trực tuyến (Rolling QLIKE/RMSE so với HAR-RV & GARCH) + MLflow + Data Quality."""
-        state = self._get_or_compute_state()
+        """Đối chiếu sai số trượt và các kiểm định trên tập Test."""
+        state = self.evaluation
         panel = state["panel"]
         periods = split_by_date(panel["dates"])
         test_sl = periods["test"]
@@ -690,10 +477,10 @@ class RadarService:
                 return []
             return (predictions[test_sl].mean(axis=1) * 100.0).round(4).tolist()
 
-        har_preds = self._baseline(state, "HAR-RV")
-        gar_preds = self._baseline(state, "GARCH(1,1)")
-        xgb_preds = self._baseline(state, "XGBoost")
-        gru_preds = self._baseline(state, "GRU")
+        har_preds = state["baselines"].get("HAR-RV")
+        gar_preds = state["baselines"].get("GARCH(1,1)")
+        xgb_preds = state["baselines"].get("XGBoost")
+        gru_preds = state["baselines"].get("GRU")
 
         s_st = rolling(state["hist_preds"])
         s_har = rolling(har_preds)
@@ -704,31 +491,6 @@ class RadarService:
         v_gar = vol_series(gar_preds)
         v_xgb = vol_series(xgb_preds)
         v_gru = vol_series(gru_preds)
-
-        # Khi GRU được lưu ở cache phiên trước (lệch độ dài ngày), ghép các ngày kiểm thử trùng khớp.
-        if not s_gru and self.registry.baselines_cache_path.is_file():
-            with np.load(self.registry.baselines_cache_path, allow_pickle=False) as archive:
-                if {"dates", "tickers", "gru"}.issubset(archive.files) and archive["tickers"].tolist() == panel["tickers"]:
-                    saved_dates = archive["dates"].tolist()
-                    saved_test = split_by_date(saved_dates)["test"]
-                    saved_gru = archive["gru"][saved_test]
-                    y_by_date = dict(zip(dates_oos, y_oos))
-                    gru_vol_map = {}
-                    gru_q_map = {}
-                    for day, preds_row in zip(saved_dates[saved_test], saved_gru):
-                        if np.isfinite(preds_row).all():
-                            gru_vol_map[day] = round(float(preds_row.mean()) * 100.0, 4)
-                            if day in y_by_date:
-                                ratio = (y_by_date[day] / np.maximum(preds_row, EPS_VOL)) ** 2
-                                gru_q_map[day] = float(np.mean(ratio - np.log(ratio) - 1.0))
-                    if gru_vol_map:
-                        v_gru = [gru_vol_map.get(day) for day in dates_oos]
-                    q_gru_raw = pd.Series([gru_q_map.get(day, np.nan) for day in dates_oos], dtype="float64")
-                    if q_gru_raw.notna().sum() >= 5:
-                        first_v, last_v = q_gru_raw.first_valid_index(), q_gru_raw.last_valid_index()
-                        rolled = q_gru_raw.rolling(rolling_window, min_periods=5).mean()
-                        rolled.loc[first_v:last_v] = rolled.loc[first_v:last_v].bfill()
-                        s_gru = [round(float(v), 4) if pd.notna(v) else None for v in rolled]
 
         latest_st_q = s_st[-1]
         latest_har_q = s_har[-1] if s_har else None
@@ -755,7 +517,7 @@ class RadarService:
 
         # Thống kê nghiên cứu gốc (stat_tests.csv & graph_grid_search.csv) để bảo toàn giá trị phân tích cũ
         research_evidence = {}
-        stat_path = self.config.research_data_dir / "processed/stat_tests.csv"
+        stat_path = ROOT / "processed/stat_tests.csv"
         if stat_path.exists():
             st_df = pd.read_csv(stat_path)
             research_evidence["adf_arch_summary"] = {
@@ -764,7 +526,7 @@ class RadarService:
                 "volatility_stationary_count": int(st_df["vol_stationary"].sum()),
                 "arch_effect_count": int(st_df["has_arch_effect"].sum()),
             }
-        grid_path = self.config.research_data_dir / "processed/graph_grid_search.csv"
+        grid_path = ROOT / "processed/graph_grid_search.csv"
         if grid_path.exists():
             g_df = pd.read_csv(grid_path).sort_values(["val_qlike", "val_rmse"]).head(5)
             fields = ["window_size", "top_k", "gamma", "fevd_horizon", "val_qlike", "val_rmse", "n_runs"]
@@ -775,8 +537,7 @@ class RadarService:
         active_models = [champion]
         return {
             "active_models": active_models,
-            "research_comparison": research_comparison(self.config, active_models),
-            "competition": None,
+            "research_comparison": research_comparison(panel["cohort"], active_models),
             "drift_gate": {
                 "status": drift_status,
                 "rolling_window_days": rolling_window,
@@ -803,9 +564,7 @@ class RadarService:
             "champion": state["champion_meta"],
             "forecast_graph": {key: state["panel"][key]
                                for key in ("window_size", "top_k", "gamma", "fevd_horizon")},
-            "mlflow_runs": list(reversed(self.registry.load_runs_history()[-20:])),
             "plugins": get_plugin_status(state["champion_meta"]),
-            "audit_events": self.store.get_audit_events(limit=60),
             "research_evidence": research_evidence,
             "artifacts_preserved": {
                 "notebooks": ["reports/market_news_eda.ipynb"],

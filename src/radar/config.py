@@ -1,17 +1,10 @@
-"""Cấu hình tập trung cho hệ thống VieVolatility (Production Layer)."""
+"""Cấu hình phát lại và quy tắc mô phỏng danh mục."""
 
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
-import os
-from pathlib import Path
-import tomllib
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
-PIPELINE_CONFIG_PATH = Path(os.environ.get("STOCK_CONFIG", PROJECT_ROOT / "pipeline.toml"))
-
-with PIPELINE_CONFIG_PATH.open("rb") as _stream:
-     RESEARCH_SETTINGS = tomllib.load(_stream)
+from src.settings import PROJECT as PROJECT_ROOT, SETTINGS as RESEARCH_SETTINGS
 
 
 @dataclass(frozen=True)
@@ -47,57 +40,4 @@ class VNMarketRules:
         return data
 
 
-@dataclass(frozen=True)
-class RadarConfig:
-    """Cấu hình đường dẫn dữ liệu live, MLflow và API."""
-
-    cohort: str = os.environ.get("RADAR_COHORT", "preperiod")
-    live_dir: Path = Path(os.environ.get("RADAR_LIVE_DIR", PROJECT_ROOT / "data/live")).resolve()
-    mlflow_tracking_uri: str = os.environ.get(
-        "MLFLOW_TRACKING_URI", f"file://{(PROJECT_ROOT / 'mlruns').resolve().as_posix()}"
-    )
-    mlflow_experiment: str = os.environ.get("MLFLOW_EXPERIMENT_NAME", "vn_stock_risk_contagion_radar")
-    mlflow_model_name: str = os.environ.get("MLFLOW_MODEL_NAME", "vn_volatility_stgat")
-    admin_token: str = os.environ.get("RADAR_ADMIN_TOKEN", "")
-    window_size: int = int(RESEARCH_SETTINGS["graph"]["window"])
-    fevd_horizon: int = int(RESEARCH_SETTINGS["graph"]["horizon"])
-    train_pct: int = int(RESEARCH_SETTINGS["evaluation"]["train_pct"])
-    validation_pct: int = int(RESEARCH_SETTINGS["evaluation"]["validation_pct"])
-
-    @property
-    def research_data_dir(self) -> Path:
-        if self.cohort == "preperiod":
-            return PROJECT_ROOT / "data/preperiod"
-        return PROJECT_ROOT / "data"
-
-    @property
-    def registry_dir(self) -> Path:
-        override = os.environ.get("RADAR_REGISTRY_DIR")
-        if override and self.live_dir == Path(os.environ.get("RADAR_LIVE_DIR", "")).resolve():
-            return Path(override)
-        return self.live_dir / "registry"
-
-    @property
-    def sqlite_path(self) -> Path:
-        return self.live_dir / "radar_state.db"
-
-
 DEFAULT_MARKET_RULES = VNMarketRules()
-
-
-def get_radar_config(live_dir: Path | None = None, cohort: str | None = None) -> RadarConfig:
-    cfg = RadarConfig()
-    if live_dir is None and cohort is None:
-        return cfg
-    return RadarConfig(
-        cohort=cohort or cfg.cohort,
-        live_dir=(live_dir or cfg.live_dir).resolve(),
-        mlflow_tracking_uri=cfg.mlflow_tracking_uri,
-        mlflow_experiment=cfg.mlflow_experiment,
-        mlflow_model_name=cfg.mlflow_model_name,
-        admin_token=cfg.admin_token,
-        window_size=cfg.window_size,
-        fevd_horizon=cfg.fevd_horizon,
-        train_pct=cfg.train_pct,
-        validation_pct=cfg.validation_pct,
-    )

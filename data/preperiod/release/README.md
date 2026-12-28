@@ -17,7 +17,7 @@ python -m src.radar.research --verify
 python -m src.radar.research
 ```
 
-Nếu cổng đã dùng, thêm `--port 8001` và mở http://127.0.0.1:8001. Dừng bằng Ctrl+C. Chế độ này dùng kho tạm, chặn đồng bộ và chỉ suy luận. Không cần tải trọng số PhoBERT hay khôi phục kho vận hành.
+Nếu cổng đã dùng, thêm `--port 8001` và mở http://127.0.0.1:8001. Dừng bằng Ctrl+C. Chế độ này đọc dữ liệu đã lưu vào bộ nhớ và chỉ suy luận. Điểm PhoBERT đã có sẵn.
 
 ## Đối chiếu bốn tab
 
@@ -33,7 +33,7 @@ python -m unittest discover -s tests -p test_research_release.py
 python -m src.radar.research --export VieVolatility-Preperiod-2025.1.zip
 ```
 
-Chọn tên ZIP chưa tồn tại. Bản xuất gồm mã nguồn, giao diện, kiểm thử, checkpoint, đầu vào và báo cáo cần thiết. Thư viện Python được cài riêng. Kho live và tệp cấu hình cá nhân không đi kèm.
+Chọn tên ZIP chưa tồn tại. Bản xuất gồm mã nguồn, giao diện, kiểm thử, checkpoint, đầu vào và báo cáo cần thiết. Thư viện Python được cài riêng. Tệp cấu hình cá nhân không đi kèm.
 
 Trong `data/preperiod/release/`, `manifest.json` lưu SHA-256 của đầu vào. `news_scores.parquet` lưu điểm theo đúng thứ tự của `processed/news_aligned.parquet`, lấy từ bộ nhớ đệm PhoBERT đã chấm. `baselines.npz` lưu dự báo HAR-RV, GARCH và XGBoost kèm trục ngày và mã. Hai tệp này phục vụ phát lại, không dùng để chấm tin mới.
 
