@@ -2,14 +2,22 @@
 from functools import cached_property, lru_cache
 from importlib.util import find_spec
 import os
+from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 import pandas as pd
 import torch
 
 from src.radar.plugins import ASPECT_NAMES, SCORE_COLUMNS, KeywordAspectSentimentV1
+from src.settings import PROJECT
 from .encoder import BACKBONE, CHECKPOINT, REVISION, ROOT, Encoder
 from .labels import CLASSES
 from .model import AspectModel, aspect_scores
+
+
+def _live_cache_path() -> Path:
+    live_dir = Path(os.environ.get("RADAR_LIVE_DIR", PROJECT / "data/live")).resolve()
+    return live_dir / "absa_live_cache.parquet"
 
 
 class PhoBertABSA(KeywordAspectSentimentV1):
@@ -46,10 +54,45 @@ class PhoBertABSA(KeywordAspectSentimentV1):
 
     @cached_property
     def lookup(self):
-        path = ROOT / "cache/scored.parquet"
-        if path.exists() and path.stat().st_mtime_ns >= CHECKPOINT.stat().st_mtime_ns:
-            return pd.read_parquet(path)
-        return pd.DataFrame()
+        frames = []
+        base_path = ROOT / "cache/scored.parquet"
+        if base_path.exists() and base_path.stat().st_mtime_ns >= CHECKPOINT.stat().st_mtime_ns:
+            frames.append(pd.read_parquet(base_path))
+        live_path = _live_cache_path()
+        if live_path.exists() and live_path.stat().st_mtime_ns >= CHECKPOINT.stat().st_mtime_ns:
+            try:
+                frames.append(pd.read_parquet(live_path))
+            except Exception:
+                pass
+        if not frames:
+            return pd.DataFrame()
+        combined = pd.concat(frames)
+        return combined[~combined.index.duplicated(keep="last")]
+
+    def _persist_live_cache(self, extra: pd.DataFrame) -> None:
+        """Ghi nối kết quả chấm tin mới vào cache ghi được để không phải encode lại khi khởi động lại."""
+        if extra.empty:
+            return
+        try:
+            target = _live_cache_path()
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if target.exists():
+                existing = pd.read_parquet(target)
+                merged = pd.concat([existing, extra])
+                merged = merged[~merged.index.duplicated(keep="last")]
+            else:
+                merged = extra
+            with NamedTemporaryFile(dir=target.parent, suffix=".parquet", delete=False) as tmp:
+                tmp_path = Path(tmp.name)
+            try:
+                merged.to_parquet(tmp_path)
+                tmp_path.replace(target)
+            except BaseException:
+                tmp_path.unlink(missing_ok=True)
+                raise
+        except Exception:
+            # Không làm gián đoạn suy luận nếu thư mục cache đang ở chế độ chỉ đọc.
+            pass
 
     def annotate_news_frame(self, news_df):
         from src.data_collection.clean_news import normalize_text, tokenize_vi
@@ -65,6 +108,8 @@ class PhoBertABSA(KeywordAspectSentimentV1):
             extra = self.predict(self.encoder.encode(missing.tolist()))
             extra.index = missing
             lookup = pd.concat([lookup, extra])
+            self.lookup = lookup
+            self._persist_live_cache(extra)
         result = news_df.copy()
         aligned = lookup.reindex(tokens)
         for column in [*SCORE_COLUMNS, "aspect", "sentiment_score"]:

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from datetime import date, datetime, timedelta, timezone
+from hashlib import sha256
+import json
 from threading import Lock
 
 import numpy as np
@@ -9,16 +12,32 @@ import pandas as pd
 
 from src.evaluation.protocol import EPS_VOL, split_by_date
 
-from .config import DEFAULT_MARKET_RULES, RadarConfig, get_radar_config
-from .competition import competition_status, frozen_forecasts, issue_forecasts, score_forecasts
+from .baselines_live import BASELINE_MODELS_FILE, load_baseline_models_meta, predict_incremental_baseline
+from .calendar import is_trading_day
+from .competition import (
+    competition_status,
+    frozen_forecasts,
+    issue_forecasts,
+    list_forward_log,
+    score_forecasts,
+)
+from .config import (
+    DEFAULT_MARKET_RULES,
+    RadarConfig,
+    get_radar_config,
+    get_ticker_exchange,
+    get_ticker_price_limit,
+)
 from .market_graph import build_live_panel_and_next_step, compute_spillover_analytics
-from .model_comparison import research_comparison
 from .mlflow_registry import (
     HAS_MLFLOW,
     RadarModelRegistry,
     compute_pointwise_qlike,
     predict_with_saved_st_gat,
+    predict_with_saved_st_gat_detailed,
 )
+from .model_comparison import research_comparison
+from .news_alignment import annotate_forecast_dates
 from .plugins import ASPECT_NAMES, get_plugin_status
 from .quant_engine import (
     compute_capped_inverse_variance_weights,
@@ -27,13 +46,51 @@ from .quant_engine import (
 )
 from .storage import LiveRadarStore
 
-# Prefect tạo RadarService riêng cho từng flow trong cùng tiến trình API.
+ICT = timezone(timedelta(hours=7))
+
+# Lưu tham chiếu gốc để unit test patch `predict_with_saved_st_gat` vẫn hoạt động chính xác.
+_ORIG_PREDICT_ST_GAT = predict_with_saved_st_gat
+
+# Prefect / background threads tạo RadarService riêng trong cùng tiến trình API.
 _state_lock = Lock()
 _baseline_lock = Lock()
 
 
 class CheckpointUnavailable(RuntimeError):
     """Radar can still serve the dashboard and sync raw data."""
+
+
+def compute_freshness(last_closed_date: str, now_ict: datetime | None = None) -> dict:
+    """Đánh giá độ tươi của dữ liệu giá đóng cửa so với lịch giao dịch HOSE hiện tại (ICT)."""
+    now = (now_ict or datetime.now(ICT)).astimezone(ICT)
+    expected = now.date() if (now.hour, now.minute) >= (15, 30) else (now.date() - timedelta(days=1))
+    while not is_trading_day(expected):
+        expected -= timedelta(days=1)
+
+    last_d = date.fromisoformat(str(last_closed_date)[:10])
+    missed = 0
+    if last_d < expected:
+        cur = last_d + timedelta(days=1)
+        while cur <= expected:
+            if is_trading_day(cur):
+                missed += 1
+            cur += timedelta(days=1)
+
+    is_stale = missed >= 1
+    expected_iso = expected.isoformat()
+    if is_stale:
+        msg = (
+            f"Dữ liệu giá đóng cửa mới đến {last_closed_date}, chậm {missed} phiên so với phiên đóng cửa gần nhất ({expected_iso})."
+        )
+    else:
+        msg = f"Dữ liệu giá đóng cửa đã cập nhật đến phiên gần nhất ({last_closed_date})."
+    return {
+        "last_closed_date": str(last_closed_date)[:10],
+        "expected_last_closed_date": expected_iso,
+        "is_stale": is_stale,
+        "stale_sessions": missed,
+        "message": msg,
+    }
 
 
 class RadarService:
@@ -51,9 +108,13 @@ class RadarService:
     def _current_signature(self) -> tuple:
         ohlcv_m = self.store.ohlcv_path.stat().st_mtime_ns if self.store.ohlcv_path.exists() else 0
         news_m = self.store.news_path.stat().st_mtime_ns if self.store.news_path.exists() else 0
-        files = [folder / name for folder in (self.registry.champion_dir, self.registry.challenger_dir)
-                 for name in ("checkpoint.pt", "metadata.json")]
+        files = [
+            folder / name
+            for folder in (self.registry.champion_dir, self.registry.challenger_dir)
+            for name in ("checkpoint.pt", "metadata.json")
+        ]
         files.append(self.registry.baselines_cache_path)
+        files.append(self.registry.registry_dir / BASELINE_MODELS_FILE)
         return (ohlcv_m, news_m, *(p.stat().st_mtime_ns if p.exists() else 0 for p in files))
 
     def require_checkpoint(self) -> None:
@@ -70,29 +131,58 @@ class RadarService:
         try:
             state = self._get_or_compute_state()
         except CheckpointUnavailable as exc:
-            return {"status": "checkpoint_missing", "message": str(exc), "bootstrap": boot,
-                    "training": None}
+            return {
+                "status": "checkpoint_missing",
+                "message": str(exc),
+                "bootstrap": boot,
+                "training": None,
+            }
         issued = False
         scored = score_forecasts(self.store, state["panel"])
         if state["challenger_meta"]:
-            issued = issue_forecasts(self.store, state["panel"], dict(zip(
-                state["runs"], (state["next_pred"], state["challenger_next"])
-            )))
+            issued = issue_forecasts(
+                self.store,
+                state["panel"],
+                dict(zip(state["runs"], (state["next_pred"], state["challenger_next"]))),
+            )
+            if issued:
+                state["forecast_status"] = "SEALED_PREMARKET"
         self._materialize_ledgers(state)
         return {
             "bootstrap": boot,
-            "status": "ready", "training": None,
+            "status": "ready",
+            "training": None,
             "last_closed_date": state["panel"]["last_closed_date"],
             "next_trading_date": state["panel"]["next_trading_date"],
+            "forecast_status": state.get("forecast_status", "PROVISIONAL"),
             "champion_version": state["champion_meta"].get("version", "v1"),
-            "paired_sessions_scored": scored, "paired_forecast_issued": issued,
+            "paired_sessions_scored": scored,
+            "paired_forecast_issued": issued,
             "competition": competition_status(self.store, state["champion_meta"], state["challenger_meta"]),
         }
 
     def _get_or_compute_state(self) -> dict:
-        # Kiểm tra lại chữ ký sau khi lấy khóa để các request chờ dùng chung kết quả.
         with _state_lock:
             return self._load_state()
+
+    def _infer_bundle(self, bundle: dict, panel: dict) -> dict:
+        if predict_with_saved_st_gat is not _ORIG_PREDICT_ST_GAT or (
+            "state_dict" not in bundle and "m0_members" not in bundle
+        ):
+            hist_preds, next_pred = predict_with_saved_st_gat(bundle, panel)
+            next_arr = np.asarray(next_pred, dtype=np.float64)
+            n = len(next_arr)
+            fresh_next = panel.get("fresh_news_mask_next", np.zeros(n, dtype=bool))
+            return {
+                "hist_preds": hist_preds,
+                "next_pred": next_arr,
+                "next_low": np.maximum(next_arr * 0.70, EPS_VOL),
+                "next_high": np.maximum(next_arr * 1.35, next_arr),
+                "next_std": np.zeros(n, dtype=np.float64),
+                "routing_branch": ["PRICE_GRAPH"] * n,
+                "fresh_news_mask_next": np.asarray(fresh_next, dtype=bool),
+            }
+        return predict_with_saved_st_gat_detailed(bundle, panel)
 
     def _load_state(self) -> dict:
         self.require_checkpoint()
@@ -105,9 +195,13 @@ class RadarService:
 
         bundle, challenger = self.registry.load_active_bundles()
         panel = build_live_panel_and_next_step(self.store, checkpoint=bundle["hyperparams"])
-        hist_preds, next_pred = predict_with_saved_st_gat(bundle, panel)
+        detail = self._infer_bundle(bundle, panel)
+        hist_preds = detail["hist_preds"]
+        next_pred = detail["next_pred"]
+
         runs = (bundle["metadata"]["run_id"],)
         challenger_next = None
+        forecast_status = "PROVISIONAL"
         if challenger:
             runs += (challenger["metadata"]["run_id"],)
             hp = challenger["hyperparams"]
@@ -116,10 +210,11 @@ class RadarService:
                 other = build_live_panel_and_next_step(self.store, checkpoint=hp)
                 if any(other[k] != panel[k] for k in ("tickers", "dates", "next_trading_date")):
                     raise ValueError("Hai mô hình phải dự báo cùng phiên và cùng rổ.")
-            _, challenger_next = predict_with_saved_st_gat(challenger, other)
+            challenger_next = self._infer_bundle(challenger, other)["next_pred"]
             frozen = frozen_forecasts(self.store, panel, runs)
             if frozen:
                 next_pred, challenger_next = frozen
+                forecast_status = "SEALED_PREMARKET"
         spill_latest = compute_spillover_analytics(panel, target_date=panel["next_trading_date"])
 
         self._cached_state = {
@@ -130,7 +225,14 @@ class RadarService:
             "challenger_next": challenger_next,
             "hist_preds": hist_preds,
             "next_pred": next_pred,
+            "next_low": detail["next_low"],
+            "next_high": detail["next_high"],
+            "next_std": detail["next_std"],
+            "routing_branch": detail["routing_branch"],
+            "fresh_news_mask_next": detail["fresh_news_mask_next"],
+            "forecast_status": forecast_status,
             "baselines": {},
+            "baselines_next": {},
             "price_mtime": sig[0],
             "spill_latest": spill_latest,
             "sent_panel": panel["sent_panel"],
@@ -138,25 +240,54 @@ class RadarService:
         self._cache_signature = sig
         return self._cached_state
 
+    def _oos_slice(self, state: dict) -> slice:
+        """Cố định mốc bắt đầu Out-of-Sample theo metadata của Champion thay vì trượt dần theo tổng số ngày."""
+        dates = state["panel"]["dates"]
+        if not self.research_mode:
+            test_start = state.get("champion_meta", {}).get("window", {}).get("test_start")
+            if test_start and test_start in dates:
+                start_idx = dates.index(test_start)
+                if start_idx < len(dates):
+                    return slice(start_idx, len(dates))
+        return split_by_date(dates)["test"]
+
     def _baseline(self, state: dict, name: str) -> np.ndarray | None:
-        """Only use saved predictions aligned with the current price snapshot."""
+        """Ưu tiên suy luận tăng dần từ `baselines_models.json`; fallback sang `baselines_predictions.npz` khớp phiên."""
         with _baseline_lock:
             values = state["baselines"]
             if name in values:
                 return values[name]
             panel = state["panel"]
+
+            # 1. Đường suy luận tăng dần (hoạt động vĩnh viễn trên mọi phiên live mới)
+            if not self.research_mode:
+                models_meta = load_baseline_models_meta(self.registry.registry_dir)
+                if models_meta is not None:
+                    inc = predict_incremental_baseline(name, models_meta, self.registry.registry_dir, panel)
+                    if inc is not None:
+                        hist_p, next_p = inc
+                        test = self._oos_slice(state)
+                        if hist_p.shape == tuple(panel["y"].shape) and np.isfinite(hist_p[test]).all():
+                            values[name] = hist_p
+                            state.setdefault("baselines_next", {})[name] = next_p
+                            return hist_p
+
+            # 2. Fallback sang file cache tĩnh (bảo toàn tương thích kiểm thử & bản nghiên cứu)
             cache = self.registry.baselines_cache_path
-            if not cache.is_file() or cache.stat().st_mtime_ns < state["price_mtime"]:
+            if not cache.is_file() or cache.stat().st_mtime_ns < state.get("price_mtime", 0):
                 return None
             key = {"HAR-RV": "har_rv", "GARCH(1,1)": "garch", "XGBoost": "xgboost", "GRU": "gru"}[name]
             with np.load(cache, allow_pickle=False) as data:
-                if ("dates" not in data or "tickers" not in data or key not in data
-                        or data["dates"].tolist() != panel["dates"]
-                        or data["tickers"].tolist() != panel["tickers"]):
+                if (
+                    "dates" not in data
+                    or "tickers" not in data
+                    or key not in data
+                    or data["dates"].tolist() != panel["dates"]
+                    or data["tickers"].tolist() != panel["tickers"]
+                ):
                     return None
                 preds = data[key]
-                # Warm-up and training dates can legitimately have no predictions.
-                test = split_by_date(panel["dates"])["test"]
+                test = self._oos_slice(state)
                 if preds.shape != tuple(panel["y"].shape) or not np.isfinite(preds[test]).all():
                     return None
                 values[name] = preds
@@ -177,7 +308,6 @@ class RadarService:
         sent_arr = state["sent_panel"]["sentiment"]
         cnt_arr = state["sent_panel"]["news_count"]
 
-        # Ghi 25 phiên đóng cửa gần nhất (có cả pred_vol & realized_vol) + phiên kế tiếp (chưa có realized_vol)
         recent_start = max(10, len(dates) - 25)
         forecast_rows: list[dict] = []
 
@@ -212,7 +342,6 @@ class RadarService:
                     }
                 )
 
-        # Phiên kế tiếp T_next (Pre-Market Forecast)
         ti_next = len(dates)
         for ni, tk in enumerate(tickers):
             pv = float(next_pred[ni])
@@ -243,18 +372,105 @@ class RadarService:
             )
 
         self.store.upsert_forecasts(forecast_rows)
+        self._materialize_paper(panel, hist_preds, state=state)
 
-        self._materialize_paper(panel, hist_preds)
-
-    def _materialize_paper(self, panel, hist_preds):
+    def _materialize_paper(self, panel, hist_preds, state: dict | None = None):
         dates, tickers, sectors = panel["dates"], panel["tickers"], panel["sectors"]
-        # Khởi tạo / cập nhật sổ cái Live Paper-Trading trên tập Out-of-Sample (Test -> phiên mới nhất)
-        periods = split_by_date(dates)
-        test_sl = periods["test"]
+        if state is not None:
+            test_sl = self._oos_slice(state)
+        else:
+            test_sl = split_by_date(dates)["test"]
         oos_dates = dates[test_sl]
-        opens, closes, _ = self._extract_price_matrices(oos_dates, tickers)
+        opens, closes, _, volumes, obs_mask = self._extract_market_matrices(oos_dates, tickers)
         vni_df = self.store.load_vnindex().set_index("trading_date").loc[oos_dates]
+        vni_o = vni_df["open"].to_numpy(dtype=np.float64)
+        vni_c = vni_df["close"].to_numpy(dtype=np.float64)
         targets = compute_capped_inverse_variance_weights(hist_preds[test_sl])
+
+        if self.research_mode:
+            ledger = run_paper_trading_ledger(
+                dates=oos_dates,
+                tickers=tickers,
+                sectors=sectors,
+                target_weights=targets,
+                open_prices_raw=opens,
+                close_prices_raw=closes,
+                vni_opens_raw=vni_o,
+                vni_closes_raw=vni_c,
+                enforce_cash_t25=False,
+            )
+            self.store.save_paper_trading_snapshot(
+                nav_rows=ledger["nav_rows"],
+                position_rows=ledger["position_rows"],
+                order_rows=ledger["order_rows"],
+            )
+            return
+
+        # Chế độ live: áp chuẩn TTCK VN (khóa tiền bán T+2.5, trần/sàn theo sàn, trượt giá, chặn mã ngừng GD)
+        # và vận hành append-only (chỉ nối thêm phiên mới, không xóa lịch sử lệnh cũ!).
+        price_limits = np.asarray(
+            panel.get("price_limits") or [get_ticker_price_limit(tk) for tk in tickers],
+            dtype=np.float64,
+        )
+        rules_sig = sha256(
+            json.dumps(
+                {
+                    "start_date": oos_dates[0],
+                    "tickers": tickers,
+                    "rules": DEFAULT_MARKET_RULES.to_dict(),
+                    "cash_t25": True,
+                },
+                sort_keys=True,
+            ).encode("utf-8")
+        ).hexdigest()[:16]
+
+        meta = self.store.get_paper_meta()
+        existing_nav = self.store.get_paper_trading_state(max_orders=1)["nav_history"]
+
+        if (
+            existing_nav
+            and meta.get("rules_sig") == rules_sig
+            and meta.get("start_date") == oos_dates[0]
+            and meta.get("last_date") in oos_dates
+            and "state_json" in meta
+        ):
+            last_d = meta["last_date"]
+            if last_d == oos_dates[-1]:
+                return
+            pos = oos_dates.index(last_d)
+            delta_sl = slice(pos + 1, len(oos_dates))
+            delta_ledger = run_paper_trading_ledger(
+                dates=oos_dates[delta_sl],
+                tickers=tickers,
+                sectors=sectors,
+                target_weights=targets[delta_sl],
+                open_prices_raw=opens[delta_sl],
+                close_prices_raw=closes[delta_sl],
+                vni_opens_raw=vni_o[delta_sl],
+                vni_closes_raw=vni_c[delta_sl],
+                observed_mask=obs_mask[delta_sl],
+                volumes=volumes[delta_sl],
+                price_limits=price_limits,
+                slippage_bps=DEFAULT_MARKET_RULES.default_slippage_bps,
+                adv_cap_pct=DEFAULT_MARKET_RULES.default_adv_cap_pct,
+                enforce_cash_t25=True,
+                initial_state=json.loads(meta["state_json"]),
+            )
+            self.store.append_paper_trading_delta(
+                new_nav_rows=delta_ledger["nav_rows"],
+                position_rows=delta_ledger["position_rows"],
+                new_order_rows=delta_ledger["order_rows"],
+            )
+            self.store.set_paper_meta(
+                {
+                    "rules_sig": rules_sig,
+                    "start_date": oos_dates[0],
+                    "last_date": oos_dates[-1],
+                    "state_json": json.dumps(delta_ledger["final_state"]),
+                }
+            )
+            return
+
         ledger = run_paper_trading_ledger(
             dates=oos_dates,
             tickers=tickers,
@@ -262,18 +478,32 @@ class RadarService:
             target_weights=targets,
             open_prices_raw=opens,
             close_prices_raw=closes,
-            vni_opens_raw=vni_df["open"].to_numpy(dtype=np.float64),
-            vni_closes_raw=vni_df["close"].to_numpy(dtype=np.float64),
+            vni_opens_raw=vni_o,
+            vni_closes_raw=vni_c,
+            observed_mask=obs_mask,
+            volumes=volumes,
+            price_limits=price_limits,
+            slippage_bps=DEFAULT_MARKET_RULES.default_slippage_bps,
+            adv_cap_pct=DEFAULT_MARKET_RULES.default_adv_cap_pct,
+            enforce_cash_t25=True,
         )
         self.store.save_paper_trading_snapshot(
             nav_rows=ledger["nav_rows"],
             position_rows=ledger["position_rows"],
             order_rows=ledger["order_rows"],
         )
+        self.store.set_paper_meta(
+            {
+                "rules_sig": rules_sig,
+                "start_date": oos_dates[0],
+                "last_date": oos_dates[-1],
+                "state_json": json.dumps(ledger["final_state"]),
+            }
+        )
 
-    def _extract_price_matrices(
+    def _extract_market_matrices(
         self, dates_subset: list[str], tickers: list[str]
-    ) -> tuple[np.ndarray, np.ndarray, np.ndarray | None]:
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray | None, np.ndarray, np.ndarray]:
         ohlcv = self.store.load_ohlcv()
         all_dates = sorted(ohlcv["trading_date"].unique().tolist())
         first_idx = all_dates.index(dates_subset[0])
@@ -285,13 +515,33 @@ class RadarService:
 
         indexed = ohlcv.set_index(["trading_date", "ticker"])
         grid = pd.MultiIndex.from_product([dates_subset, tickers], names=["trading_date", "ticker"])
-        panel_px = indexed.reindex(grid)[["open", "close"]].to_numpy(dtype=np.float64).reshape(
-            len(dates_subset), len(tickers), 2
-        )
-        return panel_px[:, :, 0], panel_px[:, :, 1], prev_close_vec
+        reidx = indexed.reindex(grid)
+        shape = (len(dates_subset), len(tickers))
+        opens = reidx["open"].to_numpy(dtype=np.float64).reshape(shape)
+        closes = reidx["close"].to_numpy(dtype=np.float64).reshape(shape)
+        volumes = reidx["volume"].fillna(0.0).to_numpy(dtype=np.float64).reshape(shape)
+        imputed = reidx["is_imputed"].fillna(True).astype(bool).to_numpy(dtype=bool).reshape(shape)
+        return opens, closes, prev_close_vec, volumes, ~imputed
+
+    def _extract_price_matrices(
+        self, dates_subset: list[str], tickers: list[str]
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray | None]:
+        opens, closes, prev_c, _, _ = self._extract_market_matrices(dates_subset, tickers)
+        return opens, closes, prev_c
 
     def _forecast_state(self):
         return self._get_or_compute_state()
+
+    def _freshness_info(self, last_closed_date: str) -> dict:
+        if self.research_mode:
+            return {
+                "last_closed_date": last_closed_date,
+                "expected_last_closed_date": last_closed_date,
+                "is_stale": False,
+                "stale_sessions": 0,
+                "message": "Bản phát lại nghiên cứu cố định.",
+            }
+        return compute_freshness(last_closed_date)
 
     def get_health(self) -> dict:
         try:
@@ -299,6 +549,15 @@ class RadarService:
         except CheckpointUnavailable as exc:
             return {"status": "checkpoint_missing", "service": "VieVolatility", "message": str(exc)}
         panel = state["panel"]
+        freshness = self._freshness_info(panel["last_closed_date"])
+        test_end = state["champion_meta"].get("window", {}).get("test_end")
+        model_age_days = None
+        if test_end:
+            try:
+                model_age_days = max((date.fromisoformat(panel["last_closed_date"]) - date.fromisoformat(test_end)).days, 0)
+            except Exception:
+                model_age_days = None
+
         return {
             "status": "ok",
             "service": "VieVolatility",
@@ -306,9 +565,13 @@ class RadarService:
             "research_mode": self.research_mode,
             "last_closed_date": panel["last_closed_date"],
             "next_trading_date": panel["next_trading_date"],
+            "forecast_status": "REPLAY" if self.research_mode else state.get("forecast_status", "PROVISIONAL"),
+            "freshness": freshness,
+            "model_age_days": model_age_days,
             "n_tickers": len(panel["tickers"]),
             "total_sessions": len(panel["dates"]),
             "storage": self.store.engine_info(),
+            "last_job_runs": [] if self.research_mode else self.store.get_recent_jobs(limit=5),
             "mlflow": {
                 "sdk_installed": HAS_MLFLOW,
                 "tracking_uri": self.config.mlflow_tracking_uri,
@@ -326,41 +589,61 @@ class RadarService:
         next_date = panel["next_trading_date"]
         tickers = panel["tickers"]
         sectors = panel["sectors"]
+        exchanges = panel.get("exchanges") or [get_ticker_exchange(tk) for tk in tickers]
+        price_limits = panel.get("price_limits") or [get_ticker_price_limit(tk, ex) for tk, ex in zip(tickers, exchanges)]
         y_np = panel["y"].numpy()
         next_pred = state["next_pred"]
+        next_low = state.get("next_low", np.maximum(next_pred * 0.70, EPS_VOL))
+        next_high = state.get("next_high", np.maximum(next_pred * 1.35, next_pred))
+        next_std = state.get("next_std", np.zeros_like(next_pred))
+        routing_branch = state.get("routing_branch", ["MULTIMODAL"] * len(tickers))
         last_realized = y_np[-1]
         spill = state["spill_latest"]
         sent_arr = state["sent_panel"]["sentiment"]
         cnt_arr = state["sent_panel"]["news_count"]
         shock_arr = state["sent_panel"]["news_shock"]
 
-        # Đề xuất tỷ trọng danh mục cho phiên kế tiếp (có áp trần tỷ trọng 12%)
         suggested_w = compute_capped_inverse_variance_weights(next_pred)
 
         rows = []
         ti_next = len(dates)
+        y_tail_252 = y_np[-252:]
         for ni, tk in enumerate(tickers):
             pv = float(next_pred[ni])
+            pl = float(next_low[ni])
+            ph = float(next_high[ni])
+            ps = float(next_std[ni])
             prev_rv = float(last_realized[ni])
             ma20_rv = float(y_np[-20:, ni].mean())
             pct = float(np.mean(y_np[:, ni] <= pv) * 100.0)
+            pct_252 = float(np.mean(y_tail_252[:, ni] <= pv) * 100.0)
             regime = (
                 "HIGH" if pct >= 90 else ("ELEVATED" if pct >= 75 else ("NORMAL" if pct >= 30 else "LOW"))
             )
             asp_vec = sent_arr[ti_next, ni]
             dom_idx = int(np.argmax(np.abs(asp_vec)))
+            fresh_cnt = int(cnt_arr[ti_next, ni])
             rows.append(
                 {
                     "ticker": tk,
                     "sector": sectors[ni],
+                    "exchange": exchanges[ni],
+                    "price_limit_pct": round(float(price_limits[ni]) * 100.0, 1),
                     "pred_daily_vol_pct": round(pv * 100.0, 3),
+                    "pred_low_daily_vol_pct": round(pl * 100.0, 3),
+                    "pred_high_daily_vol_pct": round(ph * 100.0, 3),
+                    "pred_uncertainty_pct": round(ps * 100.0, 3),
                     "pred_ann_vol_pct": round(pv * np.sqrt(252.0) * 100.0, 2),
                     "last_realized_vol_pct": round(prev_rv * 100.0, 3),
                     "ma20_vol_pct": round(ma20_rv * 100.0, 3),
                     "vol_change_vs_ma20_pct": round((pv / max(ma20_rv, EPS_VOL) - 1.0) * 100.0, 1),
                     "vol_percentile": round(pct, 1),
+                    "vol_percentile_252d": round(pct_252, 1),
                     "risk_regime": regime,
                     "top_spillover_source": spill["top_source_per_ticker"].get(tk, ""),
+                    "has_fresh_news": fresh_cnt > 0,
+                    "fresh_news_count": fresh_cnt,
+                    "routing_branch": routing_branch[ni],
                     "news_count_5d": int(cnt_arr[max(0, ti_next - 4) : ti_next + 1, ni].sum()),
                     "news_shock_z": round(float(shock_arr[ti_next, ni]), 2),
                     "sentiment_score": round(float(asp_vec.sum()), 3),
@@ -373,26 +656,42 @@ class RadarService:
             )
         rows.sort(key=lambda r: r["pred_daily_vol_pct"], reverse=True)
 
-        # Tin tức gần nhất để hiển thị bên cạnh cảnh báo rủi ro
         news_df = self.store.load_news()
         recent_news = []
         if not news_df.empty:
-            latest_n = news_df.sort_values("trading_date", ascending=False).head(25)
+            if not self.research_mode:
+                news_df = annotate_forecast_dates(
+                    news_df,
+                    dates + [next_date],
+                    cutoff_hm=self.config.premarket_cutoff,
+                )
+            else:
+                news_df = news_df.copy()
+                news_df["forecast_date"] = news_df["trading_date"].astype(str).str.slice(0, 10)
+            latest_n = news_df.sort_values("trading_date", ascending=False).head(25).copy()
+            latest_n["used_in_next_forecast"] = latest_n["forecast_date"].astype(str) == next_date
             recent_news = latest_n[
-                ["trading_date", "ticker", "sector", "source", "title", "aspect", "sentiment_score", "url"]
+                [
+                    "trading_date", "forecast_date", "used_in_next_forecast",
+                    "ticker", "sector", "source", "title", "aspect", "sentiment_score", "url",
+                ]
             ].fillna("").to_dict(orient="records")
 
         high_cnt = sum(1 for r in rows if r["risk_regime"] == "HIGH")
         elev_cnt = sum(1 for r in rows if r["risk_regime"] == "ELEVATED")
+        fresh_tickers_cnt = sum(1 for r in rows if r["has_fresh_news"])
         mean_ann_vol = round(float(np.mean([r["pred_ann_vol_pct"] for r in rows])), 2)
 
         return {
             "target_date": next_date,
             "research_mode": self.research_mode,
             "last_closed_date": panel["last_closed_date"],
+            "forecast_status": "REPLAY" if self.research_mode else state.get("forecast_status", "PROVISIONAL"),
+            "freshness": self._freshness_info(panel["last_closed_date"]),
             "champion_model": {
                 "name": state["champion_meta"].get("model_name", "ST-GAT (Price + Graph)"),
                 "version": state["champion_meta"].get("version", "v1"),
+                "architecture": state["champion_meta"].get("architecture", "single"),
                 "val_qlike": round(float(state["champion_meta"].get("metrics", {}).get("val_qlike", 0.0)), 6),
                 "test_qlike": round(float(state["champion_meta"].get("metrics", {}).get("test_qlike", 0.0)), 6),
             },
@@ -403,6 +702,7 @@ class RadarService:
                 "mean_predicted_ann_vol_pct": mean_ann_vol,
                 "high_risk_tickers": high_cnt,
                 "elevated_risk_tickers": elev_cnt,
+                "fresh_news_tickers": fresh_tickers_cnt,
             },
             "forecasts": rows,
             "recent_news": recent_news,
@@ -416,26 +716,47 @@ class RadarService:
             raise KeyError(f"Mã {tk} không thuộc danh mục theo dõi.")
         ni = panel["tickers"].index(tk)
         dates = panel["dates"][-lookback:]
+        next_date = panel["next_trading_date"]
         realized = (panel["y"].numpy()[-lookback:, ni] * 100.0).round(4).tolist()
         predicted = (state["hist_preds"][-lookback:, ni] * 100.0).round(4).tolist()
         har = self._baseline(state, "HAR-RV")
         har_pred = []
         if har is not None and np.isfinite(har[-lookback:, ni]).all():
             har_pred = (har[-lookback:, ni] * 100.0).round(4).tolist()
+        har_next = state.get("baselines_next", {}).get("HAR-RV")
+        har_next_pct = round(float(har_next[ni] * 100.0), 4) if har_next is not None else None
+
+        next_pred_val = float(state["next_pred"][ni])
+        next_low_val = float(state.get("next_low", np.maximum(state["next_pred"] * 0.70, EPS_VOL))[ni])
+        next_high_val = float(state.get("next_high", np.maximum(state["next_pred"] * 1.35, state["next_pred"]))[ni])
+        exchanges = panel.get("exchanges") or [get_ticker_exchange(t) for t in panel["tickers"]]
+        price_limits = panel.get("price_limits") or [get_ticker_price_limit(t, ex) for t, ex in zip(panel["tickers"], exchanges)]
 
         news_df = self.store.load_news()
         tk_news = []
         if not news_df.empty:
-            sub = news_df[news_df["ticker"] == tk].sort_values("trading_date", ascending=False).head(15)
-            tk_news = sub[
-                ["trading_date", "source", "title", "aspect", "sentiment_score", "url"]
-            ].fillna("").to_dict(orient="records")
+            sub = news_df[news_df["ticker"] == tk].copy()
+            if not sub.empty:
+                if not self.research_mode:
+                    sub = annotate_forecast_dates(sub, panel["dates"] + [next_date], cutoff_hm=self.config.premarket_cutoff)
+                else:
+                    sub["forecast_date"] = sub["trading_date"].astype(str).str.slice(0, 10)
+                sub = sub.sort_values("trading_date", ascending=False).head(15)
+                sub["used_in_next_forecast"] = sub["forecast_date"].astype(str) == next_date
+                tk_news = sub[
+                    ["trading_date", "forecast_date", "used_in_next_forecast", "source", "title", "aspect", "sentiment_score", "url"]
+                ].fillna("").to_dict(orient="records")
 
         return {
             "ticker": tk,
             "sector": panel["sectors"][ni],
-            "next_trading_date": panel["next_trading_date"],
-            "next_pred_daily_vol_pct": round(float(state["next_pred"][ni] * 100.0), 4),
+            "exchange": exchanges[ni],
+            "price_limit_pct": round(float(price_limits[ni]) * 100.0, 1),
+            "next_trading_date": next_date,
+            "next_pred_daily_vol_pct": round(next_pred_val * 100.0, 4),
+            "next_pred_low_pct": round(next_low_val * 100.0, 4),
+            "next_pred_high_pct": round(next_high_val * 100.0, 4),
+            "har_rv_next_pred_pct": har_next_pct,
             "dates": dates,
             "realized_daily_vol_pct": realized,
             "st_gat_pred_daily_vol_pct": predicted,
@@ -456,22 +777,33 @@ class RadarService:
         max_weight: float = DEFAULT_MARKET_RULES.default_max_weight,
         buy_cost_bps: float = DEFAULT_MARKET_RULES.total_buy_cost_bps,
         sell_cost_bps: float = DEFAULT_MARKET_RULES.total_sell_cost_bps,
+        slippage_bps: float = 0.0,
+        target_ann_vol: float | None = None,
     ) -> dict:
-        """So sánh trực tiếp chiến lược ST-GAT có T+2.5 & Turnover Control với bản Naive Daily và các Baseline."""
+        """So sánh trực tiếp chiến lược ST-GAT có T+2.5, biên độ theo sàn, chặn mã ngừng GD & tùy chọn Volatility Targeting."""
         state = self._get_or_compute_state()
         panel = state["panel"]
-        periods = split_by_date(panel["dates"])
-        test_sl = periods["test"]
+        test_sl = self._oos_slice(state)
         test_dates = panel["dates"][test_sl]
         tickers = panel["tickers"]
         sectors = panel["sectors"]
 
-        opens, closes, prev_c = self._extract_price_matrices(test_dates, tickers)
+        opens, closes, prev_c, _, obs_mask = self._extract_market_matrices(test_dates, tickers)
+        price_limits = np.asarray(
+            panel.get("price_limits") or [get_ticker_price_limit(tk) for tk in tickers],
+            dtype=np.float64,
+        )
         n_days, n_stocks = opens.shape
 
         st_preds = state["hist_preds"][test_sl]
         st_targets_capped = compute_capped_inverse_variance_weights(st_preds, max_weight=max_weight)
         st_targets_uncapped = compute_capped_inverse_variance_weights(st_preds, max_weight=1.0)
+
+        common_market_kw = dict(
+            price_limits=price_limits,
+            observed_mask=obs_mask,
+            slippage_bps=slippage_bps,
+        )
 
         sim_configs: list[tuple[str, np.ndarray, dict]] = [
             (
@@ -485,6 +817,9 @@ class RadarService:
                     max_weight=max_weight,
                     buy_cost_bps=buy_cost_bps,
                     sell_cost_bps=sell_cost_bps,
+                    target_ann_vol=target_ann_vol,
+                    est_vols=st_preds if target_ann_vol else None,
+                    **common_market_kw,
                 ),
             ),
             (
@@ -498,6 +833,7 @@ class RadarService:
                     max_weight=1.0,
                     buy_cost_bps=buy_cost_bps,
                     sell_cost_bps=sell_cost_bps,
+                    **common_market_kw,
                 ),
             ),
         ]
@@ -506,7 +842,8 @@ class RadarService:
             baseline = self._baseline(state, b_name)
             if baseline is None:
                 continue
-            b_targets = compute_capped_inverse_variance_weights(baseline[test_sl], max_weight=max_weight)
+            b_preds = baseline[test_sl]
+            b_targets = compute_capped_inverse_variance_weights(b_preds, max_weight=max_weight)
             sim_configs.append(
                 (
                     f"{b_name} (Controlled)",
@@ -519,6 +856,9 @@ class RadarService:
                         max_weight=max_weight,
                         buy_cost_bps=buy_cost_bps,
                         sell_cost_bps=sell_cost_bps,
+                        target_ann_vol=target_ann_vol,
+                        est_vols=b_preds if target_ann_vol else None,
+                        **common_market_kw,
                     ),
                 )
             )
@@ -536,20 +876,21 @@ class RadarService:
                     max_weight=1.0,
                     buy_cost_bps=buy_cost_bps,
                     sell_cost_bps=sell_cost_bps,
+                    **common_market_kw,
                 ),
             )
         )
 
-        # Chấm QLIKE tập Test cho từng mô hình dự báo để hiển thị song song
         y_test = panel["y"].numpy()[test_sl]
+        obs_test = panel["observed"].numpy()[test_sl].astype(bool) if "observed" in panel else obs_mask
         model_qlike: dict[str, float | None] = {}
         for label, arr in [
             ("ST-GAT (T+2.5 + Turnover Ctrl)", st_preds),
             ("ST-GAT (Naive Daily Rebalance)", st_preds),
             *((f"{name} (Controlled)", preds[test_sl]) for name, preds in state["baselines"].items()),
         ]:
-            yt = np.maximum(y_test, EPS_VOL)
-            yp = np.maximum(arr, EPS_VOL)
+            yt = np.maximum(y_test[obs_test], EPS_VOL)
+            yp = np.maximum(arr[obs_test], EPS_VOL)
             r = (yt ** 2) / (yp ** 2)
             model_qlike[label] = round(float(np.mean(r - np.log(r) - 1.0)), 6)
 
@@ -578,7 +919,6 @@ class RadarService:
             nav_series[strat_name] = np.round(res["net_nav"], 5).tolist()
             dd_series[strat_name] = np.round(res["net_drawdown"] * 100.0, 3).tolist()
 
-        # Benchmark VN-Index
         vni_df = self.store.load_vnindex().set_index("trading_date").loc[test_dates]
         vni_o = vni_df[["open"]].to_numpy(dtype=np.float64)
         vni_c = vni_df[["close"]].to_numpy(dtype=np.float64)
@@ -624,10 +964,13 @@ class RadarService:
                 "max_weight": max_weight,
                 "buy_cost_bps": buy_cost_bps,
                 "sell_cost_bps": sell_cost_bps,
+                "slippage_bps": slippage_bps,
+                "target_ann_vol": target_ann_vol,
             },
             "metrics": metrics_table,
-            "missing_baselines": [name for name in ("HAR-RV", "GARCH(1,1)", "XGBoost")
-                                  if name not in state["baselines"]],
+            "missing_baselines": [
+                name for name in ("HAR-RV", "GARCH(1,1)", "XGBoost") if name not in state["baselines"]
+            ],
             "dates": test_dates,
             "nav_series": nav_series,
             "drawdown_pct_series": dd_series,
@@ -657,6 +1000,7 @@ class RadarService:
                 "total_pnl_vnd": round(total_pnl, 0),
                 "total_return_pct": round(total_pnl / init_cap * 100.0, 2),
                 "cash_vnd": latest.get("cash_vnd", init_cap),
+                "unsettled_cash_vnd": latest.get("unsettled_cash_vnd", 0.0),
                 "equity_vnd": latest.get("equity_vnd", 0.0),
                 "locked_t25_equity_vnd": latest.get("locked_equity_vnd", 0.0),
                 "current_drawdown_pct": latest.get("drawdown_pct", 0.0),
@@ -667,22 +1011,32 @@ class RadarService:
             **pt,
         }
 
+    def get_forward_log(self, limit: int = 200) -> list[dict]:
+        try:
+            state = self._get_or_compute_state()
+            champ_run = state["champion_meta"].get("run_id")
+            chal_run = state["challenger_meta"].get("run_id") if state.get("challenger_meta") else None
+        except CheckpointUnavailable:
+            champ_run, chal_run = None, None
+        return list_forward_log(self.store, champion_run=champ_run, challenger_run=chal_run, limit=limit)
+
     def get_monitoring_overview(self, rolling_window: int = 20) -> dict:
-        """Theo dõi Drift mô hình trực tuyến (Rolling QLIKE/RMSE so với HAR-RV & GARCH) + MLflow + Data Quality."""
+        """Theo dõi Drift mô hình trực tuyến + Đối chiếu Champion vs Challenger + Nhật ký Forward & Job Runs."""
         state = self._get_or_compute_state()
         panel = state["panel"]
-        periods = split_by_date(panel["dates"])
-        test_sl = periods["test"]
+        test_sl = self._oos_slice(state)
 
         dates_oos = panel["dates"][test_sl]
         y_oos = np.maximum(panel["y"].numpy()[test_sl], EPS_VOL)
+        obs_oos = panel["observed"].numpy()[test_sl].astype(bool) if "observed" in panel else np.ones_like(y_oos, dtype=bool)
         st_oos = np.maximum(state["hist_preds"][test_sl], EPS_VOL)
 
         def rolling(predictions):
             if predictions is None:
                 return []
             ratio = (y_oos / np.maximum(predictions[test_sl], EPS_VOL)) ** 2
-            daily = np.mean(ratio - np.log(ratio) - 1.0, axis=1)
+            ql = ratio - np.log(ratio) - 1.0
+            daily = np.where(obs_oos.any(axis=1), np.where(obs_oos, ql, 0.0).sum(axis=1) / np.maximum(obs_oos.sum(axis=1), 1), np.nan)
             return pd.Series(daily).rolling(rolling_window, min_periods=5).mean().bfill().round(4).tolist()
 
         def vol_series(predictions):
@@ -705,7 +1059,6 @@ class RadarService:
         v_xgb = vol_series(xgb_preds)
         v_gru = vol_series(gru_preds)
 
-        # Khi GRU được lưu ở cache phiên trước (lệch độ dài ngày), ghép các ngày kiểm thử trùng khớp.
         if not s_gru and self.registry.baselines_cache_path.is_file():
             with np.load(self.registry.baselines_cache_path, allow_pickle=False) as archive:
                 if {"dates", "tickers", "gru"}.issubset(archive.files) and archive["tickers"].tolist() == panel["tickers"]:
@@ -750,10 +1103,9 @@ class RadarService:
             drift_status = "RETRAIN_RECOMMENDED"
             drift_msg = (
                 f"Cảnh báo Drift: Rolling {rolling_window}D QLIKE của ST-GAT ({latest_st_q:.4f}) "
-                f"cao hơn HAR-RV ({latest_har_q:.4f}) trên 5% -> khuyến nghị chạy Walk-Forward Retrain."
+                f"cao hơn HAR-RV ({latest_har_q:.4f}) trên 5% -> khuyến nghị chạy `python -m src.radar.cli retrain`."
             )
 
-        # Thống kê nghiên cứu gốc (stat_tests.csv & graph_grid_search.csv) để bảo toàn giá trị phân tích cũ
         research_evidence = {}
         stat_path = self.config.research_data_dir / "processed/stat_tests.csv"
         if stat_path.exists():
@@ -773,10 +1125,29 @@ class RadarService:
         champion = {**state["champion_meta"], "hyperparams": dict(state["champion_meta"]["hyperparams"])}
         champion["hyperparams"]["fevd_horizon"] = panel["fevd_horizon"]
         active_models = [champion]
+        challenger_meta = state.get("challenger_meta")
+        if challenger_meta:
+            chal = {**challenger_meta, "hyperparams": dict(challenger_meta.get("hyperparams", {}))}
+            active_models.append(chal)
+
+        comp = (
+            None
+            if self.research_mode
+            else competition_status(self.store, state["champion_meta"], challenger_meta)
+        )
+        test_end = state["champion_meta"].get("window", {}).get("test_end")
+        live_forward_sessions = sum(1 for d in dates_oos if test_end and d > test_end)
+
         return {
             "active_models": active_models,
             "research_comparison": research_comparison(self.config, active_models),
-            "competition": None,
+            "competition": comp,
+            "freshness": self._freshness_info(panel["last_closed_date"]),
+            "oos_anchor": {
+                "oos_start": dates_oos[0],
+                "historical_test_end": test_end,
+                "live_forward_sessions": live_forward_sessions,
+            },
             "drift_gate": {
                 "status": drift_status,
                 "rolling_window_days": rolling_window,
@@ -801,11 +1172,15 @@ class RadarService:
                 "gru_vol_pct": v_gru,
             },
             "champion": state["champion_meta"],
-            "forecast_graph": {key: state["panel"][key]
-                               for key in ("window_size", "top_k", "gamma", "fevd_horizon")},
+            "challenger": challenger_meta,
+            "forecast_graph": {
+                key: state["panel"][key] for key in ("window_size", "top_k", "gamma", "fevd_horizon")
+            },
             "mlflow_runs": list(reversed(self.registry.load_runs_history()[-20:])),
             "plugins": get_plugin_status(state["champion_meta"]),
             "audit_events": self.store.get_audit_events(limit=60),
+            "forward_log": [] if self.research_mode else self.get_forward_log(limit=30),
+            "job_runs": [] if self.research_mode else self.store.get_recent_jobs(limit=20),
             "research_evidence": research_evidence,
             "artifacts_preserved": {
                 "notebooks": ["reports/market_news_eda.ipynb"],

@@ -1,19 +1,21 @@
 """FastAPI Serving Layer + Interactive Dashboard Host cho VieVolatility.
 
 Chạy local:
-    uvicorn src.radar.api:app --host 0.0.0.0 --port 8000 --reload
+    uvicorn src.radar.api:app --host 127.0.0.1 --port 8000
 """
 
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+import csv
+import io
 import os
 import threading
 from typing import Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -21,6 +23,7 @@ from .config import DEFAULT_MARKET_RULES, PROJECT_ROOT, get_radar_config
 from .flows import (
     bootstrap_radar_flow,
     catchup_and_refresh_flow,
+    eod_reverify_flow,
     post_market_sync_flow,
     pre_market_forecast_flow,
 )
@@ -29,6 +32,8 @@ from .service import CheckpointUnavailable, RadarService
 DASHBOARD_DIR = PROJECT_ROOT / "dashboard/web"
 
 _service_singleton: RadarService | None = None
+_job_guard = threading.Lock()
+_active_job_id: int | None = None
 
 
 def get_service() -> RadarService:
@@ -45,7 +50,6 @@ async def lifespan(_app: FastAPI):
     state = svc.ensure_ready()
     if state["status"] == "checkpoint_missing":
         print(state["message"], flush=True)
-    # Nếu bật cờ RADAR_SYNC_ON_STARTUP=true, chạy ngầm luồng kéo bù dữ liệu mới nhất ngay khi mở server
     if not svc.research_mode and os.environ.get("RADAR_SYNC_ON_STARTUP", "").lower() in {"1", "true", "yes"}:
         threading.Thread(target=catchup_and_refresh_flow, args=(svc.config,), daemon=True).start()
     yield
@@ -54,18 +58,18 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(
     title="VieVolatility API",
     description=(
-        "Hệ thống MLOps & Định lượng dự báo biến động Garman-Klass, phân tích mạng lan truyền rủi ro "
-        "liên ngành Diebold-Yilmaz, và mô phỏng danh mục Paper-Trading T+2.5 có kiểm soát Turnover."
+        "Hệ thống MLOps & Định lượng dự báo biến động Garman-Klass trước giờ mở cửa, "
+        "phân tích mạng lan truyền rủi ro liên ngành Diebold-Yilmaz, và mô phỏng danh mục chuẩn TTCK Việt Nam."
     ),
-    version="1.0.0",
+    version="2.0.0",
     lifespan=lifespan,
 )
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=list(get_radar_config().cors_origins),
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type", "X-Radar-Token"],
 )
 
 
@@ -82,6 +86,11 @@ def _verify_admin_token(x_radar_token: str | None = Header(default=None)) -> Non
     expected = get_radar_config().admin_token
     if expected and x_radar_token != expected:
         raise HTTPException(status_code=401, detail="Thiếu hoặc sai X-Radar-Token.")
+
+
+@app.get("/api/v1/auth/status", tags=["System"])
+def api_auth_status():
+    return {"admin_token_required": bool(get_radar_config().admin_token)}
 
 
 @app.get("/api/v1/ready", tags=["System"])
@@ -162,6 +171,18 @@ def api_portfolio_backtest(
         le=100.0,
         description="Phí bán + thuế TNCN 0.1% (bps).",
     ),
+    slippage_bps: float = Query(
+        default=0.0,
+        ge=0.0,
+        le=50.0,
+        description="Trượt giá ước tính mỗi chiều (bps).",
+    ),
+    target_ann_vol: float | None = Query(
+        default=None,
+        ge=0.05,
+        le=0.50,
+        description="Mục tiêu biến động năm hóa (ví dụ 0.15 = 15%, phần vượt giữ tiền mặt).",
+    ),
     service: RadarService = Depends(get_service),
 ):
     return service.run_backtest_comparison(
@@ -172,6 +193,8 @@ def api_portfolio_backtest(
         max_weight=max_weight,
         buy_cost_bps=buy_cost_bps,
         sell_cost_bps=sell_cost_bps,
+        slippage_bps=slippage_bps,
+        target_ann_vol=target_ann_vol,
     )
 
 
@@ -188,16 +211,31 @@ def api_monitoring_overview(
     return service.get_monitoring_overview(rolling_window=rolling_window)
 
 
-@app.post("/api/v1/jobs/{job_name}", tags=["Orchestration"])
-def api_trigger_job(
-    job_name: Literal["bootstrap", "catchup", "pre_market", "post_market"],
-    body: JobTriggerRequest = JobTriggerRequest(),
-    _auth: None = Depends(_verify_admin_token),
+@app.get("/api/v1/monitoring/forward-log", tags=["MLOps & Monitoring"])
+def api_forward_log(
+    limit: int = Query(default=200, ge=1, le=500),
+    format: Literal["json", "csv"] = Query(default="json"),
     service: RadarService = Depends(get_service),
 ):
-    if service.research_mode:
-        raise HTTPException(status_code=409, detail="Bản nghiên cứu chỉ đọc, không đồng bộ dữ liệu.")
-    cfg = service.config
+    rows = service.get_forward_log(limit=limit)
+    if format == "csv":
+        buf = io.StringIO()
+        fields = [
+            "target_date", "issued_at", "receipt_hash", "scored_at",
+            "n_actuals", "fresh_news_tickers", "champion_qlike", "challenger_qlike", "delta_qlike",
+        ]
+        writer = csv.DictWriter(buf, fieldnames=fields, lineterminator="\n")
+        writer.writeheader()
+        writer.writerows(rows)
+        return PlainTextResponse(
+            buf.getvalue(),
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": "attachment; filename=vievolatility_forward_log.csv"},
+        )
+    return {"count": len(rows), "rows": rows}
+
+
+def _dispatch_flow(job_name: str, cfg, body: JobTriggerRequest) -> dict:
     if job_name == "bootstrap":
         return bootstrap_radar_flow(cfg)
     if job_name == "catchup":
@@ -206,7 +244,58 @@ def api_trigger_job(
         return pre_market_forecast_flow(cfg, max_news_pages=body.max_news_pages)
     if job_name == "post_market":
         return post_market_sync_flow(cfg)
+    if job_name == "eod_reverify":
+        return eod_reverify_flow(cfg)
     raise HTTPException(status_code=400, detail=f"Job không hỗ trợ: {job_name}")
+
+
+@app.post("/api/v1/jobs/{job_name}", tags=["Orchestration"])
+def api_trigger_job(
+    job_name: Literal["bootstrap", "catchup", "pre_market", "post_market", "eod_reverify"],
+    body: JobTriggerRequest = JobTriggerRequest(),
+    async_run: bool = Query(default=False, description="Chạy nền trả về HTTP 202 và job_id để tránh timeout."),
+    _auth: None = Depends(_verify_admin_token),
+    service: RadarService = Depends(get_service),
+):
+    global _active_job_id
+    if service.research_mode:
+        raise HTTPException(status_code=409, detail="Bản nghiên cứu chỉ đọc, không đồng bộ dữ liệu.")
+    cfg = service.config
+
+    if not async_run:
+        return _dispatch_flow(job_name, cfg, body)
+
+    with _job_guard:
+        if _active_job_id is not None:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Đang có tác vụ đồng bộ khác đang chạy (job_id={_active_job_id}).",
+            )
+        job_id = service.store.record_job_start(job_type=f"async_{job_name}")
+        _active_job_id = job_id
+
+    def _worker():
+        global _active_job_id
+        try:
+            res = _dispatch_flow(job_name, cfg, body)
+            service.store.record_job_finish(job_id, status="SUCCESS", summary=res)
+        except Exception as exc:
+            service.store.record_job_finish(job_id, status="FAILED", error_text=str(exc))
+        finally:
+            with _job_guard:
+                if _active_job_id == job_id:
+                    _active_job_id = None
+
+    threading.Thread(target=_worker, daemon=True).start()
+    return JSONResponse(status_code=202, content={"job_id": job_id, "job_name": job_name, "status": "RUNNING"})
+
+
+@app.get("/api/v1/jobs/{job_id}", tags=["Orchestration"])
+def api_job_status(job_id: int, service: RadarService = Depends(get_service)):
+    job = service.store.get_job_run(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail=f"Không tìm thấy job_id={job_id}.")
+    return job
 
 
 if DASHBOARD_DIR.exists():

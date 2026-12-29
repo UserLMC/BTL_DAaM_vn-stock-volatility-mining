@@ -62,6 +62,7 @@ const plotLayout = (tickformat = "%m/%y") => ({
 
 let radarCache = null;
 let spilloverCache = null;
+let adminTokenRequired = false;
 
 async function apiGet(path) {
   const res = await fetch(path, { signal: AbortSignal.timeout(30000) });
@@ -74,12 +75,36 @@ async function apiGet(path) {
   return res.json();
 }
 
+function getAdminToken() {
+  try { return sessionStorage.getItem("radar.adminToken") || ""; }
+  catch { return ""; }
+}
+
+function ensureAdminToken() {
+  if (!adminTokenRequired) return "";
+  let token = getAdminToken();
+  if (!token) {
+    token = window.prompt("Nhập X-Radar-Token để thực hiện đồng bộ dữ liệu:") || "";
+    if (token) {
+      try { sessionStorage.setItem("radar.adminToken", token); } catch {}
+    }
+  }
+  return token;
+}
+
 async function apiPost(path, body = {}) {
+  const headers = { "Content-Type": "application/json" };
+  const token = ensureAdminToken();
+  if (token) headers["X-Radar-Token"] = token;
   const res = await fetch(path, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers,
     body: JSON.stringify(body),
   });
+  if (res.status === 401) {
+    try { sessionStorage.removeItem("radar.adminToken"); } catch {}
+    throw new Error("Thiếu hoặc sai X-Radar-Token (401).");
+  }
   if (!res.ok) throw new Error(`API error ${res.status}: ${await res.text()}`);
   return res.json();
 }
@@ -110,15 +135,23 @@ const escapeText = value => {
   return span.innerHTML;
 };
 
-function chartsReady() {
-  if (window.Plotly) return Promise.resolve();
-  if (!chartScript) chartScript = new Promise((resolve, reject) => {
+function loadScript(src) {
+  return new Promise((resolve, reject) => {
     const tag = document.createElement("script");
-    tag.src = "https://cdn.plot.ly/plotly-2.35.2.min.js";
+    tag.src = src;
     tag.onload = resolve;
-    tag.onerror = () => { chartScript = null; tag.remove(); reject(new Error("Plotly")); };
+    tag.onerror = () => { tag.remove(); reject(new Error(src)); };
     document.head.append(tag);
   });
+}
+
+function chartsReady() {
+  if (window.Plotly) return Promise.resolve();
+  if (!chartScript) {
+    chartScript = loadScript("/static/vendor/plotly-2.35.2.min.js")
+      .catch(() => loadScript("https://cdn.plot.ly/plotly-2.35.2.min.js"))
+      .catch(() => { chartScript = null; throw new Error("Plotly"); });
+  }
   return chartScript;
 }
 
@@ -248,8 +281,29 @@ function setSession(data) {
       dateVN(data.last_closed_date) + ". Danh mục và Giám sát gồm cả kết quả phiên " +
       dateVN(data.target_date || data.next_trading_date) + ".";
   }
-  el("health-pill").textContent = "Đã kết nối";
-  el("health-pill").className = "online";
+  const fresh = data.freshness;
+  const staleBanner = el("stale-banner");
+  if (!replay && fresh?.is_stale) {
+    el("health-pill").textContent = "Dữ liệu cũ (-" + fresh.stale_sessions + "p)";
+    el("health-pill").className = "stale";
+    staleBanner.hidden = false;
+    staleBanner.innerHTML = '<span class="pill pill-warn">Dữ liệu cũ</span><span>' +
+      escapeText(fresh.message) + ' Nhấn <strong>Đồng bộ → Bù giá và tin còn thiếu</strong> để cập nhật.</span>';
+  } else {
+    el("health-pill").textContent = "Đã kết nối";
+    el("health-pill").className = "online";
+    staleBanner.hidden = true;
+  }
+  const fs = data.forecast_status || (replay ? "REPLAY" : "PROVISIONAL");
+  const fsPill = el("forecast-status-pill");
+  const fsMeta = {
+    SEALED_PREMARKET: ["Chốt trước ATO", "pill pill-ok"],
+    PROVISIONAL: ["Dự kiến · chờ tin sáng", "pill pill-warn"],
+    REPLAY: ["Phát lại", "pill pill-ok"],
+  }[fs] || [fs, "pill"];
+  fsPill.hidden = false;
+  fsPill.className = fsMeta[1];
+  fsPill.textContent = fsMeta[0];
   el("as-of").textContent = "Dữ liệu đóng cửa đến " + dateVN(data.last_closed_date);
   el("session").textContent = (replay ? "Phiên phát lại  ·  " : "Phiên dự báo  ·  ") + dateVN(data.target_date || data.next_trading_date);
 }
@@ -281,17 +335,24 @@ function renderRadarTable() {
   rows.forEach(r => {
     const tr = body.insertRow();
     const change = r.vol_change_vs_ma20_pct;
+    const hasRange = Number.isFinite(r.pred_low_daily_vol_pct) && Number.isFinite(r.pred_high_daily_vol_pct);
+    const rangeHtml = hasRange
+      ? '<span class="sub-range">80%: ' + fmt(r.pred_low_daily_vol_pct) + '–' + fmt(r.pred_high_daily_vol_pct) + '%</span>'
+      : "";
+    const p252 = Number.isFinite(r.vol_percentile_252d) ? '<span class="sub-range">1Y: P' + Math.round(r.vol_percentile_252d) + '</span>' : "";
+    const freshBadge = r.has_fresh_news ? '<span class="news-fresh-dot" title="Có tin mới đã vào dự báo">+' + Number(r.fresh_news_count || 1) + ' tin</span>' : "";
     tr.dataset.ticker = r.ticker;
     tr.classList.toggle("selected", selected === r.ticker);
-    tr.innerHTML = '<td><div class="symbol"><div><button></button><small></small></div>' +
+    tr.innerHTML = '<td><div class="symbol"><div><button></button><span class="ex-badge"></span>' + freshBadge + '<small></small></div>' +
       '<button class="star"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l3 6.5 7 1-5 5 1 7-6-3.5-6 3.5 1-7-5-5 7-1z"/></svg></button></div></td>' +
-      '<td><b>' + pct(r.pred_daily_vol_pct) + '</b></td>' +
+      '<td><b>' + pct(r.pred_daily_vol_pct) + '</b>' + rangeHtml + '</td>' +
       '<td class="' + (change > 0 ? "text-neg" : change < 0 ? "text-pos" : "") + '">' +
       (change > 0 ? "+" : "") + fmt(change,1) + '%</td>' +
       '<td><span class="meter"><i style="width:' + Number(r.vol_percentile) + '%"></i></span>P' +
-      Math.round(r.vol_percentile) + '</td><td><span class="pill regime-' + r.risk_regime + '">' +
-      risk[r.risk_regime] + '</span></td><td>' + pct(r.suggested_weight_pct) + '</td>';
+      Math.round(r.vol_percentile) + p252 + '</td><td><span class="pill regime-' + escapeText(r.risk_regime) + '">' +
+      escapeText(risk[r.risk_regime] || r.risk_regime) + '</span></td><td>' + pct(r.suggested_weight_pct) + '</td>';
     tr.querySelector("button").textContent = r.ticker;
+    tr.querySelector(".ex-badge").textContent = r.exchange || "HOSE";
     tr.querySelector("small").textContent = r.sector;
     const star = tr.querySelector(".star");
     star.setAttribute("aria-pressed", saved.has(r.ticker));
@@ -327,15 +388,21 @@ async function loadTickerDetail(r) {
   el("detail-title").textContent = selected;
   el("detail-risk").className = "pill regime-" + r.risk_regime;
   el("detail-risk").textContent = risk[r.risk_regime];
-  el("detail-sector").textContent = r.sector;
+  el("detail-sector").textContent = r.sector + " · " + (r.exchange || "HOSE") + " (±" + fmt(r.price_limit_pct || 7, 0) + "%)";
   el("news-heading").textContent = "Tin liên quan · " + selected;
   el("detail-badge").textContent = pct(r.pred_daily_vol_pct);
+  const rangeStr = (Number.isFinite(r.pred_low_daily_vol_pct) && Number.isFinite(r.pred_high_daily_vol_pct))
+    ? fmt(r.pred_low_daily_vol_pct) + "% – " + fmt(r.pred_high_daily_vol_pct) + "%"
+    : "—";
+  const branchLabel = r.routing_branch === "MULTIMODAL" ? "Đa phương thức (có tin)" : "Giá & Đồ thị (M0)";
   el("detail-stats").innerHTML = [
-    ["Năm hóa", pct(r.pred_ann_vol_pct)], ["Nguồn lan truyền", r.top_spillover_source || "—"],
-    ["Tin 5 phiên", r.news_count_5d], ["Điểm cảm xúc", fmt(r.sentiment_score)],
-    ["Khía cạnh", Object.values(r.aspect_breakdown || {}).some(Boolean) ? aspect[r.dominant_aspect] : "—"],
-    ["Tỷ trọng", pct(r.suggested_weight_pct)],
-    ["Phân vị rủi ro", "P" + fmt(r.vol_percentile,1)], ["MA20", pct(r.ma20_vol_pct)], ["Phiên trước", pct(r.last_realized_vol_pct)]
+    ["Khoảng 80%", rangeStr], ["Năm hóa", pct(r.pred_ann_vol_pct)],
+    ["Nhánh mô hình", branchLabel], ["Nguồn lan truyền", r.top_spillover_source || "—"],
+    ["Tin mới / 5 phiên", (r.fresh_news_count || 0) + " / " + r.news_count_5d],
+    ["Điểm cảm xúc", fmt(r.sentiment_score)],
+    ["Khía cạnh", Object.values(r.aspect_breakdown || {}).some(Boolean) ? (aspect[r.dominant_aspect] || r.dominant_aspect) : "—"],
+    ["Phân vị (toàn kỳ / 1Y)", "P" + fmt(r.vol_percentile,1) + (Number.isFinite(r.vol_percentile_252d) ? " / P" + fmt(r.vol_percentile_252d,1) : "")],
+    ["MA20 / Phiên trước", pct(r.ma20_vol_pct) + " / " + pct(r.last_realized_vol_pct)]
   ].map(([label, value]) => '<div>' + label + '<b>' + escapeText(value) + '</b></div>').join("");
   const chart = el("chart-ticker-vol");
   chart.textContent = "Đang tải…";
@@ -368,8 +435,11 @@ function renderNewsList(items) {
     item.className = "news-item";
     const score = Number(n.sentiment_score || 0);
     const tone = score > 0.05 ? "text-pos" : score < -0.05 ? "text-neg" : "";
+    const usedBadge = n.used_in_next_forecast
+      ? '<span class="news-tag-used">Đã vào dự báo</span>'
+      : '<span class="news-tag-hist">Lịch sử</span>';
     item.innerHTML = '<div class="news-meta"><span></span><span class="' + tone + '"></span></div>';
-    item.querySelector("span").textContent = dateVN(n.trading_date) + " · " + n.source;
+    item.querySelector("span").innerHTML = escapeText(dateVN(n.trading_date) + " · " + n.source) + usedBadge;
     item.querySelector("span:last-child").textContent = (aspect[n.aspect] || n.aspect) + " " + fmt(score);
     const title = document.createElement("a");
     title.className = "news-title";
@@ -435,7 +505,9 @@ function drawChart() {
   const available = series.filter(([, , values]) => values.length);
   const visible = available.filter(([name]) => !hiddenSeries.has(name));
   const w = box.clientWidth, top = 15, bottom = 177, left = 34, right = w - 18;
-  const max = Math.max(2, Math.ceil(Math.max(...visible.flatMap(s => s[2])) / 2) * 2);
+  const bandHigh = Number.isFinite(detail.next_pred_high_pct) ? detail.next_pred_high_pct : detail.next_pred_daily_vol_pct;
+  const bandLow = Number.isFinite(detail.next_pred_low_pct) ? detail.next_pred_low_pct : detail.next_pred_daily_vol_pct;
+  const max = Math.max(2, Math.ceil(Math.max(...visible.flatMap(s => s[2]), hiddenSeries.has("ST-GAT") ? 0 : bandHigh) / 2) * 2);
   const x = i => left + (right-left) * i / Math.max(1, dates.length - 1);
   const y = value => bottom - (bottom-top) * value / max;
   const lines = series.map(([name,color,values], i) => {
@@ -445,6 +517,11 @@ function drawChart() {
     return area + '<polyline fill="none" stroke="' + color + '" stroke-width="' + (i===2 ? 2.5 : 1.5) +
       '" stroke-linejoin="round" stroke-dasharray="' + (i===1 ? "4 3" : "none") + '" points="' + points + '"/>';
   });
+  const whisker = (!hiddenSeries.has("ST-GAT") && Number.isFinite(detail.next_pred_low_pct) && Number.isFinite(detail.next_pred_high_pct))
+    ? '<line x1="'+right+'" y1="'+y(bandLow)+'" x2="'+right+'" y2="'+y(bandHigh)+'" stroke="var(--forecast)" stroke-width="2" opacity=".55"/>' +
+      '<line x1="'+(right-5)+'" y1="'+y(bandLow)+'" x2="'+(right+5)+'" y2="'+y(bandLow)+'" stroke="var(--forecast)" stroke-width="1.5" opacity=".7"/>' +
+      '<line x1="'+(right-5)+'" y1="'+y(bandHigh)+'" x2="'+(right+5)+'" y2="'+y(bandHigh)+'" stroke="var(--forecast)" stroke-width="1.5" opacity=".7"/>'
+    : "";
   const grid = Array.from({length:5}, (_, i) => {
     const v = max*i/4, h = y(v), j = Math.round((dates.length-1)*i/4);
     return '<path stroke="var(--border)" d="M'+left+' '+h+' H'+right+'"/><text y="'+(h+4)+'">'+String(v).replace(".",",")+'%</text>' +
@@ -454,7 +531,7 @@ function drawChart() {
     '<button aria-pressed="'+ !hiddenSeries.has(name) +'" style="--line:'+color+'">'+name+'</button>' ).join("") + '</div>' +
     '<svg tabindex="0" role="img" aria-label="Biến động '+escapeText(selected)+'. Dùng phím trái và phải để xem từng phiên." width="100%" height="208" fill="var(--muted)" font-size="11">' +
     '<defs><linearGradient id="vol-fill" x2="0" y2="1"><stop stop-color="var(--forecast)" stop-opacity=".23"/><stop offset="1" stop-color="var(--forecast)" stop-opacity="0"/></linearGradient></defs>' +
-    grid.join("") + lines.join("") + (hiddenSeries.has("ST-GAT") ? "" : '<circle cx="'+right+'" cy="'+y(detail.next_pred_daily_vol_pct)+'" r="5" stroke="var(--bg-card)" stroke-width="2" fill="var(--forecast)"/>') +
+    grid.join("") + lines.join("") + whisker + (hiddenSeries.has("ST-GAT") ? "" : '<circle cx="'+right+'" cy="'+y(detail.next_pred_daily_vol_pct)+'" r="5" stroke="var(--bg-card)" stroke-width="2" fill="var(--forecast)"/>') +
     '<path id="cursor" stroke="var(--cursor)" stroke-dasharray="3 3"/></svg><div class="tip" hidden></div>';
   box.querySelectorAll(".legend button").forEach(btn => {
     const name = btn.textContent;
@@ -736,6 +813,9 @@ async function loadBacktestAndPaperTab() {
   const cap = Number(document.getElementById("bt-cap").value);
   const buyBps = Number(document.getElementById("bt-buy-bps").value);
   const sellBps = Number(document.getElementById("bt-sell-bps").value);
+  const slipBps = Number(document.getElementById("bt-slip-bps")?.value || 0);
+  const vtEnabled = Boolean(document.getElementById("bt-vt-enable")?.checked);
+  const vtTarget = Number(document.getElementById("bt-vt-target")?.value || 0.15);
 
   const qs = new URLSearchParams({
     enforce_t25: String(enforceT25),
@@ -745,7 +825,9 @@ async function loadBacktestAndPaperTab() {
     max_weight: String(cap),
     buy_cost_bps: String(buyBps),
     sell_cost_bps: String(sellBps),
+    slippage_bps: String(slipBps),
   });
+  if (vtEnabled) qs.set("target_ann_vol", String(vtTarget));
 
   const [bt, pt] = await Promise.all([
     apiGet(`/api/v1/portfolio/backtest?${qs.toString()}`),
@@ -771,7 +853,7 @@ async function loadBacktestAndPaperTab() {
       const ql = m.test_vol_qlike != null ? fmt(m.test_vol_qlike,6) : "—";
       return `
       <tr>
-        <td><strong>${m.strategy}</strong></td>
+        <td><strong>${escapeText(m.strategy)}</strong></td>
         <td>${ql}</td>
         <td class="${m.net_sharpe_ratio >= 0 ? "text-pos" : "text-neg"}">${fmt(m.net_sharpe_ratio,4)}</td>
         <td>${fmt(m.gross_sharpe_ratio,4)}</td>
@@ -781,7 +863,7 @@ async function loadBacktestAndPaperTab() {
         <td class="text-neg">-${fmt(m.max_drawdown_pct,2)}%</td>
         <td>${fmt(m.calmar_ratio,4)}</td>
         <td>${fmt(m.avg_daily_turnover_pct,2)}%</td>
-        <td>${m.t25_bind_count}</td>
+        <td>${Number(m.t25_bind_count || 0)}</td>
       </tr>`;
     })
     .join("");
@@ -876,7 +958,7 @@ async function loadBacktestAndPaperTab() {
     <div class="kpi-card">
       <div class="kpi-label">Tiền Mặt Khả Dụng</div>
       <div class="kpi-value">${fmtVnd(s.cash_vnd)} ₫</div>
-      <div class="kpi-sub">Cổ phiếu: ${fmtVnd(s.equity_vnd)} ₫</div>
+      <div class="kpi-sub">Tiền bán chờ về T+2.5: ${fmtVnd(s.unsettled_cash_vnd || 0)} ₫ · CP: ${fmtVnd(s.equity_vnd)} ₫</div>
     </div>
     <div class="kpi-card">
       <div class="kpi-label">Giá Trị CP Đang Khóa T+2.5</div>
@@ -894,8 +976,8 @@ async function loadBacktestAndPaperTab() {
     .map(
       (p) => `
       <tr>
-        <td><strong>${p.ticker}</strong></td>
-        <td>${p.sector}</td>
+        <td><strong>${escapeText(p.ticker)}</strong></td>
+        <td>${escapeText(p.sector)}</td>
         <td>${fmtVnd(p.total_shares)}</td>
         <td class="text-pos">${fmtVnd(p.sellable_shares)}</td>
         <td class="${p.locked_t1_shares > 0 ? "text-neg" : ""}">${fmtVnd(p.locked_t1_shares)}</td>
@@ -912,14 +994,14 @@ async function loadBacktestAndPaperTab() {
     .map(
       (o) => `
       <tr>
-        <td>${o.trading_date}</td>
-        <td>${o.settle_sellable_date}</td>
-        <td><strong>${o.ticker}</strong></td>
-        <td class="${o.side === "BUY" ? "text-pos" : "text-neg"}">${o.side}</td>
+        <td>${escapeText(o.trading_date)}</td>
+        <td>${escapeText(o.settle_sellable_date)}</td>
+        <td><strong>${escapeText(o.ticker)}</strong></td>
+        <td class="${o.side === "BUY" ? "text-pos" : "text-neg"}">${escapeText(o.side)}</td>
         <td>${fmtVnd(o.shares)}</td>
         <td>${fmtVnd(o.exec_price_vnd)}</td>
         <td>${fmtVnd(o.fee_tax_vnd)}</td>
-        <td>${o.reason}</td>
+        <td>${escapeText(o.reason)}</td>
       </tr>`
     )
     .join("");
@@ -1008,6 +1090,7 @@ async function loadMlopsTab() {
     ? `γ = ${fmt(g.gamma, 2)} · H = ${Number(g.fevd_horizon)} · W = ${Number(g.window_size)} · Top-${Number(g.top_k)}`
     : "Chưa có cấu hình";
   const champ = m.champion || {};
+  const comp = m.competition;
   const win = champ.window;
   if (champ.source === "research" && win) {
     const scores = champ.metrics;
@@ -1015,29 +1098,76 @@ async function loadMlopsTab() {
       " dự báo · " + win.sessions + " phiên · " + dateVN(win.test_start) + " – " + dateVN(win.test_end);
     el("competition-rule").textContent = "Mô hình chính · QLIKE Test " + fmt(scores.test_qlike,6) +
       " · RMSE " + fmt(scores.test_rmse,6) + " · MAE " + fmt(scores.test_mae,6) + ".";
+  } else if (comp) {
+    const scoredText = comp.sessions
+      ? `Đối chiếu trực tiếp ${comp.sessions}/${comp.window} phiên hợp lệ gần nhất · Champion QLIKE ${fmt(comp.champion_qlike, 4)} vs Challenger ${fmt(comp.challenger_qlike, 4)} (ứng viên thắng ${comp.challenger_wins}/${comp.sessions} phiên).`
+      : "Đang chờ chấm phiên niêm phong đầu tiên giữa Champion và Challenger." + (comp.pending_date ? " Phiên chờ chốt: " + dateVN(comp.pending_date) + "." : "");
+    el("competition-status").textContent = scoredText;
+    el("competition-rule").textContent = win && win.train_start
+      ? `Huấn luyện: ${dateVN(win.train_start)} – ${dateVN(win.train_end)} · Kiểm thử gốc: ${dateVN(win.test_start)} – ${dateVN(win.test_end)} · Phiên live mới: ${m.oos_anchor?.live_forward_sessions || 0}.`
+      : "";
   } else {
     el("competition-status").textContent = champ.model_name
-      ? `${champ.version || "v3"} · ${champ.model_name} là Mô hình chính đang phục vụ dự báo biến động, mạng lan truyền và danh mục mô phỏng.`
+      ? `${champ.version || "v3"} · ${champ.model_name} là Mô hình chính đang phục vụ.`
       : "Chưa có thông tin Mô hình chính.";
     el("competition-rule").textContent = win && win.train_start
       ? `Tập huấn luyện: ${dateVN(win.train_start)} – ${dateVN(win.train_end)} · Tập kiểm thử: ${dateVN(win.test_start)} – ${dateVN(win.test_end)} (${win.n_dates} phiên).`
       : "";
   }
-  const newsLabel = hp => hp?.news_provider === "phobert_absa_v2" ? "PhoBERT-ABSA (8 kênh)" : "Không dùng tin";
+  const newsLabel = hp => hp?.news_provider === "phobert_absa_v2"
+    ? (hp?.event_gated ? "PhoBERT Event-Gated (8 kênh)" : "PhoBERT-ABSA (8 kênh)")
+    : "Không dùng tin (M0)";
   document.querySelector("#mlflow-table tbody").innerHTML = m.active_models
     .map(
-      (r) => `
-      <tr class="row-highlight">
-        <td><span class="pill pill-ok">Mô hình chính</span></td>
+      (r) => {
+        const isChamp = r.alias === "@champion";
+        const badge = isChamp
+          ? '<span class="pill pill-ok">Champion</span>'
+          : '<span class="pill pill-warn">Challenger</span>';
+        return `
+      <tr class="${isChamp ? "row-highlight" : ""}">
+        <td>${badge}</td>
         <td><strong>${escapeText(r.version)}</strong> · ${escapeText(r.model_name)}</td>
-        <td>${graphParams(r.hyperparams)}</td>
-        <td>${newsLabel(r.hyperparams)}</td>
-        <td>${Number(r.metrics.val_qlike).toFixed(6)}</td>
-        <td class="text-pos"><strong>${Number(r.metrics.test_qlike).toFixed(6)}</strong></td>
-        <td>${Number(r.metrics.test_rmse).toFixed(5)}</td>
-      </tr>`
+        <td>${escapeText(graphParams(r.hyperparams))}</td>
+        <td>${escapeText(newsLabel(r.hyperparams))}</td>
+        <td>${Number(r.metrics?.val_qlike || 0).toFixed(6)}</td>
+        <td class="${isChamp ? "text-pos" : ""}"><strong>${Number(r.metrics?.test_qlike || 0).toFixed(6)}</strong></td>
+        <td>${Number(r.metrics?.test_rmse || 0).toFixed(5)}</td>
+      </tr>`;
+      }
     )
     .join("");
+
+  const fwdBody = document.querySelector("#forward-log-table tbody");
+  if (fwdBody) {
+    const fwdRows = m.forward_log || [];
+    fwdBody.innerHTML = fwdRows.map(r => `
+      <tr>
+        <td>${escapeText(dateVN(r.target_date))}</td>
+        <td>${escapeText((r.issued_at || "").slice(0, 19).replace("T", " "))}</td>
+        <td><code>${escapeText((r.receipt_hash || "").slice(0, 12) || "—")}</code></td>
+        <td>${Number(r.fresh_news_tickers || 0)}/30</td>
+        <td>${r.champion_qlike != null ? fmt(r.champion_qlike, 4) : "Chờ chốt"}</td>
+        <td>${r.challenger_qlike != null ? fmt(r.challenger_qlike, 4) : "—"}</td>
+      </tr>`).join("") || '<tr><td colspan="6">Chưa có phiên dự báo tiến về trước nào được niêm phong trước 09:00.</td></tr>';
+  }
+
+  const jobBody = document.querySelector("#job-runs-table tbody");
+  if (jobBody) {
+    const jobs = m.job_runs || [];
+    jobBody.innerHTML = jobs.map(j => {
+      const cls = j.status === "SUCCESS" ? "pill-ok" : j.status === "FAILED" ? "pill-danger" : "pill-warn";
+      return `
+      <tr>
+        <td>#${Number(j.id)}</td>
+        <td><code>${escapeText(j.job_type)}</code></td>
+        <td><span class="pill ${cls}">${escapeText(j.status)}</span></td>
+        <td>${Number(j.attempts || 1)}</td>
+        <td>${escapeText(j.started_at || "")}</td>
+        <td>${escapeText(j.error_text || j.slot_name || "—")}</td>
+      </tr>`;
+    }).join("") || '<tr><td colspan="6">Chưa có lịch sử tác vụ nào.</td></tr>';
+  }
 
   const comparison = m.research_comparison;
   const scores = comparison?.scores || [];
@@ -1059,24 +1189,24 @@ async function loadMlopsTab() {
   document.getElementById("plugins-panel").innerHTML = `
     <div class="plugin-card">
       <h4>Cảm xúc theo khía cạnh (ABSA)</h4>
-      <p class="hint">Đang dùng: <strong>${p.sentiment.active_provider}</strong> &bull; Trạng thái: <span class="pill pill-ok">${p.sentiment.status}</span></p>
-      <p class="micro-hint">${p.sentiment.status === "snapshot" ? "Đang dùng điểm PhoBERT đã công bố." : p.sentiment.phobert_ready ? "PhoBERT đang chấm tin mới." : "Đang chấm tin bằng từ khóa."} Tensor nghiên cứu: ${p.sentiment.research_tensor_available ? "đã có" : "chưa có"}.</p>
+      <p class="hint">Đang dùng: <strong>${escapeText(p.sentiment.active_provider)}</strong> &bull; Trạng thái: <span class="pill pill-ok">${escapeText(p.sentiment.status)}</span></p>
+      <p class="micro-hint">${p.sentiment.status === "snapshot" ? "Đang dùng điểm PhoBERT đã công bố." : p.sentiment.phobert_ready ? "PhoBERT đang chấm tin mới (kèm cache đĩa)." : "Đang chấm tin bằng từ khóa."} Tensor nghiên cứu: ${p.sentiment.research_tensor_available ? "đã có" : "chưa có"}.</p>
     </div>
     <div class="plugin-card">
       <h4>Đồ thị lan truyền Diebold–Yilmaz</h4>
-      <p class="hint">Mô hình đang dùng <strong>${graphParams(m.forecast_graph)}</strong></p>
-      ${selectedGraph?.n_runs ? `<p class="micro-hint">Walk-forward chọn ${graphParams(selectedGraph)} · QLIKE trung bình ${fmt(selectedGraph.val_qlike, 6)} qua ${Number(selectedGraph.n_runs)} lượt.</p>` : ""}
-      <p class="hint">Đang dùng: <strong>${p.spillover_graph.active_provider}</strong> &bull; Trạng thái: <span class="pill pill-ok">${p.spillover_graph.status}</span></p>
+      <p class="hint">Mô hình đang dùng <strong>${escapeText(graphParams(m.forecast_graph))}</strong></p>
+      ${selectedGraph?.n_runs ? `<p class="micro-hint">Walk-forward chọn ${escapeText(graphParams(selectedGraph))} · QLIKE trung bình ${fmt(selectedGraph.val_qlike, 6)} qua ${Number(selectedGraph.n_runs)} lượt.</p>` : ""}
+      <p class="hint">Đang dùng: <strong>${escapeText(p.spillover_graph.active_provider)}</strong> &bull; Trạng thái: <span class="pill pill-ok">${escapeText(p.spillover_graph.status)}</span></p>
       ${
         adf
-          ? `<p class="micro-hint">Bằng chứng kiểm định lịch sử (2020–2025): ${adf.return_stationary_count}/${adf.total_series} chuỗi dừng lợi suất (ADF p&lt;0.05), ${adf.arch_effect_count}/${adf.total_series} chuỗi có hiệu ứng cụm biến động ARCH.</p>`
+          ? `<p class="micro-hint">Bằng chứng kiểm định lịch sử (2020–2025): ${Number(adf.return_stationary_count)}/${Number(adf.total_series)} chuỗi dừng lợi suất (ADF p&lt;0.05), ${Number(adf.arch_effect_count)}/${Number(adf.total_series)} chuỗi có hiệu ứng cụm biến động ARCH.</p>`
           : ""
       }
     </div>
     <div class="plugin-card">
       <h4>Mô hình dự báo biến động</h4>
-      <p class="hint">Đang dùng: <strong>${p.forecaster.active_provider}</strong> &bull; Trạng thái: <span class="pill pill-ok">${p.forecaster.status}</span></p>
-      <p class="micro-hint">Giao diện tích hợp: <code>${p.forecaster.interface}</code></p>
+      <p class="hint">Đang dùng: <strong>${escapeText(p.forecaster.active_provider)}</strong> &bull; Trạng thái: <span class="pill pill-ok">${escapeText(p.forecaster.status)}</span></p>
+      <p class="micro-hint">Giao diện tích hợp: <code>${escapeText(p.forecaster.interface)}</code></p>
     </div>
   `;
 
@@ -1088,11 +1218,11 @@ async function loadMlopsTab() {
         const sevCls = ev.severity === "ERROR" ? "pill-danger" : ev.severity === "WARNING" ? "pill-warn" : "pill-ok";
         return `
         <tr>
-          <td>${ev.created_at}</td>
-          <td><code>${ev.category}</code></td>
-          <td><span class="pill ${sevCls}">${ev.severity}</span></td>
-          <td>${ev.ticker || "—"}</td>
-          <td>${ev.trading_date || "—"}</td>
+          <td>${escapeText(ev.created_at)}</td>
+          <td><code>${escapeText(ev.category)}</code></td>
+          <td><span class="pill ${sevCls}">${escapeText(ev.severity)}</span></td>
+          <td>${escapeText(ev.ticker || "—")}</td>
+          <td>${escapeText(ev.trading_date || "—")}</td>
           <td>${escapeText(ev.message)}</td>
         </tr>`;
       })
@@ -1128,6 +1258,16 @@ function syncSummary(job, { market, news, state }) {
   return summary;
 }
 
+async function pollJobUntilDone(jobId) {
+  for (let i = 0; i < 300; i++) {
+    await new Promise(r => setTimeout(r, 2000));
+    const job = await apiGet(`/api/v1/jobs/${jobId}`);
+    if (job.status === "SUCCESS") return job.summary || {};
+    if (job.status === "FAILED") throw new Error(job.error_text || "Tác vụ đồng bộ thất bại.");
+  }
+  throw new Error("Tác vụ đồng bộ quá thời gian chờ.");
+}
+
 function bindSyncButton(id, job, pendingLabel, body = {}) {
   const btn = document.getElementById(id);
   const label = btn.textContent;
@@ -1137,7 +1277,10 @@ function bindSyncButton(id, job, pendingLabel, body = {}) {
     el("sync-label").textContent = "Đang tải…";
     btn.textContent = pendingLabel;
     try {
-      const result = await apiPost(`/api/v1/jobs/${job}`, body);
+      const kickoff = await apiPost(`/api/v1/jobs/${job}?async_run=true`, body);
+      const result = kickoff.status === "RUNNING" && kickoff.job_id
+        ? await pollJobUntilDone(kickoff.job_id)
+        : kickoff;
       try {
         const refreshed = await initAll();
         if (result.state?.status === "checkpoint_missing") {
@@ -1153,7 +1296,7 @@ function bindSyncButton(id, job, pendingLabel, body = {}) {
       showSyncNotice(`${label} đã hoàn tất`, syncSummary(job, result));
     } catch (err) {
       console.error(err);
-      showSyncNotice(`${label} chưa hoàn tất`, "Không thể đồng bộ dữ liệu. Vui lòng thử lại.", "error");
+      showSyncNotice(`${label} chưa hoàn tất`, err.message || "Không thể đồng bộ dữ liệu. Vui lòng thử lại.", "error");
     } finally {
       buttons.forEach(b => b.disabled = false);
       el("sync-label").textContent = "Đồng bộ";
@@ -1184,6 +1327,10 @@ function bindEvents() {
     el("lbl-buf").textContent = pct(el("bt-buffer").value*100);
     el("lbl-alpha").textContent = fmt(el("bt-alpha").value);
     el("lbl-cap").textContent = Math.round(el("bt-cap").value*100)+"%";
+    if (el("bt-vt-target") && el("bt-vt-enable")) {
+      el("bt-vt-target").disabled = !el("bt-vt-enable").checked;
+      el("lbl-vt").textContent = Math.round(el("bt-vt-target").value*100)+"%";
+    }
     note.textContent = "Tham số đã thay đổi. Chạy mô phỏng để cập nhật kết quả.";
     note.classList.add("pending");
   }
@@ -1221,6 +1368,10 @@ document.addEventListener("DOMContentLoaded", async () => {
   setupTheme();
   setupTabs();
   bindEvents();
+  try {
+    const auth = await apiGet("/api/v1/auth/status");
+    adminTokenRequired = Boolean(auth.admin_token_required);
+  } catch {}
   await initAll();
 });
 

@@ -876,3 +876,18 @@ tr.row-highlight td:first-child {box-shadow:inset 3px 0 var(--accent);color:var(
 .risk-import th,.risk-import td {white-space:nowrap;text-align:right;font-variant-numeric:tabular-nums}
 .risk-import th:first-child,.risk-import td:first-child {text-align:left}
 .risk-import .risk-selected td {background:var(--selected);color:var(--accent);font-weight:600}
+.risk-summary {cursor:pointer;font-weight:600;color:var(--secondary);list-style:none;display:flex;align-items:center;gap:8px}
+.risk-summary::before {content:"▸";color:var(--accent)}
+details[open] > .risk-summary::before {content:"▾"}
+.mt-12 {margin-top:12px}
+
+.session-group {display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.stale-banner {display:flex;align-items:center;gap:12px;margin:0 0 14px;background:var(--warn-bg);border:1px solid color-mix(in srgb,var(--warning) 40%,transparent);color:var(--text);font-size:13px;padding:10px 14px;border-radius:11px}
+.risk-disclaimer {margin:0 0 14px;padding:10px 14px;border-radius:10px;background:var(--bg-card);border:1px solid var(--border);border-left:3px solid var(--accent);font-size:12.5px;color:var(--secondary)}
+#health-pill.stale {color:var(--warning);border-color:color-mix(in srgb,var(--warning) 45%,transparent);background:var(--warn-bg)}
+.sub-range {display:block;font-size:11px;color:var(--muted);font-weight:400;margin-top:2px}
+.ex-badge {display:inline-block;font-size:10px;padding:1px 5px;border-radius:4px;background:var(--bg-elev);color:var(--muted);margin-left:4px;vertical-align:middle}
+.news-fresh-dot {display:inline-block;font-size:10.5px;padding:1px 6px;border-radius:999px;background:var(--good-bg);color:var(--positive);margin-left:5px;font-weight:600}
+.news-tag-used {display:inline-block;font-size:10.5px;padding:1px 6px;border-radius:6px;background:var(--good-bg);color:var(--positive);font-weight:600;margin-left:6px}
+.news-tag-hist {display:inline-block;font-size:10.5px;padding:1px 6px;border-radius:6px;background:var(--bg-elev);color:var(--muted);margin-left:6px}
+.control-grid {grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}

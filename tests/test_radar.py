@@ -407,8 +407,8 @@ class IngestionAndApiIntegrationTests(unittest.TestCase):
                     state = svc._get_or_compute_state()
                     for key in ("gamma", "fevd_horizon", "window_size", "top_k"):
                         self.assertEqual(state["panel"][key], state["champion_meta"]["hyperparams"][key])
-                    # Tin sau giờ đóng cửa 05/01 thuộc phiên 06/01 và chưa được dùng.
-                    for ticker, expected in (("MBB", 0), ("FPT", 1)):
+                    # Tin sau giờ đóng cửa 05/01 (16:10) thuộc khung tin qua đêm trước ATO 06/01 nên PHẢI đi vào dự báo 06/01.
+                    for ticker, expected in (("MBB", 1), ("FPT", 1)):
                         idx = state["panel"]["tickers"].index(ticker)
                         self.assertEqual(state["sent_panel"]["news_count"][-1, idx], expected)
 

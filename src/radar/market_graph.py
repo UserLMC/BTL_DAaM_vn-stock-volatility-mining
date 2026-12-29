@@ -1,25 +1,145 @@
-"""Trích xuất đặc trưng live (bao gồm lát cắt dự báo phiên kế tiếp T+1) & Phân tích mạng lan truyền rủi ro."""
+"""Trích xuất đặc trưng live (bao gồm lát cắt dự báo phiên kế tiếp T+1) & Phân tích mạng lan truyền rủi ro.
+
+Cải tiến vận hành thực tế:
+- Cache tăng dần (incremental) chuỗi ma trận VAR(1)-FEVD & tương quan 30x30 theo dữ liệu OHLCV.
+- Loại bỏ nhiễu volume=0 / sigma_gk=0 của các phiên ngừng giao dịch (is_imputed=True).
+- Căn chỉnh tin tức theo mốc cắt trước giờ mở cửa ATO (mặc định 08:50 ICT) để tin qua đêm thực sự đi vào dự báo ngày mai.
+- Tự động ghi ngược điểm PhoBERT mới tính vào kho `news_live.parquet` để không phải encode lại khi restart.
+"""
 
 from __future__ import annotations
 
 import json
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+
 import networkx as nx
 import numpy as np
 import pandas as pd
 import torch
 
+from src.models.multimodal_st_gat import news_features
 from src.spillover_graph.build_market_features import FEATURE_NAMES, build_ticker_features
 from src.spillover_graph.build_spillover_graph import (
     build_static_graph,
     compute_diebold_yilmaz_var1,
-    row_normalize,
 )
 from src.spillover_graph.graph_refinement import blend_static_dynamic_graph, topk_sparsify
 
-from src.models.multimodal_st_gat import news_features
-from .plugins import SCORE_COLUMNS, get_sentiment_plugin
 from .calendar import next_business_date
-from .storage import LiveRadarStore
+from .config import get_ticker_exchange, get_ticker_price_limit
+from .news_alignment import annotate_forecast_dates
+from .plugins import SCORE_COLUMNS, get_sentiment_plugin
+from .storage import LiveRadarStore, atomic_write_parquet
+
+
+def _atomic_save_npz(target: Path, **arrays) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with NamedTemporaryFile(dir=target.parent, suffix=".npz", delete=False) as tmp:
+        tmp_path = Path(tmp.name)
+    try:
+        np.savez_compressed(tmp_path, **arrays)
+        tmp_path.replace(target)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
+def _load_or_update_spillover_cache(
+    cache_path: Path,
+    all_dates: list[str],
+    tickers: list[str],
+    sector_names: list[str],
+    sec_idx: np.ndarray,
+    sector_values: np.ndarray,
+    stock_values: np.ndarray,
+    offset: int,
+    w_size: int,
+    horizon: int,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Tái sử dụng chuỗi VAR(1)-FEVD đã tính cho lịch sử không đổi và chỉ tính mới các phiên tăng thêm."""
+    t_len = len(all_dates) - offset
+    n_sectors = len(sector_names)
+    n_stocks = len(tickers)
+
+    def _compute_window_step(sec_win: np.ndarray, stk_win: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        theta_sec, _ = compute_diebold_yilmaz_var1(sec_win, horizon=horizon)
+        corr_mat = np.corrcoef(stk_win.T)
+        corr_pos = np.clip(np.nan_to_num(corr_mat, nan=0.0), 0.0, 1.0).astype(np.float32)
+        a_stock = theta_sec[np.ix_(sec_idx, sec_idx)] * corr_pos
+        np.fill_diagonal(a_stock, 0.0)
+        return theta_sec, a_stock
+
+    reused_steps = 0
+    sector_spillover = np.zeros((t_len, n_sectors, n_sectors), dtype=np.float32)
+    a_raw_seq = np.zeros((t_len, n_stocks, n_stocks), dtype=np.float32)
+
+    if cache_path.is_file():
+        try:
+            with np.load(cache_path, allow_pickle=False) as cached:
+                c_dates = cached["all_dates"].tolist()
+                c_tickers = cached["tickers"].tolist()
+                c_sectors = cached["sector_names"].tolist()
+                c_offset = int(cached["offset"])
+                old_m = len(c_dates)
+                if (
+                    c_tickers == tickers
+                    and c_sectors == sector_names
+                    and c_offset == offset
+                    and old_m <= len(all_dates)
+                    and c_dates == all_dates[:old_m]
+                    and np.allclose(cached["sector_values"], sector_values[:old_m], rtol=0.0, atol=1e-7)
+                    and np.allclose(cached["stock_values"], stock_values[:old_m], rtol=0.0, atol=1e-7)
+                ):
+                    if old_m == len(all_dates):
+                        return (
+                            cached["sector_spillover"].astype(np.float32),
+                            cached["a_raw_seq"].astype(np.float32),
+                            cached["theta_next"].astype(np.float32),
+                            cached["a_stock_next"].astype(np.float32),
+                        )
+                    old_t = old_m - offset
+                    if old_t > 0:
+                        sector_spillover[:old_t] = cached["sector_spillover"][:old_t]
+                        a_raw_seq[:old_t] = cached["a_raw_seq"][:old_t]
+                        reused_steps = old_t
+        except Exception:
+            reused_steps = 0
+
+    for t_out in range(reused_steps, t_len):
+        t_raw = offset + t_out
+        start = max(0, t_raw - w_size)
+        theta_sec, a_stock = _compute_window_step(
+            sector_values[start:t_raw],
+            stock_values[start:t_raw],
+        )
+        sector_spillover[t_out] = theta_sec
+        a_raw_seq[t_out] = a_stock
+
+    theta_next, a_stock_next = _compute_window_step(
+        sector_values[-w_size:],
+        stock_values[-w_size:],
+    )
+
+    try:
+        _atomic_save_npz(
+            cache_path,
+            all_dates=np.array(all_dates),
+            tickers=np.array(tickers),
+            sector_names=np.array(sector_names),
+            offset=np.array(offset),
+            sector_values=sector_values.astype(np.float64),
+            stock_values=stock_values.astype(np.float64),
+            sector_spillover=sector_spillover,
+            a_raw_seq=a_raw_seq,
+            theta_next=theta_next,
+            a_stock_next=a_stock_next,
+        )
+    except Exception:
+        # Không chặn suy luận nếu thư mục đang read-only.
+        pass
+
+    return sector_spillover, a_raw_seq, theta_next, a_stock_next
 
 
 def build_live_panel_and_next_step(
@@ -34,10 +154,8 @@ def build_live_panel_and_next_step(
     """
     Xây dựng toàn bộ Tensor lịch sử + Lát cắt dự báo cho phiên giao dịch kế tiếp (next_trading_date):
     - Trục lịch sử `dates` có T phiên đã đóng cửa (khớp chuẩn chống look-ahead của repo).
-    - Lát cắt `next_step` sử dụng dữ liệu đóng cửa đến hết phiên cuối cùng T_last để dự báo T_next.
+    - Lát cắt `next_step` sử dụng dữ liệu đóng cửa đến hết phiên cuối cùng T_last + tin qua đêm đến trước ATO T_next.
     """
-    # Training follows the published cohort. Inference must reconstruct its own graph,
-    # including for a pre-walk-forward checkpoint whose H was fixed at 5.
     params = checkpoint
     if params is None:
         summary = store.config.research_data_dir / "processed/run_summary.json"
@@ -51,7 +169,6 @@ def build_live_panel_and_next_step(
     horizon = int(fevd_horizon or params.get("fevd_horizon") or store.config.fevd_horizon)
     top_k = int(params.get("top_k", 5) if top_k is None else top_k)
     gamma_model = float(params.get("gamma", 1.0) if gamma_model is None else gamma_model)
-    # A shorter FEVD window must not shift the training dates or the lagged news.
     offset = store.config.window_size
 
     market_df = store.load_ohlcv()
@@ -59,6 +176,12 @@ def build_live_panel_and_next_step(
     tickers = tickers_meta["ticker"].tolist()
     sectors = tickers_meta["sector"].tolist()
     icb_codes = tickers_meta["icbCode2"].astype(str).tolist()
+    exchanges = [
+        str(row.get("exchange")) if pd.notna(row.get("exchange")) and str(row.get("exchange")).strip()
+        else get_ticker_exchange(str(row["ticker"]))
+        for row in tickers_meta.to_dict(orient="records")
+    ]
+    price_limits = [get_ticker_price_limit(tk, ex) for tk, ex in zip(tickers, exchanges)]
     sector_names = sorted(list(set(sectors)))
     sec_idx = np.array([sector_names.index(s) for s in sectors])
 
@@ -91,6 +214,15 @@ def build_live_panel_and_next_step(
         extended = pd.concat([tk_hist, last_row], ignore_index=True)
         feat_ext = build_ticker_features(extended)
 
+        # Vệ sinh abnormal_volume khi có phiên ngừng giao dịch (is_imputed=True, volume=0)
+        # để tránh tạo cú sốc z-score giả kéo dài 20 phiên kế tiếp.
+        imp_flags = extended["is_imputed"].astype(bool)
+        if imp_flags.any():
+            prev_imp = imp_flags.shift(1, fill_value=False)
+            log_vol_prev = np.log1p(extended["volume"].shift(1)).where(~prev_imp, np.nan)
+            vol_ma20 = log_vol_prev.rolling(20, min_periods=1).mean()
+            feat_ext["abnormal_volume"] = (log_vol_prev - vol_ma20).fillna(0.0)
+
         hist_part = feat_ext[feat_ext["trading_date"].isin(valid_dates)].sort_values("trading_date")
         next_part = feat_ext[feat_ext["trading_date"] == next_date].iloc[-1]
 
@@ -99,43 +231,41 @@ def build_live_panel_and_next_step(
         log_ret[:, idx] = hist_part["log_return"].to_numpy(dtype=np.float32)
         x_next_raw[idx, :] = next_part[FEATURE_NAMES].to_numpy(dtype=np.float32)
 
-    # Đồ thị tĩnh ICB và chuỗi lan truyền động Diebold-Yilmaz VAR(1) + FEVD
+    # Đồ thị tĩnh ICB và chuỗi lan truyền động Diebold-Yilmaz VAR(1) + FEVD (có cache tăng dần)
     a_static_bin, a_static_norm = build_static_graph(icb_codes)
+    clean_mkt = market_df.copy()
+    clean_mkt["sigma_gk_obs"] = clean_mkt["sigma_gk"].where(~clean_mkt["is_imputed"].astype(bool), np.nan)
     sector_pivot = (
-        market_df.groupby(["trading_date", "sector"])["sigma_gk"]
+        clean_mkt.groupby(["trading_date", "sector"])["sigma_gk_obs"]
         .mean()
         .unstack("sector")[sector_names]
         .sort_index()
+        .ffill()
+        .bfill()
+        .fillna(0.0)
     )
-    stock_pivot = market_df.pivot(index="trading_date", columns="ticker", values="sigma_gk")[tickers].sort_index()
+    stock_pivot = (
+        clean_mkt.pivot(index="trading_date", columns="ticker", values="sigma_gk_obs")[tickers]
+        .sort_index()
+        .ffill()
+        .bfill()
+        .fillna(0.0)
+    )
     sector_values = sector_pivot.to_numpy(dtype=np.float64)
     stock_values = stock_pivot.to_numpy(dtype=np.float64)
 
-    n_sectors = len(sector_names)
-    sector_spillover = np.zeros((t_len, n_sectors, n_sectors), dtype=np.float32)
-    a_raw_seq = np.zeros((t_len, n_stocks, n_stocks), dtype=np.float32)
-
-    def _compute_window_step(sec_win: np.ndarray, stk_win: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        theta_sec, _ = compute_diebold_yilmaz_var1(sec_win, horizon=horizon)
-        corr_mat = np.corrcoef(stk_win.T)
-        corr_pos = np.clip(np.nan_to_num(corr_mat, nan=0.0), 0.0, 1.0).astype(np.float32)
-        a_stock = theta_sec[np.ix_(sec_idx, sec_idx)] * corr_pos
-        np.fill_diagonal(a_stock, 0.0)
-        return theta_sec, a_stock
-
-    for t_out, t_raw in enumerate(range(offset, len(all_dates))):
-        start = max(0, t_raw - w_size)
-        theta_sec, a_stock = _compute_window_step(
-            sector_values[start:t_raw],
-            stock_values[start:t_raw],
-        )
-        sector_spillover[t_out] = theta_sec
-        a_raw_seq[t_out] = a_stock
-
-    # Cửa sổ mới nhất kết thúc ở phiên đóng cửa cuối cùng dùng cho dự báo phiên kế tiếp T_next
-    theta_next, a_stock_next = _compute_window_step(
-        sector_values[-w_size:],
-        stock_values[-w_size:],
+    cache_path = store.live_dir / f"graph_cache_w{w_size}_h{horizon}.npz"
+    sector_spillover, a_raw_seq, theta_next, a_stock_next = _load_or_update_spillover_cache(
+        cache_path=cache_path,
+        all_dates=all_dates,
+        tickers=tickers,
+        sector_names=sector_names,
+        sec_idx=sec_idx,
+        sector_values=sector_values,
+        stock_values=stock_values,
+        offset=offset,
+        w_size=w_size,
+        horizon=horizon,
     )
 
     a_sparse_hist = topk_sparsify(a_raw_seq, top_k=top_k, add_self_loop=True, normalize=True)
@@ -150,6 +280,7 @@ def build_live_panel_and_next_step(
         a_static_norm, a_sparse_next, gamma=gamma_contagion_view, normalize=True
     )
 
+    # Kênh tin tức theo mốc cắt trước ATO (premarket_cutoff, mặc định 08:50 ICT)
     plugin = get_sentiment_plugin()
     news = store.load_news()
     if plugin.is_phobert and not news.empty:
@@ -157,10 +288,33 @@ def build_live_panel_and_next_step(
         if missing.any():
             updated = plugin.annotate_news_frame(news.loc[missing])
             news = pd.concat([news.loc[~missing], updated]).sort_index()
-    daily = plugin.build_daily_panel(news, all_dates, tickers, sectors)
-    # The final closed session supplies the next forecast. Never use target-day news.
-    aligned = {k: daily[k][offset - 1:] for k in
-               ("sentiment", "news_count", "news_shock", "dispersion")}
+            try:
+                atomic_write_parquet(news, store.news_path)
+            except Exception:
+                pass
+
+    panel_dates = all_dates + [next_date]
+    news_aligned = annotate_forecast_dates(
+        news,
+        panel_dates,
+        cutoff_hm=store.config.premarket_cutoff,
+        enforce_ingested=False,
+    )
+    if not news_aligned.empty:
+        news_for_panel = news_aligned.dropna(subset=["forecast_date"]).copy()
+        news_for_panel["trading_date"] = news_for_panel["forecast_date"]
+    else:
+        news_for_panel = news_aligned
+
+    daily = plugin.build_daily_panel(news_for_panel, panel_dates, tickers, sectors)
+    # Mỗi ngày mục tiêu D (bao gồm next_date ở phần tử cuối) dùng đúng bucket tin trước ATO 08:50 ngày D.
+    aligned = {
+        k: daily[k][offset:]
+        for k in ("sentiment", "news_count", "news_shock", "dispersion")
+    }
+    fresh_news_mask_hist = (aligned["news_count"][:-1] > 0).astype(bool)
+    fresh_news_mask_next = (aligned["news_count"][-1] > 0).astype(bool)
+
     extra = {}
     if plugin.is_phobert:
         features = news_features(aligned)
@@ -169,6 +323,8 @@ def build_live_panel_and_next_step(
     return {
         **extra,
         "sent_panel": aligned,
+        "fresh_news_mask_hist": fresh_news_mask_hist,
+        "fresh_news_mask_next": fresh_news_mask_next,
         "X_raw": torch.tensor(x_raw, dtype=torch.float32),
         "X_next_raw": torch.tensor(x_next_raw, dtype=torch.float32),
         "y": torch.tensor(y_vol, dtype=torch.float32),
@@ -187,6 +343,8 @@ def build_live_panel_and_next_step(
         "next_trading_date": next_date,
         "tickers": tickers,
         "sectors": sectors,
+        "exchanges": exchanges,
+        "price_limits": price_limits,
         "sector_names": sector_names,
         "icb_codes": icb_codes,
         "feature_names": list(FEATURE_NAMES),
@@ -257,7 +415,6 @@ def compute_spillover_analytics(panel: dict, target_date: str | None = None) -> 
         for j in range(len(tickers)):
             w = float(off_stock[i, j])
             if i != j and w > 1e-4:
-                # Cạnh có hướng từ nguồn phát rủi ro j sang nút nhận rủi ro i
                 g.add_edge(tickers[j], tickers[i], weight=w)
 
     try:
@@ -267,8 +424,8 @@ def compute_spillover_analytics(panel: dict, target_date: str | None = None) -> 
     except Exception:
         pagerank = {tk: 1.0 / len(tickers) for tk in tickers}
 
-    out_strength = off_stock.sum(axis=0)  # Tổng mức phát rủi ro từ mã j sang các mã khác
-    in_strength = off_stock.sum(axis=1)   # Tổng mức nhận rủi ro của mã i từ các mã khác
+    out_strength = off_stock.sum(axis=0)
+    in_strength = off_stock.sum(axis=1)
 
     nodes = []
     top_source_per_ticker: dict[str, str] = {}
@@ -321,7 +478,6 @@ def compute_spillover_analytics(panel: dict, target_date: str | None = None) -> 
     else:
         regime = "CALM"
 
-    # Giữ chuỗi TSI gọn cho API/UI (lấy toàn bộ lịch sử ngày + điểm dự báo kế tiếp)
     tsi_timeline = [
         {"trading_date": d, "tsi_pct": round(float(v), 2)}
         for d, v in zip(dates, tsi_series)

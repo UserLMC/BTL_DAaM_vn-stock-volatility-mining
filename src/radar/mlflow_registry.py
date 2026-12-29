@@ -31,6 +31,7 @@ from src.models.multimodal_st_gat import (
     FullMultimodalSTGAT, MODEL_NAME, NEWS_DIM, PROVIDER, append_news,
 )
 
+from .baselines_live import fit_and_save_baseline_models
 from .storage import LiveRadarStore
 
 try:
@@ -43,6 +44,9 @@ except ImportError:
 
 SEED = 42
 SEQ_LEN = 10
+ENSEMBLE_SEEDS = (42, 123, 2026, 7, 99)
+EVENT_GATED_MODEL_NAME = "ST-GAT Event-Gated Ensemble (P6)"
+PRICE_ENSEMBLE_MODEL_NAME = "ST-GAT Price+Graph Ensemble (M0)"
 
 
 def _mlflow_export_options(model: SpilloverSTGAT) -> dict:
@@ -90,6 +94,12 @@ def compute_pointwise_qlike(y_true: float, y_pred: float) -> float:
     return float(ratio - np.log(ratio) - 1.0)
 
 
+def _resolve_device(device: str = "cpu") -> torch.device:
+    if device == "auto":
+        return torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    return torch.device(device)
+
+
 def train_st_gat_bundle(
     panel: dict,
     periods: dict,
@@ -101,11 +111,17 @@ def train_st_gat_bundle(
     *,
     seed: int = SEED,
     model_factory: type[SpilloverSTGAT] | None = None,
+    device: str = "cpu",
+    use_news: bool | None = None,
 ) -> dict:
-    """Huấn luyện SpilloverSTGAT và trả về đầy đủ state_dict + scaler để lưu trữ & suy luận live."""
+    """Huấn luyện SpilloverSTGAT và trả về đầy đủ state_dict + scaler (trên CPU) để lưu trữ & suy luận live."""
     torch.manual_seed(seed)
     np.random.seed(seed)
-    torch.set_num_threads(1)
+    dev = _resolve_device(device)
+    if dev.type == "cpu":
+        torch.set_num_threads(1)
+    elif torch.cuda.is_available():
+        torch.cuda.manual_seed_all(seed)
 
     train, val, test = periods["train"], periods["validation"], periods["test"]
     x_raw = panel["X_raw"].float()
@@ -129,7 +145,7 @@ def train_st_gat_bundle(
     har_scaled = x_raw[:, :, har_cols] / vol_scale
 
     price_dim = x_in.shape[-1]
-    multimodal = "news_features" in panel
+    multimodal = ("news_features" in panel) if use_news is None else bool(use_news and "news_features" in panel)
     if multimodal:
         x_in = append_news(x_in, panel["news_features"])
     windows_all = x_in.unfold(0, SEQ_LEN, 1).permute(0, 1, 3, 2)
@@ -138,9 +154,10 @@ def train_st_gat_bundle(
         win = windows_all[period.start - SEQ_LEN + 1 : period.stop - SEQ_LEN + 1]
         return win, a_opt[period], har_scaled[period], y_all[period] / vol_scale
 
-    tr_win, tr_adj, tr_har, tr_y = _slice_tensors(train)
-    va_win, va_adj, va_har, _ = _slice_tensors(val)
-    te_win, te_adj, te_har, _ = _slice_tensors(test)
+    tr_win, tr_adj, tr_har, tr_y = (t.to(dev) for t in _slice_tensors(train))
+    va_win, va_adj, va_har, _ = (t.to(dev) for t in _slice_tensors(val))
+    te_win, te_adj, te_har, _ = (t.to(dev) for t in _slice_tensors(test))
+    obs_dev = observed.to(dev)
 
     model_cls = FullMultimodalSTGAT if multimodal else SpilloverSTGAT
     model = (model_factory or model_cls)(
@@ -148,7 +165,7 @@ def train_st_gat_bundle(
         n_nodes=x_raw.shape[1],
         hidden_dim=hidden_dim,
         dropout=dropout,
-    )
+    ).to(dev)
     optimizer = torch.optim.Adam(model.parameters(), lr=lr, weight_decay=1e-4)
 
     best_key = (float("inf"), float("inf"))
@@ -157,12 +174,12 @@ def train_st_gat_bundle(
 
     for epoch in range(1, max_epochs + 1):
         model.train()
-        perm = torch.randperm(tr_win.shape[0])
+        perm = torch.randperm(tr_win.shape[0], device=dev)
         for idx in perm.split(32):
             optimizer.zero_grad()
             pred_scaled = model(tr_win[idx], tr_adj[idx], tr_har[idx])
-            p_obs = pred_scaled[observed[idx]]
-            t_obs = tr_y[idx][observed[idx]]
+            p_obs = pred_scaled[obs_dev[idx]]
+            t_obs = tr_y[idx][obs_dev[idx]]
             y_clamped = torch.clamp(t_obs, min=EPS_VOL / vol_scale)
             mse = F.mse_loss(p_obs, t_obs)
             ratio = (y_clamped ** 2) / (p_obs ** 2)
@@ -173,22 +190,23 @@ def train_st_gat_bundle(
 
         model.eval()
         with torch.no_grad():
-            val_pred = (model(va_win, va_adj, va_har) * vol_scale).numpy()
+            val_pred = (model(va_win, va_adj, va_har) * vol_scale).cpu().numpy()
         val_metrics = _score_split(panel, "validation", val, val_pred)
         rk = validation_rank_key(val_metrics)
         if rk < best_key:
             best_key = rk
             best_epoch = epoch
-            best_state = deepcopy(model.state_dict())
+            best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
         elif epoch - best_epoch >= 10:
             break
 
+    model.cpu()
     model.load_state_dict(best_state)
     model.eval()
     preds_all = np.full(y_all.shape, np.nan, dtype=np.float64)
     with torch.no_grad():
-        preds_all[val] = (model(va_win, va_adj, va_har) * vol_scale).numpy()
-        preds_all[test] = (model(te_win, te_adj, te_har) * vol_scale).numpy()
+        preds_all[val] = (model(va_win.cpu(), va_adj.cpu(), va_har.cpu()) * vol_scale).numpy()
+        preds_all[test] = (model(te_win.cpu(), te_adj.cpu(), te_har.cpu()) * vol_scale).numpy()
 
     val_scores = _score_split(panel, "validation", val, preds_all[val])
     test_scores = _score_split(panel, "test", test, preds_all[test])
@@ -197,10 +215,10 @@ def train_st_gat_bundle(
         "model": model,
         "state_dict": best_state,
         "scaler": {
-            "mean_stk": mean_stk,
-            "std_stk": std_stk_safe,
-            "mean_glb": mean_glb,
-            "std_glb": std_glb_safe,
+            "mean_stk": mean_stk.cpu(),
+            "std_stk": std_stk_safe.cpu(),
+            "mean_glb": mean_glb.cpu(),
+            "std_glb": std_glb_safe.cpu(),
             "vol_scale": vol_scale,
             "har_cols": har_cols,
         },
@@ -223,21 +241,176 @@ def train_st_gat_bundle(
     }
 
 
-def predict_with_saved_st_gat(bundle: dict, panel: dict) -> tuple[np.ndarray, np.ndarray]:
+def _compute_calibration(y_val: np.ndarray, pred_val: np.ndarray, obs_val: np.ndarray) -> dict:
+    """Ước lượng khoảng tin cậy 80% theo tỷ số sai số thực nghiệm trên Validation (q10, q90)."""
+    n_stocks = y_val.shape[1]
+    q10 = np.full(n_stocks, 0.65, dtype=np.float64)
+    q90 = np.full(n_stocks, 1.45, dtype=np.float64)
+    all_ratios = []
+    for j in range(n_stocks):
+        mask = obs_val[:, j] & np.isfinite(pred_val[:, j]) & (pred_val[:, j] > 0) & (y_val[:, j] > 0)
+        if mask.sum() >= 15:
+            ratios = np.maximum(y_val[mask, j], EPS_VOL) / np.maximum(pred_val[mask, j], EPS_VOL)
+            q10[j] = float(np.clip(np.quantile(ratios, 0.10), 0.35, 0.95))
+            q90[j] = float(np.clip(np.quantile(ratios, 0.90), 1.05, 2.50))
+            all_ratios.append(ratios)
+    if all_ratios:
+        pooled = np.concatenate(all_ratios)
+        glb_q10 = float(np.clip(np.quantile(pooled, 0.10), 0.35, 0.95))
+        glb_q90 = float(np.clip(np.quantile(pooled, 0.90), 1.05, 2.50))
+    else:
+        glb_q10, glb_q90 = 0.65, 1.45
+    return {
+        "q10_mult": q10.tolist(),
+        "q90_mult": q90.tolist(),
+        "global_q10": glb_q10,
+        "global_q90": glb_q90,
+        "coverage_target": 0.80,
+    }
+
+
+def train_event_gated_ensemble(
+    panel: dict,
+    periods: dict,
+    seeds: tuple[int, ...] = ENSEMBLE_SEEDS,
+    hidden_dim: int = 16,
+    dropout: float = 0.2,
+    lr: float = 3e-3,
+    loss_beta: float = 0.04,
+    max_epochs: int = 60,
+    device: str = "auto",
+) -> tuple[dict, dict]:
+    """Huấn luyện cặp Ensemble đa seed:
+    - `m0_bundle`: Ensemble Price+Graph (`M0`, chỉ dùng giá & đồ thị).
+    - `p6_bundle`: Ensemble Event-Gated (`P6`, dùng nhánh đa phương thức PhoBERT khi có tin mới, còn lại dùng `M0`).
     """
-    Suy luận nhanh (< 30ms trên CPU) từ gói Champion đã lưu:
-    Trả về:
-      - `hist_preds`: (T, N) dự báo cho mọi phiên từ chỉ số SEQ_LEN - 1 đến T - 1
-      - `next_pred`: (N,) dự báo biến động cho phiên giao dịch kế tiếp T_next trước giờ mở cửa!
-    """
+    val, test = periods["validation"], periods["test"]
+    y_np = panel["y"].numpy().astype(np.float64)
+    obs_np = panel["observed"].numpy().astype(bool)
+    has_news_channel = "news_features" in panel
+
+    m0_members = []
+    m0_preds_stack = []
+    mm_members = []
+    mm_preds_stack = []
+    shared_scaler = None
+
+    for sd in seeds:
+        m0_run = train_st_gat_bundle(
+            panel, periods, hidden_dim=hidden_dim, dropout=dropout, lr=lr,
+            loss_beta=loss_beta, max_epochs=max_epochs, seed=int(sd),
+            device=device, use_news=False,
+        )
+        shared_scaler = m0_run["scaler"]
+        m0_members.append({"seed": int(sd), "best_epoch": int(m0_run["hyperparams"]["best_epoch"]), "state_dict": m0_run["state_dict"]})
+        m0_preds_stack.append(m0_run["predictions"])
+
+        if has_news_channel:
+            mm_run = train_st_gat_bundle(
+                panel, periods, hidden_dim=hidden_dim, dropout=dropout, lr=lr,
+                loss_beta=loss_beta, max_epochs=max_epochs, seed=int(sd),
+                device=device, use_news=True,
+            )
+            mm_members.append({"seed": int(sd), "best_epoch": int(mm_run["hyperparams"]["best_epoch"]), "state_dict": mm_run["state_dict"]})
+            mm_preds_stack.append(mm_run["predictions"])
+
+    m0_mean = np.mean(np.stack(m0_preds_stack, axis=0), axis=0)
+    m0_val = _score_split(panel, "validation", val, m0_mean[val])
+    m0_test = _score_split(panel, "test", test, m0_mean[test])
+    m0_cal = _compute_calibration(y_np[val], m0_mean[val], obs_np[val])
+
+    base_hp = {
+        "hidden_dim": hidden_dim,
+        "dropout": dropout,
+        "lr": lr,
+        "loss_beta": loss_beta,
+        "seq_len": SEQ_LEN,
+        "best_epoch": int(round(float(np.mean([m["best_epoch"] for m in m0_members])))),
+        "window_size": panel["window_size"],
+        "top_k": panel["top_k"],
+        "gamma": panel["gamma"],
+        "fevd_horizon": panel.get("fevd_horizon"),
+        "n_seeds": len(seeds),
+        "seeds": list(seeds),
+    }
+
+    m0_bundle = {
+        "architecture": "price_graph_ensemble",
+        "model_name": PRICE_ENSEMBLE_MODEL_NAME,
+        "m0_members": m0_members,
+        "scaler": shared_scaler,
+        "calibration": m0_cal,
+        "hyperparams": {**base_hp, "news_provider": "none", "event_gated": False},
+        "val_metrics": m0_val,
+        "test_metrics": m0_test,
+        "predictions": m0_mean,
+    }
+
+    if not has_news_channel:
+        return m0_bundle, m0_bundle
+
+    mm_mean = np.mean(np.stack(mm_preds_stack, axis=0), axis=0)
+    fresh_hist = panel.get("fresh_news_mask_hist")
+    if fresh_hist is None:
+        fresh_hist = (panel["sent_panel"]["news_count"][:-1] > 0)
+    p6_preds = np.where(fresh_hist, mm_mean, m0_mean)
+    p6_val = _score_split(panel, "validation", val, p6_preds[val])
+    p6_test = _score_split(panel, "test", test, p6_preds[test])
+    p6_cal = _compute_calibration(y_np[val], p6_preds[val], obs_np[val])
+
+    p6_bundle = {
+        "architecture": "event_gated_ensemble",
+        "model_name": EVENT_GATED_MODEL_NAME,
+        "m0_members": m0_members,
+        "mm_members": mm_members,
+        "scaler": shared_scaler,
+        "calibration": p6_cal,
+        "hyperparams": {
+            **base_hp,
+            "best_epoch": int(round(float(np.mean([m["best_epoch"] for m in mm_members])))),
+            "news_provider": PROVIDER,
+            "event_gated": True,
+        },
+        "val_metrics": p6_val,
+        "test_metrics": p6_test,
+        "predictions": p6_preds,
+    }
+    return p6_bundle, m0_bundle
+
+
+def _infer_single_member(
+    state_dict: dict,
+    model_cls: type[SpilloverSTGAT],
+    price_dim: int,
+    n_nodes: int,
+    hp: dict,
+    windows_ext: torch.Tensor,
+    adj_slice: torch.Tensor,
+    har_slice: torch.Tensor,
+    vol_scale: float,
+) -> np.ndarray:
+    model = model_cls(
+        n_features=price_dim,
+        n_nodes=n_nodes,
+        hidden_dim=int(hp["hidden_dim"]),
+        dropout=float(hp["dropout"]),
+    )
+    model.load_state_dict(state_dict)
+    model.eval()
+    with torch.no_grad():
+        return (model(windows_ext, adj_slice, har_slice) * vol_scale).numpy().astype(np.float64)
+
+
+def predict_with_saved_st_gat_detailed(bundle: dict, panel: dict) -> dict:
+    """Suy luận đầy đủ (dự báo điểm + độ bất định ensemble + khoảng tin cậy 80% + nhánh định tuyến)."""
     for key in ("tickers", "feature_names", "cohort"):
         if key in bundle and bundle[key] != panel[key]:
             raise ValueError(f"Checkpoint ST-GAT không khớp {key}.")
     hp = bundle["hyperparams"]
     sc = bundle["scaler"]
     x_raw = panel["X_raw"].float()
-    x_next_raw = panel["X_next_raw"].float().unsqueeze(0)  # (1, N, F)
-    x_ext = torch.cat([x_raw, x_next_raw], dim=0)          # (T+1, N, F)
+    x_next_raw = panel["X_next_raw"].float().unsqueeze(0)
+    x_ext = torch.cat([x_raw, x_next_raw], dim=0)
 
     mean_stk = sc["mean_stk"].float()
     std_stk = sc["std_stk"].float()
@@ -246,39 +419,129 @@ def predict_with_saved_st_gat(bundle: dict, panel: dict) -> tuple[np.ndarray, np
     vol_scale = float(sc["vol_scale"])
     har_cols = list(sc["har_cols"])
 
-    x_in = torch.cat([(x_ext - mean_stk) / std_stk, (x_ext - mean_glb) / std_glb], dim=-1)
-    price_dim = x_in.shape[-1]
-    multimodal = hp.get("news_provider", "none") != "none"
-    if multimodal:
-        if hp["news_provider"] != PROVIDER or "news_next" not in panel or "news_features" not in panel:
-            raise ValueError("Checkpoint đa phương thức cần dữ liệu PhoBERT-ABSA.")
-        news = torch.cat([panel["news_features"], panel["news_next"].unsqueeze(0)])
-        x_in = append_news(x_in, news)
+    x_price = torch.cat([(x_ext - mean_stk) / std_stk, (x_ext - mean_glb) / std_glb], dim=-1)
+    price_dim = x_price.shape[-1]
+    n_nodes = x_raw.shape[1]
     seq_len = int(hp.get("seq_len", SEQ_LEN))
-    windows_ext = x_in.unfold(0, seq_len, 1).permute(0, 1, 3, 2)  # (T + 2 - L, N, L, 2F)
 
     a_ext = torch.cat([panel["A_t"].float(), panel["A_next"].float().unsqueeze(0)], dim=0)
     har_ext = x_ext[:, :, har_cols] / vol_scale
+    adj_slice = a_ext[seq_len - 1 :]
+    har_slice = har_ext[seq_len - 1 :]
 
-    model_cls = FullMultimodalSTGAT if multimodal else SpilloverSTGAT
-    model = model_cls(
-        n_features=price_dim,
-        n_nodes=x_raw.shape[1],
-        hidden_dim=int(hp["hidden_dim"]),
-        dropout=float(hp["dropout"]),
-    )
-    model.load_state_dict(bundle["state_dict"])
-    model.eval()
-
-    with torch.no_grad():
-        adj_slice = a_ext[seq_len - 1 :]
-        har_slice = har_ext[seq_len - 1 :]
-        out_ext = (model(windows_ext, adj_slice, har_slice) * vol_scale).numpy()
+    arch = bundle.get("architecture", "single")
+    fresh_hist = panel.get("fresh_news_mask_hist")
+    fresh_next = panel.get("fresh_news_mask_next")
+    if fresh_hist is None and "sent_panel" in panel:
+        fresh_hist = (panel["sent_panel"]["news_count"][:-1] > 0)
+        fresh_next = (panel["sent_panel"]["news_count"][-1] > 0)
+    if fresh_next is None:
+        fresh_next = np.zeros(n_nodes, dtype=bool)
+    if fresh_hist is None:
+        fresh_hist = np.zeros(tuple(panel["y"].shape), dtype=bool)
 
     hist_preds = np.full(panel["y"].shape, np.nan, dtype=np.float64)
-    hist_preds[seq_len - 1 :] = out_ext[:-1]
-    next_pred = out_ext[-1].astype(np.float64)
-    return hist_preds, next_pred
+    next_m0 = None
+    next_mm = None
+
+    if arch in {"event_gated_ensemble", "price_graph_ensemble"}:
+        win_price = x_price.unfold(0, seq_len, 1).permute(0, 1, 3, 2)
+        m0_outs = np.stack(
+            [
+                _infer_single_member(m["state_dict"], SpilloverSTGAT, price_dim, n_nodes, hp, win_price, adj_slice, har_slice, vol_scale)
+                for m in bundle["m0_members"]
+            ],
+            axis=0,
+        )
+        m0_mean = m0_outs.mean(axis=0)
+        m0_std = m0_outs.std(axis=0)
+        next_m0 = m0_mean[-1]
+
+        if arch == "event_gated_ensemble":
+            if hp.get("news_provider") != PROVIDER or "news_next" not in panel or "news_features" not in panel:
+                raise ValueError("Checkpoint Event-Gated đa phương thức cần dữ liệu PhoBERT-ABSA.")
+            news = torch.cat([panel["news_features"], panel["news_next"].unsqueeze(0)])
+            x_mm = append_news(x_price, news)
+            win_mm = x_mm.unfold(0, seq_len, 1).permute(0, 1, 3, 2)
+            mm_outs = np.stack(
+                [
+                    _infer_single_member(m["state_dict"], FullMultimodalSTGAT, price_dim, n_nodes, hp, win_mm, adj_slice, har_slice, vol_scale)
+                    for m in bundle["mm_members"]
+                ],
+                axis=0,
+            )
+            mm_mean = mm_outs.mean(axis=0)
+            mm_std = mm_outs.std(axis=0)
+            next_mm = mm_mean[-1]
+
+            fresh_ext = np.vstack([fresh_hist[seq_len - 1 :], fresh_next[None, :]])
+            out_ext = np.where(fresh_ext, mm_mean, m0_mean)
+            std_ext = np.where(fresh_ext, mm_std, m0_std)
+            routing_branch = ["MULTIMODAL" if flag else "PRICE_GRAPH" for flag in fresh_next]
+        else:
+            out_ext = m0_mean
+            std_ext = m0_std
+            routing_branch = ["PRICE_GRAPH"] * n_nodes
+
+        hist_preds[seq_len - 1 :] = out_ext[:-1]
+        next_pred = out_ext[-1].astype(np.float64)
+        next_std = std_ext[-1].astype(np.float64)
+    else:
+        multimodal = hp.get("news_provider", "none") != "none"
+        x_in = x_price
+        if multimodal:
+            if hp["news_provider"] != PROVIDER or "news_next" not in panel or "news_features" not in panel:
+                raise ValueError("Checkpoint đa phương thức cần dữ liệu PhoBERT-ABSA.")
+            news = torch.cat([panel["news_features"], panel["news_next"].unsqueeze(0)])
+            x_in = append_news(x_price, news)
+        windows_ext = x_in.unfold(0, seq_len, 1).permute(0, 1, 3, 2)
+        model_cls = FullMultimodalSTGAT if multimodal else SpilloverSTGAT
+        out_ext = _infer_single_member(
+            bundle["state_dict"], model_cls, price_dim, n_nodes, hp, windows_ext, adj_slice, har_slice, vol_scale
+        )
+        hist_preds[seq_len - 1 :] = out_ext[:-1]
+        next_pred = out_ext[-1].astype(np.float64)
+        next_std = np.zeros(n_nodes, dtype=np.float64)
+        routing_branch = ["MULTIMODAL" if multimodal else "PRICE_GRAPH"] * n_nodes
+
+    # Tính khoảng tin cậy 80% (từ calibration đã lưu hoặc từ sai số thực nghiệm trên lịch sử gần đây)
+    cal = bundle.get("calibration")
+    if cal and len(cal.get("q10_mult", [])) == n_nodes:
+        q10 = np.asarray(cal["q10_mult"], dtype=np.float64)
+        q90 = np.asarray(cal["q90_mult"], dtype=np.float64)
+    else:
+        y_np = panel["y"].numpy().astype(np.float64)
+        obs_np = panel["observed"].numpy().astype(bool) if "observed" in panel else np.ones_like(y_np, dtype=bool)
+        tail_sl = slice(max(seq_len, len(y_np) - 252), len(y_np))
+        emp = _compute_calibration(y_np[tail_sl], hist_preds[tail_sl], obs_np[tail_sl])
+        q10 = np.asarray(emp["q10_mult"], dtype=np.float64)
+        q90 = np.asarray(emp["q90_mult"], dtype=np.float64)
+
+    next_low = np.maximum(np.minimum(next_pred * q10, next_pred - 1.28 * next_std), EPS_VOL)
+    next_high = np.maximum(np.maximum(next_pred * q90, next_pred + 1.28 * next_std), next_pred)
+
+    return {
+        "hist_preds": hist_preds,
+        "next_pred": next_pred,
+        "next_low": next_low,
+        "next_high": next_high,
+        "next_std": next_std,
+        "next_m0": next_m0,
+        "next_mm": next_mm,
+        "routing_branch": routing_branch,
+        "fresh_news_mask_next": fresh_next.astype(bool),
+    }
+
+
+def predict_with_saved_st_gat(bundle: dict, panel: dict) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Suy luận nhanh (< 30ms trên CPU) từ gói Champion đã lưu:
+    Trả về:
+      - `hist_preds`: (T, N) dự báo cho mọi phiên từ chỉ số SEQ_LEN - 1 đến T - 1
+      - `next_pred`: (N,) dự báo biến động cho phiên giao dịch kế tiếp T_next trước giờ mở cửa!
+    """
+    out = predict_with_saved_st_gat_detailed(bundle, panel)
+    return out["hist_preds"], out["next_pred"]
 
 
 class RadarModelRegistry:
@@ -598,3 +861,228 @@ class RadarModelRegistry:
             )
 
         return summary
+
+    def fit_and_save_incremental_baselines(self, panel: dict) -> dict:
+        """Fit nhanh và lưu artifact suy luận tăng dần cho HAR-RV, GARCH(1,1) và XGBoost."""
+        periods = split_by_date(panel["dates"])
+        preds = fit_and_save_baseline_models(self.registry_dir, panel, periods)
+        val_sl, test_sl = periods["validation"], periods["test"]
+        scores = {}
+        for name, arr in preds.items():
+            scores[name] = {
+                "val": _score_split(panel, "validation", val_sl, arr[val_sl]),
+                "test": _score_split(panel, "test", test_sl, arr[test_sl]),
+            }
+        # Đồng bộ luôn baselines_predictions.npz để tương thích ngược với biểu đồ lịch sử
+        save_kwargs = {"dates": np.array(panel["dates"]), "tickers": np.array(panel["tickers"])}
+        for name, key in (("HAR-RV", "har_rv"), ("GARCH(1,1)", "garch"), ("XGBoost", "xgboost")):
+            if name in preds:
+                save_kwargs[key] = preds[name]
+        np.savez_compressed(self.baselines_cache_path, **save_kwargs)
+        return {"status": "fitted", "n_dates": len(panel["dates"]), "scores": scores}
+
+    def retrain_production_pair(
+        self,
+        panel: dict,
+        seeds: tuple[int, ...] = ENSEMBLE_SEEDS,
+        force_promote: bool = False,
+        device: str = "auto",
+    ) -> dict:
+        """Huấn luyện thủ công (offline CLI) cặp mô hình Production:
+        - `@champion`: 5-seed Event-Gated ST-GAT Ensemble (P6, bật PhoBERT khi có tin mới).
+        - `@challenger`: 5-seed Price+Graph ST-GAT Ensemble (M0, chỉ dùng giá & đồ thị).
+        - Kèm artifact suy luận tăng dần cho HAR-RV, GARCH(1,1), XGBoost.
+        """
+        periods = split_by_date(panel["dates"])
+        train_sl, val_sl, test_sl = periods["train"], periods["validation"], periods["test"]
+        now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        batch_id = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+
+        common_window = {
+            "cohort": panel["cohort"],
+            "train_start": panel["dates"][train_sl.start],
+            "train_end": panel["dates"][train_sl.stop - 1],
+            "val_start": panel["dates"][val_sl.start],
+            "val_end": panel["dates"][val_sl.stop - 1],
+            "test_start": panel["dates"][test_sl.start],
+            "test_end": panel["dates"][test_sl.stop - 1],
+            "deploy_date": panel["last_closed_date"],
+            "n_dates": len(panel["dates"]),
+        }
+
+        baseline_preds = fit_and_save_baseline_models(self.registry_dir, panel, periods)
+        baseline_scores: dict[str, dict] = {}
+        run_records: list[dict] = []
+        for b_name, arr in baseline_preds.items():
+            v_sc = _score_split(panel, "validation", val_sl, arr[val_sl])
+            t_sc = _score_split(panel, "test", test_sl, arr[test_sl])
+            metrics_flat = {
+                "val_qlike": v_sc["qlike"], "val_rmse": v_sc["rmse"], "val_mae": v_sc["mae"],
+                "test_qlike": t_sc["qlike"], "test_rmse": t_sc["rmse"], "test_mae": t_sc["mae"],
+            }
+            baseline_scores[b_name] = metrics_flat
+            run_records.append(
+                {
+                    "run_id": f"local_{uuid.uuid4().hex[:10]}",
+                    "mlflow_synced": False,
+                    "created_at": now_iso,
+                    "batch_id": batch_id,
+                    "model_name": b_name,
+                    "role": "baseline",
+                    "alias": "",
+                    "params": common_window,
+                    "metrics": metrics_flat,
+                }
+            )
+
+        p6_bundle, m0_bundle = train_event_gated_ensemble(panel, periods, seeds=seeds, device=device)
+
+        def _flat_metrics(bundle: dict) -> dict:
+            return {
+                "val_qlike": bundle["val_metrics"]["qlike"],
+                "val_rmse": bundle["val_metrics"]["rmse"],
+                "val_mae": bundle["val_metrics"]["mae"],
+                "test_qlike": bundle["test_metrics"]["qlike"],
+                "test_rmse": bundle["test_metrics"]["rmse"],
+                "test_mae": bundle["test_metrics"]["mae"],
+            }
+
+        p6_metrics = _flat_metrics(p6_bundle)
+        m0_metrics = _flat_metrics(m0_bundle)
+
+        incumbent = self.get_champion_metadata()
+        incumbent_val = float(incumbent["metrics"]["val_qlike"]) if incumbent else float("inf")
+        har_val = baseline_scores["HAR-RV"]["val_qlike"]
+        data_expanded = incumbent is not None and common_window["test_end"] > incumbent.get("window", {}).get("test_end", "")
+        passes_guardrail = p6_metrics["val_qlike"] <= har_val * 1.01
+        should_promote = bool(
+            force_promote
+            or incumbent is None
+            or (passes_guardrail and (data_expanded or p6_metrics["val_qlike"] <= incumbent_val + 1e-6))
+        )
+
+        existing_versions = [int(r.get("version", 0)) for r in self.load_runs_history() if r.get("role") == "candidate"]
+        base_ver = max(existing_versions) if existing_versions else 3
+        p6_ver = base_ver + 1
+        m0_ver = base_ver + 2 if p6_bundle is not m0_bundle else p6_ver
+
+        # Cập nhật baselines_predictions.npz luôn đồng bộ với panel mới nhất
+        npz_payload = {
+            "dates": np.array(panel["dates"]),
+            "tickers": np.array(panel["tickers"]),
+            "st_gat": p6_bundle["predictions"],
+        }
+        for name, key in (("HAR-RV", "har_rv"), ("GARCH(1,1)", "garch"), ("XGBoost", "xgboost")):
+            if name in baseline_preds:
+                npz_payload[key] = baseline_preds[name]
+        np.savez_compressed(self.baselines_cache_path, **npz_payload)
+
+        p6_run_id = f"prod_{uuid.uuid4().hex[:10]}"
+        m0_run_id = f"prod_{uuid.uuid4().hex[:10]}"
+
+        def _save_role(folder: Path, bundle: dict, alias: str, version: int, run_id: str, metrics: dict) -> dict:
+            folder.mkdir(parents=True, exist_ok=True)
+            ckpt = {
+                "architecture": bundle["architecture"],
+                "m0_members": bundle["m0_members"],
+                "scaler": bundle["scaler"],
+                "calibration": bundle["calibration"],
+                "hyperparams": bundle["hyperparams"],
+                "tickers": panel["tickers"],
+                "cohort": panel["cohort"],
+                "feature_names": panel["feature_names"],
+                "validation_end": common_window["val_end"],
+            }
+            if "mm_members" in bundle:
+                ckpt["mm_members"] = bundle["mm_members"]
+            tmp_pt = folder / "checkpoint.pt.tmp"
+            torch.save(ckpt, tmp_pt)
+            tmp_pt.replace(folder / "checkpoint.pt")
+            meta = {
+                "model_name": bundle["model_name"],
+                "architecture": bundle["architecture"],
+                "registry_name": self.store.config.mlflow_model_name,
+                "version": f"v{version}",
+                "alias": alias,
+                "run_id": run_id,
+                "mlflow_enabled": HAS_MLFLOW,
+                "mlflow_tracking_uri": self.store.config.mlflow_tracking_uri,
+                "created_at": now_iso,
+                "window": common_window,
+                "hyperparams": bundle["hyperparams"],
+                "metrics": metrics,
+            }
+            if alias == "@champion":
+                meta["promoted_at"] = now_iso
+                meta["promotion_policy"] = "gated_manual"
+            tmp_meta = folder / "metadata.json.tmp"
+            tmp_meta.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+            tmp_meta.replace(folder / "metadata.json")
+            return meta
+
+        if should_promote:
+            with self.store._connect() as conn:
+                conn.execute("BEGIN IMMEDIATE")
+                champ_meta = _save_role(self.champion_dir, p6_bundle, "@champion", p6_ver, p6_run_id, p6_metrics)
+                chal_meta = (
+                    _save_role(self.challenger_dir, m0_bundle, "@challenger", m0_ver, m0_run_id, m0_metrics)
+                    if p6_bundle is not m0_bundle
+                    else None
+                )
+            run_records.append(
+                {
+                    "run_id": p6_run_id, "mlflow_synced": False, "created_at": now_iso, "batch_id": batch_id,
+                    "model_name": p6_bundle["model_name"], "version": p6_ver, "role": "candidate",
+                    "alias": "@champion", "params": {**common_window, **p6_bundle["hyperparams"]}, "metrics": p6_metrics,
+                }
+            )
+            if chal_meta is not None:
+                run_records.append(
+                    {
+                        "run_id": m0_run_id, "mlflow_synced": False, "created_at": now_iso, "batch_id": batch_id,
+                        "model_name": m0_bundle["model_name"], "version": m0_ver, "role": "candidate",
+                        "alias": "@challenger", "params": {**common_window, **m0_bundle["hyperparams"]}, "metrics": m0_metrics,
+                    }
+                )
+            self._append_run_records(run_records)
+            self.store.log_audit(
+                category="PRODUCTION_MODEL_RETRAINED",
+                severity="INFO",
+                trading_date=common_window["deploy_date"],
+                message=(
+                    f"Cập nhật @champion {p6_bundle['model_name']} v{p6_ver} "
+                    f"(Val QLIKE={p6_metrics['val_qlike']:.4f}, Test QLIKE={p6_metrics['test_qlike']:.4f}, "
+                    f"HAR-RV Test={baseline_scores['HAR-RV']['test_qlike']:.4f})."
+                ),
+                details={"champion": champ_meta, "challenger": chal_meta, "baselines": baseline_scores},
+            )
+        else:
+            run_records.append(
+                {
+                    "run_id": p6_run_id, "mlflow_synced": False, "created_at": now_iso, "batch_id": batch_id,
+                    "model_name": p6_bundle["model_name"], "version": p6_ver, "role": "candidate",
+                    "alias": "@archived", "params": {**common_window, **p6_bundle["hyperparams"]}, "metrics": p6_metrics,
+                }
+            )
+            self._append_run_records(run_records)
+            self.store.log_audit(
+                category="RETRAIN_GUARDRAIL_BLOCKED",
+                severity="WARNING",
+                trading_date=common_window["deploy_date"],
+                message=(
+                    f"Mô hình mới không vượt cổng kiểm duyệt (Val QLIKE={p6_metrics['val_qlike']:.4f} "
+                    f"vs HAR-RV={har_val:.4f}, Incumbent={incumbent_val:.4f}) -> giữ nguyên @champion."
+                ),
+                details={"candidate_metrics": p6_metrics, "har_val_qlike": har_val, "incumbent_val": incumbent_val},
+            )
+
+        return {
+            "promoted": should_promote,
+            "champion_version": f"v{p6_ver}" if should_promote else (incumbent.get("version") if incumbent else None),
+            "challenger_version": f"v{m0_ver}" if (should_promote and p6_bundle is not m0_bundle) else None,
+            "p6_metrics": p6_metrics,
+            "m0_metrics": m0_metrics,
+            "baselines": baseline_scores,
+            "window": common_window,
+            "device": str(_resolve_device(device)),
+        }

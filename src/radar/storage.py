@@ -17,7 +17,7 @@ import pandas as pd
 
 from src.data_collection.align_and_eda import align_to_trading_day, parse_published_time
 
-from .config import PROJECT_ROOT, RadarConfig, get_radar_config
+from .config import PROJECT_ROOT, RadarConfig, get_radar_config, get_ticker_exchange
 from .plugins import SCORE_COLUMNS, get_sentiment_plugin
 
 try:
@@ -84,9 +84,30 @@ class LiveRadarStore:
                     forecasts TEXT NOT NULL,
                     scored_at TEXT,
                     actuals TEXT,
-                    scores TEXT
+                    scores TEXT,
+                    receipt_hash TEXT,
+                    fresh_counts TEXT
                 );
                 CREATE INDEX IF NOT EXISTS paired_window ON paired_forecasts(pair_key, target_date);
+
+                CREATE TABLE IF NOT EXISTS job_runs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    trading_date TEXT,
+                    slot_name TEXT,
+                    job_type TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    started_at TEXT NOT NULL,
+                    finished_at TEXT,
+                    attempts INTEGER DEFAULT 1,
+                    summary_json TEXT,
+                    error_text TEXT
+                );
+                CREATE INDEX IF NOT EXISTS job_runs_slot ON job_runs(trading_date, slot_name, status);
+
+                CREATE TABLE IF NOT EXISTS paper_state_meta (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL
+                );
 
                 CREATE TABLE IF NOT EXISTS forecast_ledger (
                     target_date TEXT NOT NULL,
@@ -115,6 +136,7 @@ class LiveRadarStore:
                     daily_ret_pct REAL NOT NULL,
                     drawdown_pct REAL NOT NULL,
                     cash_vnd REAL NOT NULL,
+                    unsettled_cash_vnd REAL DEFAULT 0.0,
                     equity_vnd REAL NOT NULL,
                     locked_equity_vnd REAL NOT NULL,
                     turnover_pct REAL NOT NULL,
@@ -152,6 +174,16 @@ class LiveRadarStore:
                 );
                 """
             )
+            # Di trú cột mới an toàn cho DB hiện có
+            self._ensure_column(conn, "paired_forecasts", "receipt_hash", "TEXT")
+            self._ensure_column(conn, "paired_forecasts", "fresh_counts", "TEXT")
+            self._ensure_column(conn, "paper_nav_history", "unsettled_cash_vnd", "REAL DEFAULT 0.0")
+
+    @staticmethod
+    def _ensure_column(conn: sqlite3.Connection, table: str, column: str, ddl: str) -> None:
+        existing = {row[1] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+        if column not in existing:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
 
     @contextmanager
     def _connect(self):
@@ -203,6 +235,7 @@ class LiveRadarStore:
         tickers_df = pd.read_csv(src_dir / "selected_30_tickers.csv").drop(columns=["icbCode2"], errors="ignore")
         icb_df = pd.read_csv(PROJECT_ROOT / "data/reference/icb.csv", dtype=str)
         tickers_merged = tickers_df.merge(icb_df[["ticker", "icbCode2"]], on="ticker", how="left")
+        tickers_merged["exchange"] = tickers_merged["ticker"].map(get_ticker_exchange)
 
         atomic_write_parquet(ohlcv_df, self.ohlcv_path)
         atomic_write_parquet(vni_df, self.vnindex_path)
@@ -311,8 +344,7 @@ class LiveRadarStore:
         if HAS_DUCKDB:
             con = duckdb.connect()
             try:
-                p = self.ohlcv_path.as_posix()
-                return con.execute(f"SELECT * FROM read_parquet('{p}') ORDER BY ticker, trading_date").df()
+                return con.execute("SELECT * FROM read_parquet(?) ORDER BY ticker, trading_date", [self.ohlcv_path.as_posix()]).df()
             finally:
                 con.close()
         return pd.read_parquet(self.ohlcv_path).sort_values(["ticker", "trading_date"]).reset_index(drop=True)
@@ -330,7 +362,10 @@ class LiveRadarStore:
     def load_tickers(self) -> pd.DataFrame:
         if not self.tickers_path.exists():
             self.bootstrap_from_research()
-        return pd.read_csv(self.tickers_path, dtype={"icbCode2": str})
+        df = pd.read_csv(self.tickers_path, dtype={"icbCode2": str})
+        if "exchange" not in df.columns:
+            df["exchange"] = df["ticker"].map(get_ticker_exchange)
+        return df
 
     def log_audit(
         self,
@@ -447,13 +482,15 @@ class LiveRadarStore:
                     """
                     INSERT INTO paper_nav_history (
                         trading_date, nav_vnd, nav_unit, daily_ret_pct, drawdown_pct,
-                        cash_vnd, equity_vnd, locked_equity_vnd, turnover_pct, fees_taxes_vnd, benchmark_nav_unit
+                        cash_vnd, unsettled_cash_vnd, equity_vnd, locked_equity_vnd,
+                        turnover_pct, fees_taxes_vnd, benchmark_nav_unit
                     ) VALUES (
                         :trading_date, :nav_vnd, :nav_unit, :daily_ret_pct, :drawdown_pct,
-                        :cash_vnd, :equity_vnd, :locked_equity_vnd, :turnover_pct, :fees_taxes_vnd, :benchmark_nav_unit
+                        :cash_vnd, :unsettled_cash_vnd, :equity_vnd, :locked_equity_vnd,
+                        :turnover_pct, :fees_taxes_vnd, :benchmark_nav_unit
                     )
                     """,
-                    nav_rows,
+                    [{"unsettled_cash_vnd": 0.0, **r} for r in nav_rows],
                 )
             if position_rows:
                 conn.executemany(
@@ -499,3 +536,165 @@ class LiveRadarStore:
                 ).fetchall()
             ]
         return {"nav_history": nav, "positions": positions, "orders": orders}
+
+    def append_paper_trading_delta(
+        self,
+        new_nav_rows: list[dict],
+        position_rows: list[dict],
+        new_order_rows: list[dict],
+    ) -> None:
+        """Cập nhật sổ cái Paper-Trading theo cơ chế append-only (không xóa lịch sử lệnh cũ)."""
+        self.ensure_schema()
+        with self._connect() as conn:
+            if new_nav_rows:
+                conn.executemany(
+                    """
+                    INSERT OR REPLACE INTO paper_nav_history (
+                        trading_date, nav_vnd, nav_unit, daily_ret_pct, drawdown_pct,
+                        cash_vnd, unsettled_cash_vnd, equity_vnd, locked_equity_vnd,
+                        turnover_pct, fees_taxes_vnd, benchmark_nav_unit
+                    ) VALUES (
+                        :trading_date, :nav_vnd, :nav_unit, :daily_ret_pct, :drawdown_pct,
+                        :cash_vnd, :unsettled_cash_vnd, :equity_vnd, :locked_equity_vnd,
+                        :turnover_pct, :fees_taxes_vnd, :benchmark_nav_unit
+                    )
+                    """,
+                    [{"unsettled_cash_vnd": 0.0, **r} for r in new_nav_rows],
+                )
+            conn.execute("DELETE FROM paper_positions")
+            if position_rows:
+                conn.executemany(
+                    """
+                    INSERT INTO paper_positions (
+                        ticker, sector, total_shares, sellable_shares, locked_t1_shares, locked_t2_shares,
+                        last_price_vnd, market_value_vnd, current_weight, target_weight, updated_date
+                    ) VALUES (
+                        :ticker, :sector, :total_shares, :sellable_shares, :locked_t1_shares, :locked_t2_shares,
+                        :last_price_vnd, :market_value_vnd, :current_weight, :target_weight, :updated_date
+                    )
+                    """,
+                    position_rows,
+                )
+            if new_order_rows:
+                now = utc_now_iso()
+                conn.executemany(
+                    """
+                    INSERT INTO paper_orders (
+                        trading_date, settle_sellable_date, ticker, side, shares,
+                        exec_price_vnd, gross_vnd, fee_tax_vnd, status, reason, created_at
+                    ) VALUES (
+                        :trading_date, :settle_sellable_date, :ticker, :side, :shares,
+                        :exec_price_vnd, :gross_vnd, :fee_tax_vnd, :status, :reason, :created_at
+                    )
+                    """,
+                    [{**o, "created_at": o.get("created_at", now)} for o in new_order_rows],
+                )
+
+    def get_paper_meta(self) -> dict[str, str]:
+        self.ensure_schema()
+        with self._connect() as conn:
+            rows = conn.execute("SELECT key, value FROM paper_state_meta").fetchall()
+        return {r["key"]: r["value"] for r in rows}
+
+    def set_paper_meta(self, mapping: dict[str, str]) -> None:
+        self.ensure_schema()
+        with self._connect() as conn:
+            conn.executemany(
+                "INSERT OR REPLACE INTO paper_state_meta (key, value) VALUES (?, ?)",
+                list(mapping.items()),
+            )
+
+    def record_job_start(
+        self,
+        job_type: str,
+        trading_date: str | None = None,
+        slot_name: str | None = None,
+        attempts: int = 1,
+        started_at: str | None = None,
+    ) -> int:
+        self.ensure_schema()
+        with self._connect() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO job_runs (trading_date, slot_name, job_type, status, started_at, attempts)
+                VALUES (?, ?, ?, 'RUNNING', ?, ?)
+                """,
+                (trading_date, slot_name, job_type, started_at or utc_now_iso(), int(attempts)),
+            )
+            return int(cur.lastrowid)
+
+    def record_job_finish(
+        self,
+        job_id: int,
+        status: str,
+        summary: dict | None = None,
+        error_text: str | None = None,
+    ) -> None:
+        self.ensure_schema()
+        with self._connect() as conn:
+            conn.execute(
+                """
+                UPDATE job_runs
+                SET status = ?, finished_at = ?, summary_json = ?, error_text = ?
+                WHERE id = ?
+                """,
+                (
+                    status,
+                    utc_now_iso(),
+                    json.dumps(summary or {}, ensure_ascii=False, default=str),
+                    error_text,
+                    int(job_id),
+                ),
+            )
+
+    def get_job_run(self, job_id: int) -> dict | None:
+        self.ensure_schema()
+        with self._connect() as conn:
+            row = conn.execute("SELECT * FROM job_runs WHERE id = ?", (int(job_id),)).fetchone()
+        if not row:
+            return None
+        item = dict(row)
+        item["summary"] = json.loads(item.pop("summary_json") or "{}")
+        return item
+
+    def get_recent_jobs(self, limit: int = 20) -> list[dict]:
+        self.ensure_schema()
+        with self._connect() as conn:
+            rows = conn.execute("SELECT * FROM job_runs ORDER BY id DESC LIMIT ?", (int(limit),)).fetchall()
+        out = []
+        for r in rows:
+            item = dict(r)
+            item["summary"] = json.loads(item.pop("summary_json") or "{}")
+            out.append(item)
+        return out
+
+    def has_succeeded_slot(self, trading_date: str, slot_name: str) -> bool:
+        self.ensure_schema()
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM job_runs WHERE trading_date = ? AND slot_name = ? AND status = 'SUCCESS' LIMIT 1",
+                (trading_date, slot_name),
+            ).fetchone()
+        return row is not None
+
+    def get_slot_attempts(self, trading_date: str, slot_name: str) -> tuple[int, str | None]:
+        self.ensure_schema()
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) AS cnt, MAX(started_at) AS last_at FROM job_runs WHERE trading_date = ? AND slot_name = ?",
+                (trading_date, slot_name),
+            ).fetchone()
+        return int(row["cnt"] or 0), row["last_at"]
+
+    def backup_sqlite(self, destination: Path) -> Path:
+        """Sao lưu trực tuyến SQLite an toàn ngay cả khi API đang phục vụ."""
+        self.ensure_schema()
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        src = sqlite3.connect(self.db_path, timeout=30.0)
+        dst = sqlite3.connect(destination)
+        try:
+            src.backup(dst)
+        finally:
+            dst.close()
+            src.close()
+        return destination

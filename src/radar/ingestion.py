@@ -24,10 +24,11 @@ import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
-from src.data_collection.align_and_eda import align_to_trading_day, parse_published_time
+from src.data_collection.align_and_eda import align_to_trading_day
 from src.data_collection.reconcile import invalid_ohlc
 
 from .calendar import is_trading_day, next_business_date
+from .news_alignment import align_to_forecast_session, extend_calendar, parse_published_ict
 from .plugins import SCORE_COLUMNS, get_sentiment_plugin, normalize_vi_text
 from .storage import LiveRadarStore, atomic_write_parquet
 
@@ -179,14 +180,17 @@ def fetch_dnse_fallback_bar(
     trading_date: str,
     session: requests.Session | None = None,
 ) -> dict | None:
-    """Truy vấn nguồn đối chứng DNSE khi nến Vietcap có biên OHLC bất nhất."""
+    """Truy vấn nguồn đối chứng DNSE khi nến Vietcap có biên OHLC bất nhất (đơn vị quy về VND cho cổ phiếu)."""
     sess = session or _build_http_session()
     dt_start = int(pd.Timestamp(f"{trading_date} 00:00:00", tz="Asia/Ho_Chi_Minh").timestamp())
     dt_end = int(pd.Timestamp(f"{trading_date} 23:59:59", tz="Asia/Ho_Chi_Minh").timestamp())
+    url = DNSE_INDEX_URL if ticker.upper() == "VNINDEX" else DNSE_HISTORY_URL
+    scale = 1.0 if ticker.upper() == "VNINDEX" else 1000.0
     try:
         resp = sess.get(
-            DNSE_HISTORY_URL,
+            url,
             params={"symbol": ticker, "resolution": "1D", "from": dt_start, "to": dt_end},
+            headers={"Origin": None, "Referer": None},
             timeout=15,
         )
         if resp.status_code != 200:
@@ -203,10 +207,10 @@ def fetch_dnse_fallback_bar(
             )
             if d_str == trading_date:
                 return {
-                    "open": float(data["o"][idx]),
-                    "high": float(data["h"][idx]),
-                    "low": float(data["l"][idx]),
-                    "close": float(data["c"][idx]),
+                    "open": round(float(data["o"][idx]) * scale, 2),
+                    "high": round(float(data["h"][idx]) * scale, 2),
+                    "low": round(float(data["l"][idx]) * scale, 2),
+                    "close": round(float(data["c"][idx]) * scale, 2),
                     "volume": float(data["v"][idx]),
                 }
     except Exception:
@@ -235,23 +239,43 @@ def reconcile_or_quarantine_bar(
 
     ref = secondary_fetcher(ticker, t_date) if secondary_fetcher else None
     if ref is not None:
-        ro, rh, rl, rc = ref["open"], ref["high"], ref["low"], ref["close"]
-        ref_valid = min(ro, rh, rl, rc) > 0 and rh >= max(ro, rc) and rl <= min(ro, rc)
-        if ref_valid and c > 0:
-            scale = c / rc
-            rev_o = round(ro * scale, 2)
-            rev_h = round(rh * scale, 2)
-            rev_l = round(rl * scale, 2)
-            if rev_h >= max(rev_o, c) and rev_l <= min(rev_o, c):
+        ro, rh, rl, rc = float(ref["open"]), float(ref["high"]), float(ref["low"]), float(ref["close"])
+        ref_valid = (
+            np.isfinite([ro, rh, rl, rc]).all()
+            and min(ro, rh, rl, rc) > 0
+            and rh >= max(ro, rc)
+            and rl <= min(ro, rc)
+        )
+        if ref_valid:
+            # Nếu close từ nguồn chính lỗi nặng (<=0 hoặc nhảy lệch >50% so với phiên trước) trong khi DNSE hợp lý -> dùng trực tiếp DNSE.
+            close_corrupt = (c <= 0) or (prev_close > 0 and abs(c / prev_close - 1.0) > 0.50)
+            dnse_reasonable = (prev_close <= 0) or (abs(rc / prev_close - 1.0) <= 0.25)
+            if close_corrupt and dnse_reasonable:
                 fixed = {
                     **bar,
-                    "open": rev_o,
-                    "high": rev_h,
-                    "low": rev_l,
-                    "close": c,
-                    "data_source": "vietcap+dnse_auto",
+                    "open": round(ro, 2),
+                    "high": round(rh, 2),
+                    "low": round(rl, 2),
+                    "close": round(rc, 2),
+                    "volume": float(ref.get("volume", v)) if float(ref.get("volume", v)) >= 0 else max(v, 0.0),
+                    "data_source": "dnse_reconciled",
                 }
                 return fixed, "AUTO_RECONCILED_OHLC", {"raw": bar, "dnse_ref": ref, "revised": fixed}
+            if c > 0 and not close_corrupt:
+                scale = c / rc
+                rev_o = round(ro * scale, 2)
+                rev_h = round(rh * scale, 2)
+                rev_l = round(rl * scale, 2)
+                if rev_h >= max(rev_o, c) and rev_l <= min(rev_o, c):
+                    fixed = {
+                        **bar,
+                        "open": rev_o,
+                        "high": rev_h,
+                        "low": rev_l,
+                        "close": c,
+                        "data_source": "vietcap+dnse_auto",
+                    }
+                    return fixed, "AUTO_RECONCILED_OHLC", {"raw": bar, "dnse_ref": ref, "revised": fixed}
 
     quarantined = {
         **bar,
@@ -290,6 +314,7 @@ def sync_market_data_incremental(
     count_back: int | None = None,
     custom_fetcher: Callable[[str, int], pd.DataFrame] | None = None,
     secondary_fetcher: Callable[[str, str], dict | None] | None = None,
+    allow_reverify_last: bool = False,
 ) -> dict:
     """Đồng bộ OHLCV mới nhất cho VNINDEX + 30 mã với cửa sổ lấp khoảng trống tự động (Watermark Backfill)."""
     if not store.is_bootstrapped():
@@ -325,14 +350,20 @@ def sync_market_data_incremental(
     vni_fetched = vni_fetched[
         pd.to_datetime(vni_fetched["trading_date"]).dt.date.map(is_trading_day)
     ].sort_values("trading_date")
-    # A catch-up while the exchange is open must not seal a partial daily candle.
+    # Chờ sau 15:30 ICT để đảm bảo dữ liệu chốt phiên EOD (gồm khớp thỏa thuận) đã ổn định.
     if custom_fetcher is None:
         now = datetime.now(ICT)
-        cutoff = now.date() if now.hour >= 15 else now.date() - timedelta(days=1)
+        cutoff = now.date() if (now.hour, now.minute) >= (15, 30) else now.date() - timedelta(days=1)
         vni_fetched = vni_fetched[pd.to_datetime(vni_fetched["trading_date"]).dt.date <= cutoff]
     new_dates = sorted(d for d in vni_fetched["trading_date"].tolist() if d > last_date)
+    reverify_dates = (
+        [last_date]
+        if (allow_reverify_last and not new_dates and last_date in set(vni_fetched["trading_date"]))
+        else []
+    )
+    target_dates = new_dates or reverify_dates
 
-    if not new_dates:
+    if not target_dates:
         store.log_audit(
             category="DAILY_MARKET_SYNC",
             severity="INFO",
@@ -350,15 +381,16 @@ def sync_market_data_incremental(
         }
 
     # Cập nhật VNINDEX
-    vni_new = vni_fetched[vni_fetched["trading_date"].isin(new_dates)].copy()
+    vni_new = vni_fetched[vni_fetched["trading_date"].isin(target_dates)].copy()
     vni_new["ticker"] = "VNINDEX"
     vni_new["sector"] = "Market Index"
     vni_new["is_imputed"] = False
     vni_new["is_resumption"] = False
     vni_new["data_source"] = f"{index_provider}_live"
     vni_new["icbCode2"] = pd.NA
+    vni_base = existing_vni[~existing_vni["trading_date"].isin(target_dates)]
     vni_combined = compute_garman_klass_series(
-        pd.concat([existing_vni, vni_new], ignore_index=True).drop_duplicates(
+        pd.concat([vni_base, vni_new], ignore_index=True).drop_duplicates(
             subset=["trading_date"], keep="last"
         )
     )
@@ -378,7 +410,7 @@ def sync_market_data_incremental(
         fetched_tk = fetch_history(tk, eff_count_back)
         provider = fetched_tk.attrs.get("provider", "vietcap")
         if provider == "dnse" and (fetched_tk["trading_date"].min() > last_date
-                                   or fetched_tk["trading_date"].max() < new_dates[-1]):
+                                   or fetched_tk["trading_date"].max() < target_dates[-1]):
             raise RuntimeError(f"DNSE thiếu dữ liệu {tk} để ghép với phiên {last_date}. Giữ nguyên kho giá.")
         if session is not None and custom_fetcher is None:
             sleep(0.12)
@@ -386,36 +418,50 @@ def sync_market_data_incremental(
         restated, max_rel_diff = detect_corporate_action_restatement(cur_tk_df, fetched_tk)
         if restated:
             restated_tickers.append(tk)
-            full_fetched = fetch_history(tk, max(len(cur_tk_df) + len(new_dates) + 30, 1800))
+            full_fetched = fetch_history(tk, max(len(cur_tk_df) + len(target_dates) + 30, 1800))
             full_provider = full_fetched.attrs.get("provider", "vietcap")
             full_map = full_fetched.set_index("trading_date")
             if full_provider == "dnse":
                 observed_dates = cur_tk_df.loc[~cur_tk_df["is_imputed"].astype(bool), "trading_date"]
-                if not set(observed_dates).issubset(full_map.index) or new_dates[-1] not in full_map.index:
+                if not set(observed_dates).issubset(full_map.index) or target_dates[-1] not in full_map.index:
                     raise RuntimeError(f"DNSE thiếu lịch sử đã quan sát của {tk}. Giữ nguyên kho giá.")
-            all_target_dates = sorted(set(cur_tk_df["trading_date"]).union(new_dates))
+            all_target_dates = sorted(set(cur_tk_df["trading_date"]).union(target_dates))
             rebuilt_rows = []
             prev_c = float(cur_tk_df["close"].iloc[0])
             for d_str in all_target_dates:
                 if d_str in full_map.index:
                     r = full_map.loc[d_str]
-                    prev_c = float(r["close"])
-                    rebuilt_rows.append(
-                        {
-                            "trading_date": d_str,
-                            "ticker": tk,
-                            "sector": sector,
-                            "open": float(r["open"]),
-                            "high": float(r["high"]),
-                            "low": float(r["low"]),
-                            "close": prev_c,
-                            "volume": float(r["volume"]),
-                            "is_imputed": False,
-                            "is_resumption": False,
-                            "data_source": f"{full_provider}_restated",
-                            "icbCode2": icb_code,
-                        }
+                    candidate_bar = {
+                        "trading_date": d_str,
+                        "ticker": tk,
+                        "sector": sector,
+                        "open": float(r["open"]),
+                        "high": float(r["high"]),
+                        "low": float(r["low"]),
+                        "close": float(r["close"]),
+                        "volume": float(r["volume"]),
+                        "is_imputed": False,
+                        "is_resumption": False,
+                        "data_source": f"{full_provider}_restated",
+                        "icbCode2": icb_code,
+                    }
+                    checked_bar, event_type, event_details = reconcile_or_quarantine_bar(
+                        candidate_bar, prev_close=prev_c, secondary_fetcher=sec_fn
                     )
+                    if event_type == "AUTO_RECONCILED_OHLC":
+                        reconciled_count += 1
+                    elif event_type == "QUARANTINED_BAD_OHLC":
+                        quarantined_count += 1
+                        store.log_audit(
+                            category=event_type,
+                            severity="WARNING",
+                            ticker=tk,
+                            trading_date=d_str,
+                            message=f"Cách ly nến lịch sử lỗi của {tk} phiên {d_str} khi tái tạo chuỗi hồi tố.",
+                            details=event_details,
+                        )
+                    prev_c = float(checked_bar["close"])
+                    rebuilt_rows.append(checked_bar)
                 else:
                     rebuilt_rows.append(
                         {
@@ -439,16 +485,17 @@ def sync_market_data_incremental(
                 category="CORPORATE_ACTION_REFRESH",
                 severity="WARNING",
                 ticker=tk,
-                trading_date=new_dates[-1],
+                trading_date=target_dates[-1],
                 message=f"Phát hiện điều chỉnh giá hồi tố ({max_rel_diff*100:.2f}%) ở {tk} -> tự động đồng bộ lại toàn chuỗi.",
                 details={"max_rel_diff": round(max_rel_diff, 6)},
             )
             continue
 
         fetched_by_date = fetched_tk.set_index("trading_date")
-        prev_close = float(cur_tk_df["close"].iloc[-1])
+        base_tk_df = cur_tk_df[~cur_tk_df["trading_date"].isin(target_dates)].copy()
+        prev_close = float(base_tk_df["close"].iloc[-1]) if not base_tk_df.empty else float(cur_tk_df["close"].iloc[-1])
         appended_rows = []
-        for d_str in new_dates:
+        for d_str in target_dates:
             if d_str not in fetched_by_date.index:
                 suspended_count += 1
                 appended_rows.append(
@@ -517,7 +564,7 @@ def sync_market_data_incremental(
             prev_close = float(checked_bar["close"])
             appended_rows.append(checked_bar)
 
-        combined_tk = pd.concat([cur_tk_df, pd.DataFrame(appended_rows)], ignore_index=True)
+        combined_tk = pd.concat([base_tk_df, pd.DataFrame(appended_rows)], ignore_index=True)
         combined_tk = compute_garman_klass_series(combined_tk)
         updated_groups.append(combined_tk)
 
@@ -532,11 +579,12 @@ def sync_market_data_incremental(
     atomic_write_parquet(vni_combined[cols_order], store.vnindex_path)
 
     summary = {
-        "status": "updated",
+        "status": "updated" if new_dates else "reverified",
         "previous_last_date": last_date,
-        "last_trading_date": new_dates[-1],
+        "last_trading_date": target_dates[-1],
         "new_sessions": len(new_dates),
         "new_dates": new_dates,
+        "reverified_dates": reverify_dates,
         "restated_tickers": restated_tickers,
         "fallback_symbols": sorted(fallback_symbols),
         "reconciled_bars": reconciled_count,
@@ -546,14 +594,104 @@ def sync_market_data_incremental(
     store.log_audit(
         category="DAILY_MARKET_SYNC",
         severity="INFO",
-        trading_date=new_dates[-1],
-        message=f"Cập nhật thành công {len(new_dates)} phiên mới (đến {new_dates[-1]}).",
+        trading_date=target_dates[-1],
+        message=(
+            f"Cập nhật thành công {len(new_dates)} phiên mới (đến {target_dates[-1]})."
+            if new_dates
+            else f"Đã đối chiếu lại nến chốt phiên {target_dates[-1]}."
+        ),
         details=summary,
     )
     return summary
 
 
-def _scrape_tcbs_incremental(ticker: str, known_urls: set[str], max_pages: int = 2) -> list[dict]:
+class _CafeFListParser(HTMLParser):
+    """Trình phân tích HTML chuẩn thư viện (fallback khi môi trường chưa cài BeautifulSoup4)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.items: list[dict] = []
+        self._in_li = False
+        self._in_a = False
+        self._in_span = False
+        self._cur_href = ""
+        self._cur_title: list[str] = []
+        self._cur_time: list[str] = []
+        self._span_is_time = False
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attr_map = dict(attrs)
+        if tag == "li":
+            self._in_li = True
+            self._cur_href = ""
+            self._cur_title = []
+            self._cur_time = []
+            self._span_is_time = False
+        elif self._in_li and tag == "a" and not self._cur_href:
+            self._in_a = True
+            self._cur_href = attr_map.get("href") or ""
+        elif self._in_li and tag == "span":
+            cls = attr_map.get("class") or ""
+            if "timeTitle" in cls or not self._cur_time:
+                self._in_span = True
+                self._span_is_time = "timeTitle" in cls
+                if self._span_is_time:
+                    self._cur_time = []
+
+    def handle_data(self, data: str) -> None:
+        if self._in_a:
+            self._cur_title.append(data)
+        elif self._in_span:
+            self._cur_time.append(data)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "a":
+            self._in_a = False
+        elif tag == "span":
+            self._in_span = False
+        elif tag == "li" and self._in_li:
+            self._in_li = False
+            if self._cur_href or self._cur_title:
+                self.items.append(
+                    {
+                        "href": self._cur_href,
+                        "title": "".join(self._cur_title).strip(),
+                        "time": "".join(self._cur_time).strip(),
+                    }
+                )
+
+
+def _parse_cafef_html(html_text: str) -> list[dict]:
+    try:
+        from bs4 import BeautifulSoup
+
+        soup = BeautifulSoup(html_text, "html.parser")
+        parsed = []
+        for li in soup.select("li"):
+            a_tag = li.select_one("a")
+            if not a_tag:
+                continue
+            time_tag = li.select_one("span.timeTitle") or li.select_one("span")
+            parsed.append(
+                {
+                    "href": a_tag.get("href", ""),
+                    "title": a_tag.get_text(strip=True),
+                    "time": time_tag.get_text(strip=True) if time_tag else "",
+                }
+            )
+        return parsed
+    except ImportError:
+        parser = _CafeFListParser()
+        parser.feed(html_text)
+        return parser.items
+
+
+def _scrape_tcbs_incremental(
+    ticker: str,
+    known_urls: set[str],
+    max_pages: int = 2,
+    errors: list[dict] | None = None,
+) -> list[dict]:
     headers = {"User-Agent": "Mozilla/5.0", "Accept": "application/json"}
     records = []
     now_iso = datetime.now(ICT).strftime("%Y-%m-%dT%H:%M:%S+07:00")
@@ -562,6 +700,8 @@ def _scrape_tcbs_incremental(ticker: str, known_urls: set[str], max_pages: int =
         try:
             resp = requests.get(url, headers=headers, timeout=12)
             if resp.status_code != 200:
+                if errors is not None:
+                    errors.append({"source": "TCBS", "ticker": ticker, "page": page, "error": f"HTTP {resp.status_code}"})
                 break
             items = resp.json().get("listActivityNews", [])
             if not items:
@@ -588,16 +728,20 @@ def _scrape_tcbs_incremental(ticker: str, known_urls: set[str], max_pages: int =
                 )
             if hit_existing:
                 break
-        except Exception:
+        except Exception as exc:
+            LOGGER.warning("Lỗi cào tin TCBS mã %s trang %d: %s", ticker, page, exc)
+            if errors is not None:
+                errors.append({"source": "TCBS", "ticker": ticker, "page": page, "error": str(exc)})
             break
     return records
 
 
-def _scrape_cafef_incremental(ticker: str, known_urls: set[str], max_pages: int = 2) -> list[dict]:
-    try:
-        from bs4 import BeautifulSoup
-    except ImportError:
-        return []
+def _scrape_cafef_incremental(
+    ticker: str,
+    known_urls: set[str],
+    max_pages: int = 2,
+    errors: list[dict] | None = None,
+) -> list[dict]:
     headers = {"User-Agent": "Mozilla/5.0", "Referer": "https://cafef.vn/"}
     records = []
     now_iso = datetime.now(ICT).strftime("%Y-%m-%dT%H:%M:%S+07:00")
@@ -609,40 +753,40 @@ def _scrape_cafef_incremental(ticker: str, known_urls: set[str], max_pages: int 
         try:
             resp = requests.get(url, headers=headers, timeout=12)
             if resp.status_code != 200 or not resp.text.strip():
+                if resp.status_code != 200 and errors is not None:
+                    errors.append({"source": "CafeF", "ticker": ticker, "page": page, "error": f"HTTP {resp.status_code}"})
                 break
-            soup = BeautifulSoup(resp.text, "html.parser")
-            li_tags = soup.select("li")
-            if not li_tags:
+            li_items = _parse_cafef_html(resp.text)
+            if not li_items:
                 break
             hit_existing = False
-            for li in li_tags:
-                a_tag = li.select_one("a")
-                if not a_tag:
-                    continue
-                link = a_tag.get("href", "")
+            for item in li_items:
+                link = item["href"]
                 if link.startswith("/"):
                     link = "https://cafef.vn" + link
                 if link in known_urls:
                     hit_existing = True
                     continue
-                title = normalize_vi_text(a_tag.get_text(strip=True))
+                title = normalize_vi_text(item["title"])
                 if len(title) < 15:
                     continue
-                time_tag = li.select_one("span.timeTitle") or li.select_one("span")
                 records.append(
                     {
                         "ticker": ticker,
                         "source": "CafeF",
                         "title": title,
                         "sapo": "",
-                        "published_at": time_tag.get_text(strip=True) if time_tag else "",
+                        "published_at": item["time"],
                         "ingested_at": now_iso,
                         "url": link,
                     }
                 )
             if hit_existing:
                 break
-        except Exception:
+        except Exception as exc:
+            LOGGER.warning("Lỗi cào tin CafeF mã %s trang %d: %s", ticker, page, exc)
+            if errors is not None:
+                errors.append({"source": "CafeF", "ticker": ticker, "page": page, "error": str(exc)})
             break
     return records
 
@@ -675,22 +819,40 @@ def sync_news_incremental(
     sector_map = dict(zip(tickers_df["ticker"].str.upper(), tickers_df["sector"]))
 
     collected: list[dict] = []
+    scrape_errors: list[dict] = []
     for tk in tickers_df["ticker"].str.upper().tolist():
         known_urls = known_by_ticker.get(tk, set())
         if custom_scraper is not None:
             collected.extend(custom_scraper(tk, known_urls))
         else:
-            collected.extend(_scrape_tcbs_incremental(tk, known_urls, max_pages=eff_pages))
-            collected.extend(_scrape_cafef_incremental(tk, known_urls, max_pages=eff_pages))
+            collected.extend(_scrape_tcbs_incremental(tk, known_urls, max_pages=eff_pages, errors=scrape_errors))
+            collected.extend(_scrape_cafef_incremental(tk, known_urls, max_pages=eff_pages, errors=scrape_errors))
             sleep(0.08)
+
+    if scrape_errors:
+        by_src: dict[str, int] = {}
+        for err in scrape_errors:
+            by_src[err["source"]] = by_src.get(err["source"], 0) + 1
+        store.log_audit(
+            category="NEWS_SCRAPE_ERROR",
+            severity="WARNING",
+            message=f"Gặp {len(scrape_errors)} lỗi khi cào tin ({by_src}).",
+            details={"counts": by_src, "samples": scrape_errors[:10]},
+        )
 
     if not collected:
         store.log_audit(
             category="DAILY_NEWS_SYNC",
             severity="INFO",
             message="Không phát hiện bài báo mới ngoài danh mục đã lưu.",
+            details={"scrape_errors": len(scrape_errors)},
         )
-        return {"status": "up_to_date", "new_articles": 0, "total_articles": len(existing_news)}
+        return {
+            "status": "up_to_date",
+            "new_articles": 0,
+            "total_articles": len(existing_news),
+            "scrape_errors": len(scrape_errors),
+        }
 
     new_df = pd.DataFrame(collected)
     new_df["ticker"] = new_df["ticker"].str.upper()
@@ -698,21 +860,52 @@ def sync_news_incremental(
     known = pd.MultiIndex.from_frame(existing_news[["ticker", "url"]])
     new_df = new_df[~pd.MultiIndex.from_frame(new_df[["ticker", "url"]]).isin(known)].copy()
     if new_df.empty:
-        return {"status": "up_to_date", "new_articles": 0, "total_articles": len(existing_news)}
+        return {
+            "status": "up_to_date",
+            "new_articles": 0,
+            "total_articles": len(existing_news),
+            "scrape_errors": len(scrape_errors),
+        }
 
-    new_df["published_dt"] = new_df["published_at"].apply(parse_published_time)
-    fallback_dt = pd.Timestamp(datetime.now(ICT).replace(tzinfo=None))
-    new_df["published_dt"] = new_df["published_dt"].fillna(fallback_dt)
-    # Cả khi kho giá chậm nhiều phiên, tin sau giờ đóng cửa vẫn cần một phiên kế tiếp.
-    ext_dates = list(pd.to_datetime(vni_df["trading_date"]).dt.normalize().sort_values().unique())
-    latest_news = new_df["published_dt"].max().normalize()
-    while ext_dates[-1] <= latest_news:
-        ext_dates.append(pd.Timestamp(next_business_date(ext_dates[-1].date().isoformat())))
+    parsed_times = [parse_published_ict(v) for v in new_df["published_at"].tolist()]
+    new_df["published_dt"] = [p[0] for p in parsed_times]
+    new_df["has_clock_time"] = [p[1] for p in parsed_times]
+    invalid_time_mask = new_df["published_dt"].isna()
+    dropped_unparseable = int(invalid_time_mask.sum())
+    if dropped_unparseable > 0:
+        store.log_audit(
+            category="NEWS_TIMESTAMP_QUARANTINE",
+            severity="WARNING",
+            message=f"Loại bỏ {dropped_unparseable} bài báo không đọc được thời gian công bố (tránh gán nhầm ngày hiện tại).",
+            details={"samples": new_df.loc[invalid_time_mask, ["ticker", "source", "published_at", "url"]].head(5).to_dict(orient="records")},
+        )
+        new_df = new_df.loc[~invalid_time_mask].copy()
+    if new_df.empty:
+        return {
+            "status": "up_to_date",
+            "new_articles": 0,
+            "total_articles": len(existing_news),
+            "dropped_unparseable": dropped_unparseable,
+            "scrape_errors": len(scrape_errors),
+        }
+
+    # Mở rộng lịch giao dịch vượt qua ngày tin mới nhất để căn đúng phiên giao dịch & phiên dự báo.
+    base_cal = sorted(set(vni_df["trading_date"].astype(str).str.slice(0, 10).tolist()))
+    latest_news_iso = new_df["published_dt"].max().strftime("%Y-%m-%d")
+    ext_cal = extend_calendar(base_cal, latest_news_iso)
+    ext_cal_set = set(ext_cal)
+
+    ext_dates = [pd.Timestamp(d) for d in ext_cal]
     ext_set = set(ext_dates)
     new_df["trading_date_dt"] = new_df["published_dt"].apply(
         lambda dt: align_to_trading_day(dt, ext_dates, ext_set)
     )
-    new_df = new_df.dropna(subset=["trading_date_dt"]).copy()
+    cutoff_hm = store.config.premarket_cutoff
+    new_df["forecast_date"] = [
+        align_to_forecast_session(dt, ht, ext_cal, ext_cal_set, cutoff_hm=cutoff_hm)
+        for dt, ht in zip(new_df["published_dt"].tolist(), new_df["has_clock_time"].tolist())
+    ]
+    new_df = new_df.dropna(subset=["trading_date_dt", "forecast_date"]).copy()
     new_df["trading_date"] = new_df["trading_date_dt"].dt.strftime("%Y-%m-%d")
     new_df["sector"] = new_df["ticker"].map(sector_map)
 
@@ -720,7 +913,8 @@ def sync_news_incremental(
     new_df = plugin.annotate_news_frame(new_df)
     keep_cols = [
         "ticker", "sector", "source", "title", "sapo", "url",
-        "published_at", "ingested_at", "trading_date", "aspect", "sentiment_score",
+        "published_at", "ingested_at", "trading_date", "forecast_date", "has_clock_time",
+        "aspect", "sentiment_score",
     ]
     if plugin.is_phobert:
         keep_cols.extend(SCORE_COLUMNS)
@@ -738,6 +932,17 @@ def sync_news_incremental(
         category="DAILY_NEWS_SYNC",
         severity="INFO",
         message=f"Thu thập và phân loại cảm xúc thêm {added} bài báo mới (tổng {len(merged)} bài).",
-        details={"new_articles": added, "sentiment_provider": plugin.plugin_name},
+        details={
+            "new_articles": added,
+            "dropped_unparseable": dropped_unparseable,
+            "scrape_errors": len(scrape_errors),
+            "sentiment_provider": plugin.plugin_name,
+        },
     )
-    return {"status": "updated", "new_articles": added, "total_articles": len(merged)}
+    return {
+        "status": "updated",
+        "new_articles": added,
+        "total_articles": len(merged),
+        "dropped_unparseable": dropped_unparseable,
+        "scrape_errors": len(scrape_errors),
+    }

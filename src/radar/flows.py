@@ -1,16 +1,19 @@
-"""Luồng điều phối tự động Prefect (Prefect Flows & Tasks) + Bộ lập lịch theo giờ Việt Nam (ICT).
+"""Luồng điều phối tự động (Prefect / Local Daemon) + Bộ lập lịch bền vững theo SQLite `job_runs` (giờ Việt Nam ICT).
 
-Bao gồm 3 luồng vận hành cốt lõi:
-1. `post_market_sync_flow` (15:45 T2-T6): Kéo OHLCV cuối phiên -> đối chiếu / kiểm tra cổ tức -> chấm điểm dự báo thực tế & Mark-to-Market Paper-Trading.
-2. `pre_market_forecast_flow` (08:00 T2-T6): Quét tin tức qua đêm -> phân loại cảm xúc 4 khía cạnh -> cập nhật đồ thị Spillover -> phát dự báo biến động trước phiên ATO.
-3. `catchup_and_refresh_flow` bù giá và tin, chỉ dự báo khi có checkpoint.
+Bao gồm 4 luồng vận hành cốt lõi:
+1. `pre_market_forecast_flow` (08:15-08:50 T2-T6): Quét tin qua đêm -> chấm PhoBERT -> niêm phong dự báo trước ATO -> gửi Pre-Market Brief.
+2. `post_market_sync_flow` (15:40-17:00 T2-T6): Kéo OHLCV cuối phiên -> đối chiếu đa nguồn -> chấm điểm dự báo & cập nhật Paper-Trading -> cảnh báo Drift.
+3. `eod_reverify_flow` (18:00-18:30 T2-T6): Đối chiếu lại nến chốt phiên & sao lưu trực tuyến SQLite.
+4. `catchup_and_refresh_flow`: Bù giá và tin còn thiếu, tuyệt đối không tự huấn luyện.
 """
 
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+import logging
 import time
 
+from .alerts import AlertDispatcher
 from .calendar import is_trading_day
 from .config import RadarConfig, get_radar_config
 from .ingestion import sync_market_data_incremental, sync_news_incremental
@@ -37,35 +40,19 @@ except ImportError:
 
 
 ICT = timezone(timedelta(hours=7))
+LOGGER = logging.getLogger(__name__)
+MAX_SLOT_ATTEMPTS = 5
+RETRY_COOLDOWN_SECONDS = 300
 
 
 @task(name="sync-market-ohlcv", retries=2, retry_delay_seconds=15)
-def task_sync_market(service: RadarService) -> dict:
-    return sync_market_data_incremental(service.store)
+def task_sync_market(service: RadarService, allow_reverify_last: bool = False) -> dict:
+    return sync_market_data_incremental(service.store, allow_reverify_last=allow_reverify_last)
 
 
 @task(name="sync-financial-news", retries=2, retry_delay_seconds=10)
 def task_sync_news(service: RadarService, max_pages: int | None = None) -> dict:
     return sync_news_incremental(service.store, max_pages_per_ticker=max_pages)
-
-
-@flow(name="radar-smart-catchup")
-def catchup_and_refresh_flow(config: RadarConfig | None = None) -> dict:
-    """Bù dữ liệu, giữ nguyên mô hình bất kể số phiên mới."""
-    service = RadarService(config or get_radar_config())
-    service.store.bootstrap_from_research(force=False)
-    market_res = task_sync_market(service)
-    news_res = task_sync_news(service, max_pages=None)
-
-    serving_res = task_refresh_serving_state(service)
-    return {
-        "flow": "smart_catchup",
-        "prefect_enabled": HAS_PREFECT,
-        "market": market_res,
-        "news": news_res,
-        "auto_retrained": False, "retrain": None,
-        "state": serving_res,
-    }
 
 
 @task(name="refresh-forecasts-and-paper-ledger")
@@ -76,6 +63,64 @@ def task_refresh_serving_state(service: RadarService) -> dict:
     return state
 
 
+def _run_tracked_job(
+    service: RadarService,
+    job_type: str,
+    runner,
+    *,
+    slot_name: str | None = None,
+    trading_date: str | None = None,
+    started_at: str | None = None,
+) -> dict:
+    day = trading_date or datetime.now(ICT).strftime("%Y-%m-%d")
+    attempts = 1
+    if slot_name:
+        prev_cnt, _ = service.store.get_slot_attempts(day, slot_name)
+        attempts = prev_cnt + 1
+    job_id = service.store.record_job_start(
+        job_type=job_type,
+        trading_date=day,
+        slot_name=slot_name,
+        attempts=attempts,
+        started_at=started_at,
+    )
+    try:
+        result = runner()
+        service.store.record_job_finish(job_id, status="SUCCESS", summary=result)
+        return {**result, "job_id": job_id}
+    except Exception as exc:
+        service.store.record_job_finish(job_id, status="FAILED", error_text=str(exc))
+        AlertDispatcher(service.config, service.store).send_operational_alert(
+            title=f"Lỗi tác vụ {job_type}",
+            message=f"Tác vụ {job_type} (phiên {day}, lần thử #{attempts}) thất bại: {exc}",
+            severity="ERROR",
+        )
+        raise
+
+
+@flow(name="radar-smart-catchup")
+def catchup_and_refresh_flow(config: RadarConfig | None = None, *, slot_name: str | None = None) -> dict:
+    """Bù dữ liệu, giữ nguyên mô hình bất kể số phiên mới."""
+    service = RadarService(config or get_radar_config())
+
+    def _run():
+        service.store.bootstrap_from_research(force=False)
+        market_res = task_sync_market(service)
+        news_res = task_sync_news(service, max_pages=None)
+        serving_res = task_refresh_serving_state(service)
+        return {
+            "flow": "smart_catchup",
+            "prefect_enabled": HAS_PREFECT,
+            "market": market_res,
+            "news": news_res,
+            "auto_retrained": False,
+            "retrain": None,
+            "state": serving_res,
+        }
+
+    return _run_tracked_job(service, "catchup", _run, slot_name=slot_name)
+
+
 @flow(name="radar-bootstrap-flow")
 def bootstrap_radar_flow(config: RadarConfig | None = None) -> dict:
     service = RadarService(config or get_radar_config())
@@ -83,59 +128,163 @@ def bootstrap_radar_flow(config: RadarConfig | None = None) -> dict:
 
 
 @flow(name="radar-post-market-sync")
-def post_market_sync_flow(config: RadarConfig | None = None) -> dict:
-    """Chạy lúc 15:45 (ICT) sau khi đóng cửa sàn HOSE/HNX."""
+def post_market_sync_flow(
+    config: RadarConfig | None = None,
+    *,
+    slot_name: str | None = None,
+    trading_date: str | None = None,
+    started_at: str | None = None,
+) -> dict:
+    """Chạy lúc 15:40-17:00 (ICT) sau khi đóng cửa sàn HOSE/HNX."""
     service = RadarService(config or get_radar_config())
-    service.store.bootstrap_from_research(force=False)
-    market_res = task_sync_market(service)
-    serving_res = task_refresh_serving_state(service)
-    return {"flow": "post_market_sync", "prefect_enabled": HAS_PREFECT, "market": market_res, "state": serving_res}
+
+    def _run():
+        service.store.bootstrap_from_research(force=False)
+        market_res = task_sync_market(service)
+        serving_res = task_refresh_serving_state(service)
+        if serving_res.get("status") == "ready":
+            try:
+                mon = service.get_monitoring_overview()
+                dg = mon.get("drift_gate", {})
+                if dg.get("status") == "RETRAIN_RECOMMENDED":
+                    AlertDispatcher(service.config, service.store).send_operational_alert(
+                        title="Cảnh báo Model Drift",
+                        message=dg.get("message", "ST-GAT kém HAR-RV trên 5%."),
+                        severity="WARNING",
+                        details=dg,
+                    )
+            except Exception as exc:
+                LOGGER.warning("Không kiểm tra được drift sau post-market: %s", exc)
+        return {
+            "flow": "post_market_sync",
+            "prefect_enabled": HAS_PREFECT,
+            "market": market_res,
+            "state": serving_res,
+        }
+
+    return _run_tracked_job(service, "post_market", _run, slot_name=slot_name, trading_date=trading_date, started_at=started_at)
 
 
 @flow(name="radar-pre-market-forecast")
-def pre_market_forecast_flow(config: RadarConfig | None = None, max_news_pages: int = 1) -> dict:
-    """Chạy lúc 08:00 (ICT) trước phiên khớp lệnh mở cửa ATO."""
+def pre_market_forecast_flow(
+    config: RadarConfig | None = None,
+    max_news_pages: int = 1,
+    *,
+    slot_name: str | None = None,
+    trading_date: str | None = None,
+    started_at: str | None = None,
+) -> dict:
+    """Chạy lúc 08:15-08:50 (ICT) trước phiên khớp lệnh mở cửa ATO."""
     service = RadarService(config or get_radar_config())
-    service.store.bootstrap_from_research(force=False)
-    news_res = task_sync_news(service, max_pages=max_news_pages)
-    serving_res = task_refresh_serving_state(service)
-    return {"flow": "pre_market_forecast", "prefect_enabled": HAS_PREFECT, "news": news_res, "state": serving_res}
+
+    def _run():
+        service.store.bootstrap_from_research(force=False)
+        news_res = task_sync_news(service, max_pages=max_news_pages)
+        serving_res = task_refresh_serving_state(service)
+        if serving_res.get("status") == "ready":
+            try:
+                radar = service.get_pre_market_radar()
+                AlertDispatcher(service.config, service.store).send_premarket_brief(radar)
+            except Exception as exc:
+                LOGGER.warning("Không gửi được Pre-Market Brief: %s", exc)
+        return {
+            "flow": "pre_market_forecast",
+            "prefect_enabled": HAS_PREFECT,
+            "news": news_res,
+            "state": serving_res,
+        }
+
+    return _run_tracked_job(service, "pre_market", _run, slot_name=slot_name, trading_date=trading_date, started_at=started_at)
+
+
+@flow(name="radar-eod-reverify")
+def eod_reverify_flow(
+    config: RadarConfig | None = None,
+    *,
+    slot_name: str | None = None,
+    trading_date: str | None = None,
+    started_at: str | None = None,
+) -> dict:
+    """Đối chiếu lại nến EOD lúc 18:00 ICT và sao lưu trực tuyến SQLite."""
+    service = RadarService(config or get_radar_config())
+
+    def _run():
+        service.store.bootstrap_from_research(force=False)
+        market_res = task_sync_market(service, allow_reverify_last=True)
+        serving_res = task_refresh_serving_state(service)
+        day = (trading_date or datetime.now(ICT).strftime("%Y-%m-%d")).replace("-", "")
+        backup_dir = service.config.live_dir / "backups"
+        backup_path = service.store.backup_sqlite(backup_dir / f"radar_state_{day}.db")
+        # Chỉ giữ 14 bản sao lưu gần nhất để tránh đầy ổ đĩa
+        backups = sorted(backup_dir.glob("radar_state_*.db"))
+        for old in backups[:-14]:
+            old.unlink(missing_ok=True)
+        return {
+            "flow": "eod_reverify",
+            "market": market_res,
+            "state": serving_res,
+            "backup_path": str(backup_path),
+        }
+
+    return _run_tracked_job(service, "eod_reverify", _run, slot_name=slot_name, trading_date=trading_date, started_at=started_at)
+
+
+def _should_attempt_slot(store, day_key: str, slot: str, now_utc: datetime) -> bool:
+    if store.has_succeeded_slot(day_key, slot):
+        return False
+    attempts, last_at = store.get_slot_attempts(day_key, slot)
+    if attempts >= MAX_SLOT_ATTEMPTS:
+        return False
+    if last_at:
+        try:
+            last_dt = datetime.strptime(last_at, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+            if (now_utc - last_dt).total_seconds() < RETRY_COOLDOWN_SECONDS:
+                return False
+        except Exception:
+            pass
+    return True
+
+
+def run_scheduler_step(cfg: RadarConfig, now_vn: datetime | None = None) -> list[str]:
+    """Chạy 1 nhịp kiểm tra lịch (hữu ích cho cả daemon và unit test retry)."""
+    now_vn = (now_vn or datetime.now(ICT)).astimezone(ICT)
+    if not is_trading_day(now_vn.date()):
+        return []
+    now_utc = now_vn.astimezone(timezone.utc)
+    day_key = now_vn.strftime("%Y-%m-%d")
+    hhmm = (now_vn.hour, now_vn.minute)
+    store = RadarService(cfg).store
+    triggered: list[str] = []
+
+    now_utc_iso = now_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
+    schedule_windows = [
+        ("pre_market", (8, 15), (8, 50), lambda: pre_market_forecast_flow(cfg, slot_name="pre_market", trading_date=day_key, started_at=now_utc_iso)),
+        ("post_market", (15, 40), (17, 0), lambda: post_market_sync_flow(cfg, slot_name="post_market", trading_date=day_key, started_at=now_utc_iso)),
+        ("eod_reverify", (18, 0), (18, 30), lambda: eod_reverify_flow(cfg, slot_name="eod_reverify", trading_date=day_key, started_at=now_utc_iso)),
+    ]
+
+    for slot, start_hm, end_hm, fn in schedule_windows:
+        if start_hm <= hhmm < end_hm and _should_attempt_slot(store, day_key, slot, now_utc):
+            print(f"[Radar Scheduler] Kích hoạt {slot} ({day_key} {now_vn.strftime('%H:%M')} ICT)...", flush=True)
+            triggered.append(slot)
+            try:
+                fn()
+            except Exception as exc:
+                print(f"[Radar Scheduler] Lỗi {slot} (sẽ tự thử lại sau {RETRY_COOLDOWN_SECONDS}s): {exc}", flush=True)
+    return triggered
 
 
 def run_scheduler_daemon(poll_seconds: int = 30) -> None:
-    """Worker chạy nền trong Docker: vừa bật lên là tự kéo bù khoảng trống (Catch-Up), sau đó canh lịch 08:00 & 15:45."""
+    """Worker chạy nền: khởi động kéo bù Catch-Up, sau đó canh lịch 08:15, 15:40, 18:00 ICT có retry theo DB."""
     cfg = get_radar_config()
-    print("[Radar Scheduler] Khởi động -> chạy Smart Catch-Up để bù dữ liệu trong thời gian tắt máy...", flush=True)
+    print("[Radar Scheduler] Khởi động -> chạy Smart Catch-Up để bù dữ liệu...", flush=True)
     try:
         catchup_and_refresh_flow(cfg)
     except Exception as exc:
         print(f"[Radar Scheduler] Catch-Up gặp lỗi mạng, dùng snapshot sẵn có ({exc})", flush=True)
         bootstrap_radar_flow(cfg)
 
-    executed_slots: set[str] = set()
-    print("[Radar Scheduler] Đang lắng nghe lịch giao dịch HOSE (múi giờ UTC+7)...", flush=True)
+    print("[Radar Scheduler] Đang lắng nghe lịch giao dịch HOSE (múi giờ UTC+7, lưu trạng thái SQLite)...", flush=True)
     while True:
-        now_vn = datetime.now(ICT)
-        if is_trading_day(now_vn.date()):
-            day_key = now_vn.strftime("%Y-%m-%d")
-            hhmm = (now_vn.hour, now_vn.minute)
-
-            pre_slot = f"{day_key}_pre"
-            if hhmm >= (8, 0) and hhmm < (8, 25) and pre_slot not in executed_slots:
-                print(f"[Radar Scheduler] Kích hoạt Pre-Market Forecast ({day_key} 08:00 ICT)...", flush=True)
-                try:
-                    pre_market_forecast_flow(cfg)
-                except Exception as exc:
-                    print(f"[Radar Scheduler] Lỗi Pre-Market Flow: {exc}", flush=True)
-                executed_slots.add(pre_slot)
-
-            post_slot = f"{day_key}_post"
-            if hhmm >= (15, 45) and hhmm < (16, 30) and post_slot not in executed_slots:
-                print(f"[Radar Scheduler] Kích hoạt Post-Market Sync ({day_key} 15:45 ICT)...", flush=True)
-                try:
-                    post_market_sync_flow(cfg)
-                except Exception as exc:
-                    print(f"[Radar Scheduler] Lỗi Post-Market Flow: {exc}", flush=True)
-                executed_slots.add(post_slot)
-
+        run_scheduler_step(cfg)
         time.sleep(poll_seconds)
