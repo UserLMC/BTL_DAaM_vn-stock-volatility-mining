@@ -4,7 +4,6 @@
 /dist/
 /.build-*/
 /*.pdf
-TV2_tu_du_lieu_den_do_thi.ipynb
 
 # Runtime data, model caches and intermediate training outputs
 /data/live/
@@ -26,5 +25,3 @@ __pycache__/
 .env.*.local
 .env
 ~$*
-/output/
-/VieVolatility-*.zip
