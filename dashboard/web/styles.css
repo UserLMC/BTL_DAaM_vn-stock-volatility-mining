@@ -908,3 +908,16 @@ details[open] > .risk-summary::before {content:"▾"}
 .news-tag-used {display:inline-block;font-size:10.5px;padding:1px 6px;border-radius:6px;background:var(--good-bg);color:var(--positive);font-weight:600;margin-left:6px}
 .news-tag-hist {display:inline-block;font-size:10.5px;padding:1px 6px;border-radius:6px;background:var(--bg-elev);color:var(--muted);margin-left:6px}
 .control-grid {grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
+
+/* The shared live shell owns the primary navigation and theme. */
+.analysis-view .topbar :is(.brand,#theme-toggle,#sync-menu,#live-home){display:none}
+.analysis-view .topbar{padding:0 max(3%,calc(50% - 610px));gap:16px}
+.analysis-view .container{max-width:1268px}
+.analysis-view .tab-btn{padding-block:14px 12px}
+.analysis-view .topbar-actions{margin-left:auto}
+.analysis-view[data-theme=light] body{background:#f3f6f7}
+.analysis-view .tab-btn.active{color:var(--accent)}
+@media(max-width:820px){
+ .analysis-view .topbar-actions{display:none}
+ .analysis-view .nav-tabs{overflow-x:auto;white-space:nowrap;gap:14px}
+}

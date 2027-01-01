@@ -19,7 +19,7 @@ python3 scripts/verify_research.py
 
 Nếu đã clone thì chỉ cần dòng cuối. Trên Windows có thể dùng `py -3.11` thay cho `python3`. Script dùng thư viện chuẩn và không ghi tệp. GitHub Actions chạy cùng lệnh trước bước cài các thư viện kiểm thử.
 
-- Đối chiếu 19 tệp trong manifest của bản phát lại, 48 tổ hợp khía cạnh và trạng thái, 9 lượt PhoBERT và cú pháp 5 Notebook công khai.
+- Đối chiếu 21 tệp trong manifest của bản phát lại, 48 tổ hợp khía cạnh và trạng thái, 9 lượt PhoBERT và cú pháp 5 Notebook công khai.
 - Đối chiếu QLIKE từ D với G, bình quân theo nhóm tin, NAV cuối kỳ với lợi nhuận, chênh lệch danh mục và hiệu chỉnh Holm từ p gốc. Bảng công khai gồm 60 dòng dự báo, 172 dòng danh mục chính và 132 dòng kiểm định khối 10.
 - Mốc kiểm tra Preperiod 2026 là P6 đạt QLIKE 0,603863, giảm 0,479% so với P5, p Holm 0,0132 và P6_COST đạt −26,16% sau phí. Nếu lệch, kiểm tra năm, rổ, loại bình quân và phiên bản ZIP trước khi diễn giải.
 
@@ -91,6 +91,10 @@ Giá và tin dùng cùng lịch. Ba cửa sổ Validation của ST-GAT là thán
 
 ## 5. Phân biệt với bản phát lại
 
-Bộ [Preperiod-2025.1](../data/preperiod/release/README.md) dùng 19 tệp đã khóa theo manifest. Giữ nguyên các đường dẫn trong data, reports và pipeline.toml. Lệnh chạy lại pipeline nền có thể ghi đè tensor, checkpoint và báo cáo của bản phát lại. Tách một bản làm việc khác khi nghiên cứu mô hình mới.
+### Tái tạo phần chọn đồ thị
+
+Phiên bản Preperiod-2025.2 dùng hai vòng theo [giao thức chọn đồ thị](../reports/evaluation_protocol.md#chọn-đồ-thị-hai-vòng). Lệnh `python -m src.pipeline` tạo hai rổ, chạy 46 lượt mỗi rổ, huấn luyện lại ST-GAT có và không có tin, xuất thống kê mạng và tính lại mô phỏng danh mục Preperiod. Nếu chỉ cần kiểm tra bảng xếp hạng từ nhật ký, chạy `python -m unittest discover -s tests -p test_market_graph_backtest.py`. Sau khi đổi đồ thị, chạy lại [đối chứng chín biến thể](../reports/ablation/README.md#chạy-lại) và kiểm tra lại các tệp của bản phát lại. Giữ riêng các đợt ST-GAT Final và Event-Gated dùng ICB tĩnh.
+
+Bộ [Preperiod-2025.2](../data/preperiod/release/README.md) dùng 21 tệp đã khóa theo manifest. Giữ nguyên các đường dẫn trong data, reports và pipeline.toml. Lệnh chạy lại pipeline nền có thể ghi đè tensor, checkpoint và báo cáo của bản phát lại. Tách một bản làm việc khác khi nghiên cứu mô hình mới.
 
 [Chỉ mục báo cáo](../reports/README.md) · [Nguồn dữ liệu](data.md) · [Hướng dẫn Dashboard hiện có](dashboard.md)

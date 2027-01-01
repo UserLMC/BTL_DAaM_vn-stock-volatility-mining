@@ -16,6 +16,6 @@
 
 - **Kết quả cuối** dùng dự báo tổ hợp năm seed. Báo cáo ST-GAT giai đoạn chọn mô hình có cả điểm trung bình của từng seed. Hai cách tổng hợp có thể khác nhau. Khi trích QLIKE của P6, dùng bảng dự báo trong final.
 - **P6_COST** của F dùng tỷ trọng tối thiểu phương sai. G dùng nghịch đảo phương sai với ngân sách mới. Đối chiếu VT cũ qua P6_FVT trong G.
-- **Bản phát lại Preperiod-2025.1** và pipeline nền còn dùng các tệp CSV ở cấp gốc và trong preperiod. Giữ đường dẫn để khớp manifest và kiểm thử. [Giao thức nền](evaluation_protocol.md) · [Khảo sát dữ liệu](market_news_eda.ipynb) · [ABSA 4 khía cạnh](absa/README.md) · [Đa phương thức](multimodal.md) · [Ablation](ablation/README.md)
+- **Bản phát lại Preperiod-2025.2** và pipeline nền còn dùng các tệp CSV ở cấp gốc và trong preperiod. Giữ đường dẫn để khớp manifest và kiểm thử. [Giao thức nền](evaluation_protocol.md) · [Khảo sát dữ liệu](market_news_eda.ipynb) · [ABSA 4 khía cạnh](absa/README.md) · [Đa phương thức](multimodal.md) · [Ablation](ablation/README.md)
 
 [Hướng dẫn tái lập](../docs/reproduction.md) phân biệt kiểm tra bảng công khai, kiểm toán ZIP và chạy lại trên Kaggle.

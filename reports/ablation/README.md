@@ -8,23 +8,33 @@ Trước giờ mở cửa, liệu tin tức đã công bố và quan hệ giữa
 
 ## Kết quả trên hai rổ
 
-**4 trong 22 cặp đạt ngưỡng 5% sau hiệu chỉnh Holm, đều trên Study.** Với ICB, mô hình đủ tin có QLIKE cao hơn mô hình chỉ giá (p = 0,0154) và mô hình chỉ thêm cảm xúc (p = 0,0155). Thêm riêng lượng tin cũng cho QLIKE cao hơn chỉ giá (p = 0,0157). Khi dùng đủ tin, đồ thị trộn đều cho QLIKE thấp hơn ICB (p = 0,0381). Các p ở đây đều đã hiệu chỉnh. Preperiod chưa có cặp nào đạt ngưỡng.
+**3 trong 22 so sánh đạt ngưỡng 5% sau hiệu chỉnh Holm.** Bảng dưới gồm các cặp đạt ngưỡng và hai đối chứng đồ thị của mỗi rổ. Chênh lệch được tính bằng QLIKE Test của ứng viên trừ đối chứng. Giá trị âm có lợi cho ứng viên.
+
+| Rổ | Ứng viên | Đối chứng | Δ QLIKE | p Holm |
+|---|---|---|---:|---:|
+| Study | full | static | 0,004106 | 0,0154 |
+| Study | dynamic | full | -0,003040 | 0,5033 |
+| Study | mixed | full | -0,003933 | 0,0916 |
+| Study | volume | static | 0,003970 | 0,0157 |
+| Study | full | sentiment | 0,003928 | 0,0155 |
+| Preperiod | dynamic | full | -0,004405 | 0,7532 |
+| Preperiod | mixed | full | -0,002834 | 0,9196 |
 
 QLIKE trung bình ba seed, càng thấp càng tốt. In đậm cấu hình được chọn theo Validation của từng rổ.
 
 | Cấu hình | Study Validation | Study Test | Preperiod Validation | Preperiod Test |
 |---|---:|---:|---:|---:|
-| `static` | 0,398381 | 0,534358 | **0,418529** | 0,566808 |
+| `static` | 0,398381 | 0,534358 | 0,418529 | 0,566808 |
 | `full` | 0,398451 | 0,538464 | 0,418700 | 0,566757 |
 | `price` | 0,400707 | 0,539863 | 0,420041 | 0,570585 |
 | `price_news` | 0,400853 | 0,538809 | 0,420113 | 0,570410 |
-| `dynamic` | 0,398838 | 0,541000 | 0,419534 | 0,564342 |
-| `mixed` | **0,398114** | 0,534731 | 0,418613 | 0,565594 |
+| `dynamic` | **0,397504** | 0,535424 | **0,418226** | 0,562352 |
+| `mixed` | 0,397736 | 0,534531 | 0,419024 | 0,563923 |
 | `volume` | 0,398441 | 0,538328 | 0,418569 | 0,566591 |
 | `sentiment` | 0,398373 | 0,534536 | 0,418572 | 0,566933 |
 | `ungated` | 0,398531 | 0,538392 | 0,418989 | 0,566730 |
 
-**So sánh cấu hình cố định.** Xét trung bình ba seed trên Validation, Study có QLIKE thấp nhất với đồ thị trộn đều và đủ tin. Preperiod có QLIKE thấp nhất với ICB và chỉ giá. Thí nghiệm này đo ảnh hưởng của từng thành phần, dùng một lần chia Train và Validation. [Bước chọn γ và H](../multimodal.md) dùng ba giai đoạn walk-forward và thêm các mức γ = 0,25 và 0,75.
+**So sánh cấu hình cố định.** Trung bình ba seed, đồ thị động với đủ tin dẫn đầu Validation ở cả hai rổ. Trên Test, cấu hình này giữ hạng đầu ở Preperiod, còn ICB với giá dẫn đầu Study. Các so sánh đồ thị động hoặc trộn với ICB khi có đủ tin đều chưa đạt ngưỡng 5% sau hiệu chỉnh Holm. Thí nghiệm này đo ảnh hưởng của từng thành phần, dùng một lần chia Train và Validation. [Bước chọn W, k, H và γ](../multimodal.md) dùng hai cửa sổ mở rộng để sàng lọc rồi xác nhận ba cấu hình vào vòng cuối.
 
 **Tin tức.** Khi thêm đủ tám kênh vào ICB, chênh lệch QLIKE Test trung bình của Study là +0,004106, khoảng tin cậy 95% [0,001888, 0,006680]. Seed 42 và 123 có mức giảm nhỏ, còn seed 2026 tăng từ 0,531308 lên 0,543951. Trên Preperiod, chênh lệch là −0,000051, khoảng tin cậy [−0,002655, 0,003376]. Kết luận về giá trị của tin tức phụ thuộc vào rổ và lần khởi tạo.
 
@@ -54,7 +64,7 @@ Cả chín cấu hình đều nhận giá và dùng cùng kiến trúc GRU, GAT,
 
 Kênh thứ tám ngoài bốn điểm và ba biến lượng tin là độ phân tán của điểm cảm xúc. Vì thế, `full − volume` đo lợi ích bổ sung của cả cảm xúc và độ phân tán. Dùng `sentiment − static` để xem riêng bốn điểm cảm xúc. Giá trị 0 và cơ chế suy giảm điểm theo thời gian vẫn có thể phản ánh việc có tin. Đây là so sánh dự báo, không suy ra quan hệ nhân quả.
 
-Đồ thị động lấy từ `A_spillover_sparse` của từng rổ, cửa sổ 30 phiên, Top-3 và cạnh tự nối. H lấy theo kết quả [walk-forward](../evaluation_protocol.md#chọn-gamma-và-chân-trời-fevd). Các đối chứng giữ γ cố định ở 0, 0,5 hoặc 1 để so sánh. Cặp mô hình Giai đoạn 3 dùng γ và H được chọn riêng cho từng rổ. Dữ liệu giá và đồ thị kết thúc ở phiên trước. [Tensor PhoBERT](../absa/README.md) đã dịch trễ một phiên, được đọc trực tiếp.
+Đồ thị động lấy từ `A_spillover_sparse` với W, k và H được chọn riêng cho từng rổ qua [hai vòng](../evaluation_protocol.md#chọn-đồ-thị-hai-vòng). Các đối chứng giữ γ cố định ở 0, 0,5 hoặc 1. Mỗi đối chứng chỉ tự nối hoặc dùng ICB thuần độc lập với W, k và H. Dữ liệu giá và đồ thị kết thúc ở phiên trước. [Tensor PhoBERT](../absa/README.md) đã dịch trễ một phiên, được đọc trực tiếp.
 
 ## Cách đọc số liệu
 

@@ -1191,8 +1191,10 @@ class RadarService:
             }
         grid_path = self.config.research_data_dir / "processed/graph_grid_search.csv"
         if grid_path.exists():
-            g_df = pd.read_csv(grid_path).sort_values(["val_qlike", "val_rmse"]).head(5)
-            fields = ["window_size", "top_k", "gamma", "fevd_horizon", "val_qlike", "val_rmse", "n_runs"]
+            g_df = pd.read_csv(grid_path)
+            # A two-run screening score cannot outrank a six-run finalist.
+            g_df = g_df.dropna(subset=["rank"]).sort_values("rank").head(5)
+            fields = ["rank", "screen_rank", "screen_qlike", "window_size", "top_k", "gamma", "fevd_horizon", "val_qlike", "val_rmse", "n_runs"]
             research_evidence["top_graph_configs"] = g_df.filter(items=fields).to_dict(orient="records")
 
         champion = {**state["champion_meta"], "hyperparams": dict(state["champion_meta"]["hyperparams"])}

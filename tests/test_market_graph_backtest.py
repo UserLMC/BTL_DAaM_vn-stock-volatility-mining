@@ -67,8 +67,8 @@ class GraphTests(unittest.TestCase):
 
         def inputs():
             row = build_ticker_features(frame[frame.ticker == ticker]).iloc[60]
-            graphs = [compute_raw_spillover_sequence(frame, fevd_horizon=h)["a_raw"][0]
-                      for h in (1, 3, 5, 10)]
+            graphs = [compute_raw_spillover_sequence(frame, window_size=w, fevd_horizon=h)["a_raw"][0]
+                      for w in (30, 60) for h in (1, 5)]
             return row[load_market()["feature_names"]].to_numpy(float), *graphs
 
         before = inputs()
@@ -95,12 +95,44 @@ class GraphTests(unittest.TestCase):
                 self.assertTrue((np.diagonal(a, axis1=-2, axis2=-1) > 0).all())
                 np.testing.assert_allclose(a.sum(-1), 1, atol=1e-5)
 
+    def test_screening_does_not_compete_with_confirmed_scores(self):
+        configs = list(candidates())
+        self.assertEqual(len(configs), 17)
+        self.assertEqual(sum(g == 1 for w, k, h, g in configs), 1)
+        rows = []
+        for i, (w, k, h, g) in enumerate(configs):
+            for seed in ([42, 123, 2026] if i < 3 else [42]):
+                for fold in (1, 2):
+                    # All finalists score worse after confirmation than the fourth screening row.
+                    score = i if seed == 42 else 100 - i
+                    rows.append(dict(window_size=w, top_k=k, fevd_horizon=h, gamma=g, seed=seed,
+                                     fold=fold, stage=1 if seed == 42 else 2,
+                                     qlike=score, rmse=1., mae=1.))
+        runs = pd.DataFrame(rows)
+        grid = rank_results(runs.sample(frac=1, random_state=42))
+        self.assertEqual(grid.screen_rank[:3].tolist(), [3, 2, 1])
+        self.assertAlmostEqual(grid.iloc[0].val_qlike, (2 + 98 + 98) / 3)
+        self.assertTrue(grid["rank"][3:].isna().all())
+        with self.assertRaises(ValueError):
+            rank_results(pd.concat([runs, runs.iloc[:1]]))
+        with self.assertRaises(ValueError):
+            rank_results(runs.assign(stage=1))
+        wrong = runs.copy()
+        wrong.loc[wrong.stage == 2, "top_k"] = 7
+        with self.assertRaises(ValueError):
+            rank_results(wrong)
+
     def test_walk_forward_selection(self):
         for root in (DATA, DATA / "preperiod"):
             graph = torch.load(root / "tensors/graph_adj_tensors_v2.pt", weights_only=True)
             grid = pd.read_csv(root / "processed/graph_grid_search.csv")
             runs = pd.read_csv(root / "processed/graph_walk_forward.csv")
             self.assertEqual(len(grid), len(list(candidates())))
+            self.assertEqual(runs.stage.value_counts().to_dict(), {1: 34, 2: 12})
+            self.assertEqual(grid.n_runs.tolist(), [6]*3 + [2]*14)
+            self.assertEqual(set(grid.loc[grid.finalist, "screen_rank"]), {1, 2, 3})
+            self.assertEqual(graph["validation_summary"]["total_runs"], 46)
+            self.assertEqual(graph["validation_summary"]["method"], "two_stage_expanding_window")
             pd.testing.assert_frame_equal(grid, rank_results(runs), atol=1e-12, rtol=1e-12)
             with self.assertRaises(ValueError):
                 rank_results(runs.iloc[:-1])
@@ -112,6 +144,8 @@ class GraphTests(unittest.TestCase):
             scored = []
             for fold, periods in enumerate(walk_forward_folds(dates), 1):
                 train, stop, score = (periods[k] for k in ("train", "validation", "test"))
+                self.assertEqual(stop.stop - stop.start, 105)
+                self.assertEqual(score.stop - score.start, 106 if fold == 1 else 105)
                 self.assertEqual(train.stop, stop.start)
                 self.assertEqual(stop.stop, score.start)
                 rows = runs[runs.fold == fold]

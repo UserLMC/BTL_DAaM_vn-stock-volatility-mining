@@ -10,14 +10,15 @@ min_active = 0.9
 
 [graph]
 window = 60
-windows = [30, 60, 90]
+warmup = 30
+windows = [30, 60]
 horizon = 5
-horizons = [1, 3, 5, 10]
-selection_window = 30
-selection_top_k = 3
-folds = 3
+horizons = [1, 5]
+top_k = [3, 5]
+folds = 2
 seeds = [42, 123, 2026]
-gamma = [0.0, 0.25, 0.5, 0.75, 1.0]
+shortlist_size = 3
+gamma = [0.0, 0.5, 1.0]
 
 [evaluation]
 train_pct = 70

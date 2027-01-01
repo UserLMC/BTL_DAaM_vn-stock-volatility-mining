@@ -1,4 +1,4 @@
-"""Walk-forward ST-GAT (gamma, H) và phân tích Centrality / PageRank.
+"""Chọn đồ thị ST-GAT hai vòng (W, k, H, γ) và phân tích Centrality / PageRank.
 
 Chạy từ thư mục gốc dự án:
     python -m src.spillover_graph.grid_search_and_centrality
@@ -13,7 +13,7 @@ import matplotlib.pyplot as plt
 import networkx as nx
 import torch
 
-from src.settings import FIGURES_DIR, PROCESSED_DIR, TENSORS_DIR, WINDOW_SIZE, FOLDS, SEEDS
+from src.settings import FIGURES_DIR, PROCESSED_DIR, TENSORS_DIR, WINDOW_SIZE, FOLDS, SEEDS, SHORTLIST_SIZE
 from .graph_refinement import blend_static_dynamic_graph, compute_raw_spillover_sequence, topk_sparsify
 from .walk_forward import run_search
 
@@ -173,26 +173,35 @@ def compute_centrality_statistics(
 
 
 def plot_grid_search_results(grid):
-    """Display each evaluated combination once, including the static reference."""
-    dynamic = grid[grid.gamma < 1].pivot(index="gamma", columns="fevd_horizon", values="val_qlike")
-    static = grid[grid.gamma == 1]
-    if dynamic.empty:
-        dynamic = pd.DataFrame({"ICB": [static.val_qlike.item()]}, index=[1.0])
-    fig, ax = plt.subplots(figsize=(8, 5), layout="constrained")
-    heat = ax.imshow(dynamic.values, cmap="Blues_r", aspect="auto")
-    ax.set_xticks(range(len(dynamic.columns)), dynamic.columns)
-    ax.set_yticks(range(len(dynamic.index)), dynamic.index)
-    ax.set_xlabel("Chân trời FEVD (phiên)")
-    ax.set_ylabel("Tỷ trọng ICB (γ)")
-    for i, row in enumerate(dynamic.values):
-        for j, value in enumerate(row):
-            ax.text(j, i, f"{value:.6f}", ha="center", va="center",
-                    color="white" if heat.norm(value) < 0.5 else "black")
-    fig.colorbar(heat, ax=ax, label="QLIKE trung bình")
-    title = f"ST-GAT walk-forward · {FOLDS} giai đoạn × {len(SEEDS)} seed"
-    if not static.empty:
-        title += f"\nICB thuần (γ = 1, mọi H) · {static.val_qlike.item():.6f}"
-    ax.set_title(title, pad=12)
+    """Keep screening and confirmation scores on separate panels."""
+    ranked = grid.sort_values("screen_rank")
+    final = grid[grid.finalist].sort_values("rank")
+    fig, axes = plt.subplots(1, 2, figsize=(11, 6.6), layout="constrained")
+    fig.suptitle(f"Chọn đồ thị ST-GAT · {FOLDS} giai đoạn · QLIKE càng thấp càng tốt",
+                 fontsize=14, weight="bold", color="#19384c")
+    for ax, rows, key, title in zip(
+        axes, (ranked, final), ("screen_qlike", "val_qlike"),
+        (f"Vòng 1 · Sàng lọc với seed {SEEDS[0]}", f"Vòng 2 · Xếp hạng với {len(SEEDS)} seed"),
+    ):
+        scores = rows[key].to_numpy()
+        labels = ["ICB thuần" if r.gamma == 1 else
+                  f"W{r.window_size}   k{r.top_k}   H{r.fevd_horizon}   γ={r.gamma:g}"
+                  for r in rows.itertuples()]
+        y = np.arange(len(rows))
+        colors = ["#006b68" if r.finalist else "#768898" for r in rows.itertuples()]
+        span = max(np.ptp(scores), 1e-6)
+        ax.hlines(y, min(scores) - .06 * span, scores, color=colors, linewidth=2)
+        ax.scatter(scores, y, c=colors, s=45, zorder=3)
+        for x, pos in zip(scores, y):
+            ax.annotate(f"{x:.6f}", (x, pos), xytext=(8, 0), textcoords="offset points",
+                        va="center", fontsize=9)
+        ax.set_yticks(y, labels, fontsize=9)
+        ax.set_xlim(min(scores) - .1 * span, max(scores) + .4 * span)
+        ax.set_ylim(len(rows) - .4, -.6)
+        ax.set_xticks([])
+        ax.spines[:].set_visible(False)
+        ax.tick_params(length=0)
+        ax.set_title(title, pad=10, fontsize=11, color="#006b68")
     fig.savefig(FIGURES_DIR / "grid_search_heatmap.png", dpi=150)
     plt.close(fig)
 
@@ -330,7 +339,12 @@ def export_results(grid_df, runs):
             "val_qlike": float(best["val_qlike"]),
             "val_rmse": float(best["val_rmse"]),
             "val_mae": float(best["val_mae"]),
-            "method": "multimodal_st_gat_walk_forward",
+            "method": "two_stage_expanding_window",
+            "candidates": len(grid_df),
+            "shortlist_size": SHORTLIST_SIZE,
+            "screening_seed": SEEDS[0],
+            "total_runs": len(runs),
+            "n_runs": int(best["n_runs"]),
             "folds": FOLDS,
             "seeds": SEEDS,
         },

@@ -4,7 +4,7 @@ Radar ước tính **mức biến động trong một phiên** của từng mã 
 
 ## Giao diện người xem và quản lý
 
-[Hướng dẫn thao tác trên bản live](http://127.0.0.1:8000/static/guide.html) có ví dụ đọc dự báo, cách thay mã, duyệt rổ và xử lý cảnh báo. Mã nguồn trang nằm trong [guide.html](../dashboard/web/guide.html).
+[Hướng dẫn đọc bản tin](http://127.0.0.1:8000/static/guide.html) dành cho người xem. Sau khi đăng nhập [Quản lý](http://127.0.0.1:8000/admin), chọn **Hướng dẫn quản lý** để tra cứu lịch chạy, cách thay mã, duyệt rổ và xử lý cảnh báo.
 
 - [Bản tin](http://127.0.0.1:8000/) hiển thị ngày giá, phiên dự báo, cảnh báo nguồn, tóm tắt 6 ngành và danh sách mã. Chọn ngành để lọc và bấm vào một dòng để xem 60 phiên, khoảng ước tính và tin liên quan.
 - [Phân tích sâu](http://127.0.0.1:8000/details) mở các báo cáo, lịch sử mô hình và giám sát. Đồng bộ trực tiếp trên bản động được chuyển sang khu vực quản lý.
@@ -99,6 +99,8 @@ Tin đăng sau mốc cắt của một ngày giao dịch, vào ngày nghỉ ho�
 
 ### Mô hình của bản cố định 30 mã ngày 31/12/2026
 
+Khi chạy lệnh retrain, thêm tùy chọn --research-graph để huấn luyện với W, H, k và γ từ kết quả hai vòng của rổ hiện tại. Nếu đã có checkpoint và bỏ qua tùy chọn này, Radar giữ cấu hình của checkpoint. Khi chưa có checkpoint, Radar đọc run_summary.json. Cập nhật báo cáo nghiên cứu không thay trọng số đang phục vụ.
+
 Checkpoint chính v4 dùng chuỗi 10 bước, đồ thị tính trên 30 phiên, giữ tối đa 3 liên kết mạnh theo cấu hình, hệ số trộn 0,25 và 5 lần khởi tạo mô hình. Dự báo điểm lấy trung bình các thành viên của nhánh được chọn. Khoảng 80% được ước tính từ phân vị sai số và độ phân tán giữa các thành viên. Muốn biết tỷ lệ bao phủ thực tế, cần đếm các phiên đã chốt có giá trị quan sát rơi vào khoảng đã phát hành.
 
 Mốc huấn luyện cuối là 26/12/2024, tập xác thực kết thúc 24/12/2025 và tập kiểm thử gốc kết thúc 28/12/2026. Thời điểm tạo tệp mô hình khác ngày cuối của dữ liệu huấn luyện. Đồng bộ hàng ngày giữ nguyên trọng số.
@@ -192,7 +194,7 @@ $env:RADAR_LIVE_DIR = (Resolve-Path 'data/live/rolling').Path
 from src.radar.service import RadarService
 from src.radar.market_graph import build_live_panel_and_next_step
 s = RadarService()
-p = build_live_panel_and_next_step(s.store, window_size=30, fevd_horizon=1, top_k=3, gamma_model=0.25)
+p = build_live_panel_and_next_step(s.store)  # Lấy cấu hình đã chọn từ run_summary.json
 result = s.registry.retrain_production_pair(p, device="auto")
 print(result["promoted"])
 '@ | python -

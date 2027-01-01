@@ -3,31 +3,40 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>VieVolatility · Bản tin biến động</title>
-<link rel="icon" href="/static/vievolatility.svg"><link rel="stylesheet" href="/static/live.css">
-<script src="/static/live.js?v=2" defer></script>
+<link rel="icon" href="/static/vievolatility.svg"><link rel="stylesheet" href="/static/live.css?v=4">
+<script src="/static/theme.js"></script>
+<script src="/static/live.js?v=4" defer></script>
 </head>
-<body>
-<header><nav><a class="brand" href="/"><img src="/static/vievolatility.svg" alt="">Vie<span>Volatility</span></a>
-<a href="/" aria-current="page">Bản tin</a><a href="/details">Phân tích sâu</a><a class="right" href="/admin">Quản lý ↗</a></nav></header>
-<main>
+<body class="reader">
+<header class="reader-head"><nav aria-label="Điều hướng">
+<a class="brand" href="/"><img src="/static/vievolatility.svg" alt="">Vie<span>Volatility</span></a>
+<div class="reader-tabs" role="tablist" aria-label="Thông tin thị trường">
+<button id="brief-tab" role="tab" aria-controls="brief" aria-selected="true">Bản tin</button>
+<button id="analysis-tab" role="tab" aria-controls="analysis" aria-selected="false" tabindex="-1">Phân tích sâu</button>
+</div>
+<div class="tools right"><button id="reader-theme" type="button" aria-label="Đổi giao diện"></button>
+<a href="/admin">Quản lý ↗</a></div></nav></header>
+<main id="brief" role="tabpanel" aria-labelledby="brief-tab">
 <div class="intro"><div><small>BẢN TIN TRƯỚC PHIÊN</small><h1>Biến động dự báo <span id="date"></span></h1>
-<p id="when">Đang kiểm tra phiên gần nhất…</p></div><button id="reload">↻ &nbsp; Làm mới</button></div>
+<p id="when">Đang kiểm tra phiên gần nhất…</p></div>
+<div class="tools"><a href="/static/guide.html">Hướng dẫn</a><button id="reload">↻ &nbsp; Làm mới</button></div></div>
 <p class="notice" id="notice" role="status" hidden></p>
 <section id="summary" class="stats" aria-label="Tóm tắt phiên"></section>
 <div class="columns">
 <section class="panel">
 <div class="title"><h2>Cổ phiếu <span id="total"></span></h2><input type="search" id="search" placeholder="Tìm mã…" aria-label="Tìm mã cổ phiếu" maxlength="12">
 <select id="industry" aria-label="Lọc ngành"><option value="">Tất cả ngành</option></select></div>
-<div class="overflow"><table><thead><tr><th>Mã / Ngành</th><th><button id="sort" class="plain">Dự báo ↓</button></th><th class="wide">20 phiên qua</th><th>Mức biến động</th><th></th></tr></thead><tbody id="rows"></tbody></table></div>
+<div class="overflow"><table><thead><tr><th>Mã / Ngành</th><th><button id="sort" class="plain">Dự báo ↓</button></th><th class="wide">TB 20 phiên</th><th class="wide">20 phiên qua</th><th>Mức biến động</th><th></th></tr></thead><tbody id="rows"></tbody></table></div>
 <p id="empty" hidden>Không tìm thấy mã phù hợp.</p></section>
 <aside>
 <section class="panel"><h2>Theo ngành</h2><p>Trung bình dự báo trong ngành</p><div id="groups"></div></section>
 <section class="panel guide"><h2>Đọc bản tin</h2><p>Phần trăm thể hiện mức biến động ước tính trong phiên. Chỉ số này không dự đoán hướng tăng hay giảm giá.</p>
-<details><summary>Cách phân loại</summary><p>So với lịch sử của từng mã, mức cao thuộc 10% biến động lớn nhất, mức tăng thuộc 10–25% tiếp theo, mức thấp thuộc 30% nhỏ nhất.</p></details>
-<details><summary>Rổ theo dõi</summary><p id="universe"></p></details>
-<p><a href="/static/guide.html">Hướng dẫn sử dụng bản live →</a></p>
-<a href="/details">Xem dữ liệu và mô hình →</a></section>
+<details><summary>Cách phân loại</summary><p>So với lịch sử từng mã, mức cao thuộc 10% lớn nhất, mức khá cao thuộc 15% tiếp theo và mức thấp thuộc 30% nhỏ nhất. Các trường hợp còn lại ở mức bình thường.</p></details>
+<p><a href="/static/guide.html">Hướng dẫn đọc bản tin →</a></p></section>
 </aside></div>
 </main>
+<section id="analysis" role="tabpanel" aria-labelledby="analysis-tab" hidden>
+<iframe id="analysis-view" title="Phân tích sâu" src="about:blank"></iframe>
+</section>
 <dialog id="stock"><div class="title"><h2 id="symbol"></h2><button class="right" id="close" aria-label="Đóng chi tiết">✕</button></div><div id="detail"></div></dialog>
 </body></html>

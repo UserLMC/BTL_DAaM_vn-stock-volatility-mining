@@ -5,7 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Hướng dẫn bản live · VieVolatility</title>
   <link rel="icon" href="/static/vievolatility.svg">
-  <link rel="stylesheet" href="/static/live.css">
+  <link rel="stylesheet" href="/static/live.css?v=4">
+  <script src="/static/theme.js"></script>
   <style>
     main{max-width:920px;line-height:1.65}
     main p,main li,main dd{font-size:16px;color:var(--ink)}
@@ -28,115 +29,43 @@
 <body id="dau">
 <header><nav aria-label="Điều hướng">
   <a class="brand" href="/"><img src="/static/vievolatility.svg" alt="">Vie<span>Volatility</span></a>
-  <a href="/">Bản tin</a><a href="/details">Phân tích sâu</a><a class="right" href="/admin">Quản lý ↗</a>
+  <a href="/">Bản tin</a><a href="/details">Phân tích sâu</a><button class="right" id="reader-theme" type="button" aria-label="Đổi giao diện"></button>
 </nav></header>
 <main>
-  <small>VIEVOLATILITY / BẢN LIVE</small>
-  <h1>Đọc dự báo và quản lý rổ</h1>
-  <p>Hệ thống ước tính mức biến động trong phiên giao dịch kế tiếp. Cuối tuần và ngày nghỉ có thể khiến ngày dự báo cách ngày giá gần nhất vài ngày.</p>
-  <div class="links">
-    <a href="#ban-tin">Đọc bản tin</a><a href="#lich">Lịch chạy</a><a href="#ro">Cách chọn rổ</a>
-    <a href="#mo-hinh">Mô hình và sai số</a><a href="#quan-ly">Thay và khôi phục mã</a>
-    <a href="#them">Thêm mã mới</a><a href="#loi">Xử lý cảnh báo</a><a href="#khoi-dong">Khởi động lại</a>
-  </div>
+  <small>HƯỚNG DẪN NGƯỜI DÙNG</small>
+  <h1>Đọc bản tin biến động</h1>
+  <p>Bản tin ước tính mức biến động của cổ phiếu trong phiên giao dịch kế tiếp. Ngày dự báo có thể cách ngày đóng cửa gần nhất vài ngày do cuối tuần hoặc kỳ nghỉ.</p>
   <section class="panel" id="ban-tin">
-    <small>01 / NGƯỜI XEM</small><h2>Đọc bản tin trong một phút</h2>
+    <small>01 / TRƯỚC PHIÊN</small><h2>Kiểm tra ngày và trạng thái</h2>
+    <p>Ngày cạnh tiêu đề là phiên được dự báo. Dòng bên dưới ghi ngày đóng cửa gần nhất đã có giá.</p>
+    <dl>
+      <dt>Ước tính sơ bộ</dt><dd>Dự báo có thể thay đổi khi xuất hiện tin hoặc giá mới.</dd>
+      <dt>Đã chốt trước phiên</dt><dd>Đây là con số đã ghi nhận trước giờ mở cửa để so sánh với thực tế cuối phiên.</dd>
+      <dt>Giá chưa cập nhật</dt><dd>Kiểm tra ngày giá trước khi đọc tiếp. Bấm <strong>Làm mới</strong> để xem kết quả mới nhất hiện có.</dd>
+      <dt>Chưa chốt trước phiên</dt><dd>Phiên đã bắt đầu mà chưa có dự báo chính thức. Con số hiện tại chỉ mang tính tham khảo.</dd>
+    </dl>
+  </section>
+  <section class="panel">
+    <small>02 / SO SÁNH</small><h2>Hiểu các con số</h2>
+    <p class="example"><strong>Ví dụ.</strong> Dự báo 2% và trung bình 20 phiên là 1,5% nghĩa là biến động dự kiến cao hơn mức gần đây 0,5 điểm phần trăm. Giá có thể đi theo cả hai hướng.</p>
+    <p><strong>Biến động trung bình</strong> là trung bình cộng dự báo của các mã trên bản tin. Mỗi thanh ngành thể hiện mức trung bình của những mã thuộc ngành đó.</p>
+    <p><strong>Cao hơn trung bình</strong> đếm các mã có dự báo vượt trung bình 20 phiên của chính mã đó. <strong>Mức biến động</strong> so với lịch sử dài hơn của từng mã. Mức cao thuộc 10% lớn nhất, khá cao thuộc 15% tiếp theo, thấp thuộc 30% nhỏ nhất và phần còn lại là bình thường.</p>
+    <p>Thẻ <strong>Có tin mới</strong> đếm số mã có tin. Khi một phần tin chưa được cập nhật, con số này có thể thấp hơn thực tế.</p>
+  </section>
+  <section class="panel">
+    <small>03 / TRA CỨU</small><h2>Xem từng ngành và từng mã</h2>
     <ol>
-      <li>Mở <a href="/">Bản tin</a>. Xem ngày dự báo ở tiêu đề, ngày giá đóng cửa bên dưới và cảnh báo nguồn dữ liệu nếu có.</li>
-      <li>Kiểm tra trạng thái. <strong>Bản tạm</strong> có thể đổi khi tin hoặc giá được cập nhật. <strong>Đã chốt trước phiên</strong> là kết quả đã lưu để đối chiếu sau đóng cửa.</li>
-      <li>Bấm một ngành hoặc chọn ở ô <strong>Tất cả ngành</strong>. Nhập mã để lọc tiếp. Bấm <strong>Dự báo</strong> để đảo thứ tự. Xóa ô tìm kiếm và chọn lại tất cả ngành để xem toàn rổ.</li>
-      <li>Bấm vào một dòng để xem vai trò, sàn, trung bình 20 phiên, khoảng ước tính, biểu đồ 60 phiên và tối đa 5 tin liên quan. Đóng bằng dấu × hoặc phím Esc.</li>
+      <li>Chọn ngành từ danh sách hoặc bấm vào thanh ngành. Nhập mã ở ô tìm kiếm. Bấm <strong>Dự báo</strong> để đảo thứ tự. Bộ lọc chỉ thay đổi bảng cổ phiếu.</li>
+      <li>Bấm vào dòng cổ phiếu để xem sàn, biến động phiên gần nhất, trung bình 20 phiên và tin liên quan. Trên điện thoại, các cột thu gọn cũng có trong phần chi tiết.</li>
+      <li>Khoảng ước tính 80% mô tả khoảng biến động dự kiến. Hai đầu khoảng không phải giá sàn, giá trần hay giới hạn chắc chắn.</li>
+      <li>Đồ thị nhỏ thể hiện 20 phiên đã qua. Trong biểu đồ 60 phiên, đường xanh lục liền là biến động thực tế và đường xanh lam đứt là dự báo tính lại trên lịch sử.</li>
     </ol>
-    <p class="example"><strong>Ví dụ minh họa.</strong> Nếu dự báo là 2% và khoảng 80% là 1,2–3,1%, mô hình ước tính độ biến động trong ngày khoảng 2%. Hai đầu khoảng cũng là độ biến động. Các số này không cho biết giá tăng hay giảm, giá cao nhất hay thấp nhất. Tỷ lệ bao phủ thực tế cần được kiểm chứng qua nhiều phiên.</p>
-    <p><strong>Mức biến động</strong> so sánh với lịch sử riêng của từng mã. Thấp thuộc khoảng 30% dưới cùng, bình thường từ phân vị 30 đến dưới 75, tăng từ 75 đến dưới 90, cao từ 90 trở lên. “Tăng” ở đây chỉ mức biến động.</p>
-    <p>Đồ thị nhỏ thể hiện biến động thực tế 20 phiên. Trong biểu đồ 60 phiên, nét liền xanh lục là thực tế và nét đứt xanh lam là dự báo tính lại. Các tin hiển thị có thể bao gồm bài đến sau lúc chốt.</p>
   </section>
-  <section class="panel" id="lich">
-    <small>02 / GIỜ VIỆT NAM</small><h2>Khi nào dự báo thay đổi?</h2>
-    <p>Ba khung đầu áp dụng cho ngày giao dịch. Máy phải đang thức và bộ lập lịch phải chạy. Mở trang hoặc bấm <strong>Làm mới</strong> chỉ tải kết quả đã có.</p>
-    <dl>
-      <dt>08:15 – trước 08:50</dt><dd>Kiểm tra giá, lấy tin rồi chốt lần hợp lệ đầu tiên trước 09:00. Nếu chốt lúc 08:23, tin thu thập lúc 08:35 sẽ không sửa bản đã chốt.</dd>
-      <dt>15:40 – trước 17:00</dt><dd>Lấy giá cuối ngày, chấm dự báo đã lưu khi đủ dữ liệu và chuẩn bị bản tạm cho phiên tới.</dd>
-      <dt>18:00 – trước 18:30</dt><dd>Đối chiếu lại giá và sao lưu cơ sở dữ liệu.</dd>
-      <dt>Từ 18:35 hằng ngày</dt><dd>Quét danh mục thị trường. Nếu cần, hệ thống có thể tạo bản thử để người quản lý duyệt.</dd>
-    </dl>
+  <section class="panel">
+    <small>04 / ĐIỀU HƯỚNG</small><h2>Chuyển tab và đổi giao diện</h2>
+    <p>Chọn <strong>Phân tích sâu</strong> để xem thêm biểu đồ và mối liên hệ giữa các ngành. Quay lại <strong>Bản tin</strong> để tiếp tục với bộ lọc đang dùng. Nút mặt trăng hoặc mặt trời ở đầu trang đổi giao diện cho cả hai tab.</p>
   </section>
-  <section class="panel" id="ro">
-    <small>03 / CORE VÀ SATELLITE</small><h2>Tại sao có nhiều mã nhưng chỉ thấy tối đa 30?</h2>
-    <p>Danh mục thị trường là danh sách tìm kiếm do Vietcap cung cấp. Tập ứng viên gồm các mã mô hình đã học. Rổ công bố lấy tối đa 5 mã mỗi ngành từ tập đó, thuộc 6 ngành gồm ngân hàng, chứng khoán, bất động sản, bán lẻ, công nghệ và thép &amp; vật liệu.</p>
-    <dl>
-      <dt>Core · 3 mã/ngành</dt><dd>Xét lại vào phiên đầu tháng 1 và tháng 7. Mã mất điều kiện có thể được thay sớm.</dd>
-      <dt>Satellite · 2 mã/ngành</dt><dd>Xét lại vào phiên đầu mỗi quý, sau khi xác định Core.</dd>
-      <dt>Dự phòng</dt><dd>Các mã còn lại chỉ có thể thay thế khi đủ điều kiện và cùng ngành. Nếu thiếu, hệ thống có thể để trống vị trí.</dd>
-    </dl>
-    <h3>Điều kiện và thứ hạng</h3>
-    <p>Mỗi phiên hệ thống kiểm tra trạng thái, giá mới nhất và dữ liệu trong 12 tháng. Độ phủ tối thiểu là 80% số phiên có giá hợp lệ, khối lượng dương và không dùng giá điền bù. Hoạt động tối thiểu là 90% số phiên có dữ liệu hợp lệ và giá cao nhất lớn hơn giá thấp nhất.</p>
-    <p>Đầu tháng hệ thống xếp hạng trong ngành. Điểm gồm 60% thứ hạng khối lượng trung vị và 40% thứ hạng mức thay đổi giá trên mỗi đơn vị khối lượng, ưu tiên mức tác động thấp. Xếp hạng lại hằng tháng không đồng nghĩa thay toàn bộ rổ.</p>
-  </section>
-  <section class="panel" id="mo-hinh">
-    <small>04 / KIỂM CHỨNG</small><h2>Dữ liệu nào tạo ra dự báo?</h2>
-    <p>Hệ thống lấy giá và khối lượng từ Vietcap, dùng DNSE để đối chiếu hoặc bổ sung. Tin từ CafeF và TCBS được lọc trùng. PhoBERT phân tích nội dung theo kết quả kinh doanh, vĩ mô và chính sách, quản trị, thị trường và ngành.</p>
-    <p>ST-GAT học diễn biến qua nhiều phiên và mối liên hệ giữa các mã. P6 chọn nhánh có tin hoặc nhánh chỉ dùng dữ liệu thị trường và đồ thị theo từng mã. M0 dùng dữ liệu thị trường và đồ thị để đối chiếu. Đồng bộ hằng ngày giữ nguyên trọng số mô hình.</p>
-    <h3>Bốn mục trong <a href="/details">Phân tích sâu</a></h3>
-    <dl>
-      <dt>Tổng quan</dt><dd>Đọc chi tiết ước tính, phân vị và tin theo mã. Khi so sánh hai con số, kiểm tra cả hai cùng tính theo ngày hay theo năm.</dd>
-      <dt>Lan truyền</dt><dd>Đọc ma trận theo cột truyền và hàng nhận. Liên hệ thống kê giữa các ngành chưa chứng minh quan hệ nhân quả.</dd>
-      <dt>Danh mục</dt><dd>Xem kết quả mô phỏng lịch sử và các giả định tính toán.</dd>
-      <dt>Giám sát</dt><dd>Kiểm tra cặp dự báo đã chốt, số phiên đã chấm, nguồn dữ liệu và sai số. Có thể kiểm tra thêm <a href="/api/v1/monitoring/forward-log">nhật ký dự báo</a>.</dd>
-    </dl>
-    <p class="example">Để biết hệ thống thực sự dự báo ra sao trước giờ mở cửa, hãy xem các phiên <strong>đã chốt và đã chấm</strong>. QLIKE đo sai số dự báo phương sai, càng thấp càng tốt khi so sánh trên cùng mã và phiên. Điểm hồi cứu dùng dữ liệu tính lại nên có thể khác điểm live.</p>
-  </section>
-  <section class="panel" id="quan-ly">
-    <small>05 / NGƯỜI QUẢN LÝ</small><h2>Thay, tạm dừng hoặc khôi phục mã</h2>
-    <p>Vào <a href="/admin">Quản lý</a>, nhập mật khẩu của máy rồi bấm <strong>Đăng nhập</strong>. Mở <strong>Rổ đang dùng</strong>. Đọc ngày hiệu lực trước khi chỉnh sửa. Nếu phiên đã chốt, thay đổi áp dụng từ phiên giao dịch tiếp theo.</p>
-    <ol>
-      <li>Tìm mã, kiểm tra ngành, vai trò, độ phủ, hoạt động và trạng thái. Nếu chỉ thiếu giá nguồn, thử bù dữ liệu trước khi loại.</li>
-      <li>Chọn <strong>Chỉnh sửa</strong>. Dùng <strong>Tạm dừng</strong> khi cần xác minh, hoặc <strong>Loại khỏi rổ</strong> khi đã xác nhận. Cả hai đều ngừng xét đến khi bạn khôi phục và giữ nguyên lịch sử.</li>
-      <li>Với Core hoặc Satellite, chọn <strong>Tự chọn theo thứ hạng</strong> hoặc chỉ định mã dự phòng hợp lệ cùng ngành. Mã dự phòng không có ô thay thế.</li>
-      <li>Ghi lý do, bấm <strong>Xác nhận thay đổi</strong>. Kiểm tra mã, ngày hiệu lực và lý do trong <strong>Nhật ký</strong>. Đến ngày hiệu lực, kiểm tra lại số mã mỗi ngành.</li>
-      <li>Để hoàn tác, lọc <strong>Đã loại / tạm dừng</strong>, bấm <strong>Khôi phục</strong>, ghi lý do rồi xác nhận. Mã được xét lại theo điều kiện hiện tại, có thể ở vai trò dự phòng.</li>
-    </ol>
-    <p>Nếu hệ thống báo dữ liệu đã đổi, bấm <strong>Làm mới</strong> và kiểm tra lại trước khi sửa. Khi xong, bấm <strong>Đăng xuất</strong>.</p>
-  </section>
-  <section class="panel" id="them">
-    <small>06 / QUẢN LÝ PHIÊN BẢN</small><h2>Đưa mã mới vào mô hình</h2>
-    <p>Thay giữa các mã đã có trong mô hình dùng quy trình ở trên. Mã ngoài mô hình cần thêm dữ liệu và huấn luyện lại trong kho riêng.</p>
-    <ol>
-      <li>Vào <strong>Quản lý → Khám phá mã → Quét thị trường</strong>. Kiểm tra thời điểm quét và cảnh báo. Mã mất dấu trên nguồn chưa đủ cơ sở để kết luận hủy niêm yết.</li>
-      <li>Chọn <strong>Đề xuất bổ sung</strong> hoặc chuyển sang <strong>Toàn thị trường</strong> để tìm theo tên hay mã. Với mục <strong>Cần xét ngành</strong>, kiểm tra và chọn ngành trước khi bấm <strong>Thêm</strong>.</li>
-      <li>Bấm <strong>Thêm</strong> để kiểm tra lịch sử trước khi đưa mã vào danh sách thử. Nếu chưa đạt, xem tỷ lệ và ngày thiếu giá trong bảng. Bấm <strong>Kiểm tra lại</strong> sau khi dữ liệu được cập nhật. Bạn cũng có thể chọn <strong>Dùng đề xuất</strong>. Bỏ lựa chọn thừa bằng dấu ×. Mỗi bản thử nhận tối đa 18 mã mới.</li>
-      <li>Bấm <strong>Tạo bản thử</strong> và xác nhận. Kiểm tra tiến độ ở <strong>Phiên bản thử nghiệm</strong> và <strong>Nhật ký</strong>. Hệ thống tải giá, tin, huấn luyện và đánh giá hồi cứu trong khi bản hiện tại vẫn phục vụ.</li>
-      <li>Khi thấy <strong>Chờ phê duyệt</strong>, kiểm tra danh sách, ngành, số phiên hồi cứu, QLIKE và danh sách dự kiến vào hoặc rời rổ. Bản mới xét lại toàn bộ vị trí nên có thể có thay đổi cả ở ngành khác. Nếu đạt yêu cầu, chọn <strong>Kích hoạt phiên bản đã kiểm tra</strong>. Nếu ngày dữ liệu hoặc thay đổi quản lý đã lệch, tạo lại bản thử.</li>
-      <li>Bấm <strong>Làm mới</strong>, kiểm tra phiên bản, số ứng viên, số dự phòng và số dự báo từng ngành. Việc thêm mã vào mô hình chưa bảo đảm mã đó được công bố ngay.</li>
-    </ol>
-    <p class="example"><strong>Ví dụ.</strong> Bổ sung một mã vào tập 51 ứng viên tạo ra bản thử có 52 ứng viên. Trước khi kích hoạt, rổ 30 mã vẫn như cũ. Sau khi kích hoạt, nếu mã mới vào ngành đã đủ 5 vị trí dự báo, một mã cũ sẽ rời nhóm dự báo nhưng vẫn trong tập ứng viên. Nếu mã mới chỉ ở dự phòng, mã đó chưa chiếm vị trí dự báo nào.</p>
-    <h3>Điều chỉnh quét tự động</h3>
-    <p>Trong <strong>Đồng bộ và cài đặt</strong>, đặt mục tiêu 7–10 mã đủ điều kiện mỗi ngành rồi bấm <strong>Lưu cài đặt</strong>. Mục tiêu 8 tương ứng 5 vị trí công bố và 3 dự phòng. Hệ thống kiểm tra lịch sử của ứng viên ở ngành còn thiếu, tối đa 80 lượt tải mỗi lần quét. Mã mới cần ít nhất 120 phiên hợp lệ trong tập huấn luyện bên cạnh các điều kiện dữ liệu.</p>
-    <p>Tùy chọn tự tạo bản thử áp dụng khi cần bổ sung mã hoặc cập nhật sàn, tối đa một lần mỗi tháng dữ liệu. Người quản lý vẫn duyệt trước khi kích hoạt.</p>
-  </section>
-  <section class="panel" id="loi">
-    <small>07 / XỬ LÝ SỰ CỐ</small><h2>Kiểm tra cảnh báo nào trước?</h2>
-    <dl>
-      <dt>Dữ liệu cũ</dt><dd>So ngày giá với phiên đã đóng gần nhất. Vào <strong>Quản lý → Đồng bộ và cài đặt → Bù giá và tin</strong>. Kiểm tra <strong>Nhật ký</strong> rồi làm mới bản tin.</dd>
-      <dt>Thiếu tin</dt><dd>Xem nguồn lỗi trong <a href="/api/v1/health">trạng thái hệ thống</a>. Nếu nguồn vẫn lỗi sau khi bù, ghi nhận độ phủ tin chưa đầy đủ. Không suy ra rằng doanh nghiệp không có tin mới.</dd>
-      <dt>Thiếu mã</dt><dd>Xem trạng thái từng ngành. Lỗi nguồn có thể khiến hệ thống giữ vị trí tối đa hai phiên và tạm ngừng dự báo mã đó. Sau ba phiên liên tiếp thiếu giá hợp lệ, hệ thống xét thay thế. Kiểm tra thêm số dự phòng đủ điều kiện.</dd>
-      <dt>Lỡ giờ chốt</dt><dd>Kiểm tra bộ lập lịch và nhật ký buổi sáng. Bù dữ liệu để chuẩn bị phiên tới. Hệ thống không tạo lại bản chốt trước giờ mở cửa sau khi đã lỡ phiên.</dd>
-      <dt>Sau đóng cửa</dt><dd>Dùng <strong>Cập nhật giá cuối phiên</strong> để lấy giá và chấm kết quả, hoặc <strong>Kiểm tra lại và sao lưu</strong> để đối chiếu dữ liệu. Các nút này không chốt dự báo buổi sáng.</dd>
-    </dl>
-  </section>
-  <section class="panel" id="khoi-dong">
-    <small>08 / MÁY CỤC BỘ</small><h2>Khởi động lại sau khi tắt máy</h2>
-    <p>Nếu cả hai tiến trình đã dừng, mở hai cửa sổ PowerShell tại thư mục dự án. Chạy các lệnh chung sau trong cả hai cửa sổ.</p>
-    <pre>conda activate dev_env
-Remove-Item Env:RADAR_LIVE_DIR -ErrorAction SilentlyContinue
-$env:RADAR_SENTIMENT = "phobert"</pre>
-    <p>Cửa sổ thứ nhất phục vụ giao diện và API.</p>
-    <pre>python -m uvicorn src.radar.api:app --host 127.0.0.1 --port 8000</pre>
-    <p>Cửa sổ thứ hai chạy lịch tự động. Chỉ chạy một bộ lập lịch cho mỗi kho.</p>
-    <pre>python -m src.radar.cli scheduler</pre>
-    <p>Giữ hai cửa sổ mở và máy ở trạng thái thức. Kiểm tra <a href="/">Bản tin</a> và mục <strong>Nhật ký</strong> trong trang quản lý. Giao diện mở được chỉ chứng minh tiến trình thứ nhất đang phục vụ.</p>
-  </section>
-  <footer><a href="#dau">↑ Về đầu hướng dẫn</a></footer>
+  <footer><a href="/">← Trở về bản tin</a></footer>
 </main>
 </body>
 </html>

@@ -16,20 +16,24 @@ WINDOW_GRID = GRAPH["windows"]
 FEVD_HORIZON = GRAPH["horizon"]
 HORIZONS = GRAPH.get("horizons", [FEVD_HORIZON])
 SEEDS = GRAPH.get("seeds", [42, 123, 2026])
-FOLDS = GRAPH.get("folds", 3)
-SELECTION_WINDOW = GRAPH.get("selection_window", min(WINDOW_GRID))
-SELECTION_TOP_K = GRAPH.get("selection_top_k", min(GRAPH.get("top_k", [3])))
-WARMUP = max(WINDOW_GRID) - WINDOW_SIZE
+FOLDS = GRAPH["folds"]
+TOP_K_GRID = GRAPH["top_k"]
+SHORTLIST_SIZE = GRAPH["shortlist_size"]
+WARMUP = GRAPH["warmup"]
+CANDIDATE_COUNT = (len(WINDOW_GRID) * len(HORIZONS) * len(TOP_K_GRID)
+                   * sum(g < 1 for g in GRAPH["gamma"]) + int(1 in GRAPH["gamma"]))
 if (any(len(values) != len(set(values)) or not values
-        for values in (WINDOW_GRID, HORIZONS, SEEDS, GRAPH["gamma"]))
+        for values in (WINDOW_GRID, HORIZONS, TOP_K_GRID, SEEDS, GRAPH["gamma"]))
         or any(type(h) is not int or h < 1 for h in HORIZONS)
-        or type(FOLDS) is not int or FOLDS < 2
+        or any(type(k) is not int or not 1 <= k < 30 for k in TOP_K_GRID)
+        or any(type(w) is not int or not 3 <= w <= WINDOW_SIZE for w in WINDOW_GRID)
+        or type(SHORTLIST_SIZE) is not int or not 1 <= SHORTLIST_SIZE <= CANDIDATE_COUNT
+        or type(FOLDS) is not int or FOLDS < 2 or len(SEEDS) < 2
         or any(type(s) is not int or not 0 <= s < 2**32 for s in SEEDS)
-        or SELECTION_WINDOW not in WINDOW_GRID or type(SELECTION_TOP_K) is not int
-        or not 1 <= SELECTION_TOP_K < 30 or type(FEVD_HORIZON) is not int
-        or any(not 0 <= g <= 1 for g in GRAPH["gamma"]) or FEVD_HORIZON < 1):
+        or type(FEVD_HORIZON) is not int or FEVD_HORIZON not in HORIZONS
+        or any(not 0 <= g <= 1 for g in GRAPH["gamma"])):
     raise ValueError("Lưới tham số không hợp lệ.")
-if WINDOW_SIZE < 22 or WINDOW_SIZE not in WINDOW_GRID or min(WINDOW_GRID) < 3 or WARMUP < 9:
+if WINDOW_SIZE < 22 or WINDOW_SIZE not in WINDOW_GRID or type(WARMUP) is not int or WARMUP < 9:
     raise ValueError("Cần đủ lịch sử cho đặc trưng, VAR và chuỗi GRU 10 phiên.")
 if not 0 < EVAL["train_pct"] < EVAL["train_pct"] + EVAL["validation_pct"] < 100:
     raise ValueError("Tỷ lệ chia tập không hợp lệ.")

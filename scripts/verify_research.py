@@ -46,14 +46,16 @@ def check_sources():
                 require(not cell["outputs"], f"Remove private outputs from {file.name}")
                 compile("".join(cell["source"]), file.name, "exec")
     manifest = json.loads((ROOT / "data/preperiod/release/manifest.json").read_text(encoding="utf-8"))
-    require(len(manifest["sha256"]) == 19, "Incomplete release manifest")
+    require(len(manifest["sha256"]) == 21 and
+            "data/preperiod/processed/graph_walk_forward.csv" in manifest["sha256"],
+            "Incomplete release manifest")
     for name, expected in manifest["sha256"].items():
         data = (ROOT / name).read_bytes()
         # Match the replay loader when Git checks out text with Windows line endings.
         if Path(name).suffix in {".csv", ".toml"}:
             data = data.replace(b"\r\n", b"\n")
         require(hashlib.sha256(data).hexdigest() == expected,
-                f"Preperiod-2025.1 mismatch: {name}")
+                f"Preperiod-2025.2 mismatch: {name}")
     labels = table(REPORTS / "phobert_final/balance_before_after.csv", "aspect", "label")
     quality = json.loads((REPORTS / "phobert_final/quality.json").read_text(encoding="utf-8"))
     aspects = {"EARNINGS", "FINANCIAL_HEALTH", "CORPORATE_ACTIONS", "GOVERNANCE",

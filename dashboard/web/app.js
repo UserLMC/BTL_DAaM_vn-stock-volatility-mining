@@ -32,6 +32,13 @@ function setupTheme() {
   window.addEventListener("storage", e => {
     if (e.key === "radar.theme") applyTheme(e.newValue === "light" ? "light" : "dark");
   });
+  if (root.classList.contains("analysis-view")) {
+    window.addEventListener("reader-theme", e => applyTheme(e.detail));
+    window.addEventListener("reader-visible", () => {
+      window.dispatchEvent(new Event("resize"));
+      checkLiveSession();
+    });
+  }
   updateLabel();
 }
 
@@ -279,7 +286,7 @@ function setSession(data) {
   const replay = Boolean(data.research_mode);
   const rolling = Boolean(data.universe || data.universe_mode === "rolling");
   el("sync-menu").hidden = replay || rolling;
-  if (rolling && !el("live-home")) {
+  if (rolling && !root.classList.contains("analysis-view") && !el("live-home")) {
     const back = document.createElement("a");
     back.id = "live-home";
     back.href = "/";
@@ -1300,7 +1307,7 @@ async function loadMlopsTab() {
     <div class="plugin-card">
       <h4>Đồ thị lan truyền Diebold–Yilmaz</h4>
       <p class="hint">Mô hình đang dùng <strong>${escapeText(graphParams(m.forecast_graph))}</strong></p>
-      ${selectedGraph?.n_runs ? `<p class="micro-hint">Walk-forward chọn ${escapeText(graphParams(selectedGraph))} · QLIKE trung bình ${fmt(selectedGraph.val_qlike, 6)} qua ${Number(selectedGraph.n_runs)} lượt.</p>` : ""}
+      ${selectedGraph?.n_runs ? `<p class="micro-hint">Nghiên cứu hai vòng chọn ${escapeText(graphParams(selectedGraph))} · QLIKE xác nhận ${fmt(selectedGraph.val_qlike, 6)} qua ${Number(selectedGraph.n_runs)} lượt.</p>` : ""}
       <p class="hint">Đang dùng: <strong>${escapeText(p.spillover_graph.active_provider)}</strong> &bull; Trạng thái: <span class="pill pill-ok">${escapeText(p.spillover_graph.status)}</span></p>
       ${
         adf

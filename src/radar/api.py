@@ -134,6 +134,12 @@ def admin_state(service=Depends(_manager)):
     return JSONResponse(management.overview(service),headers={"Cache-Control":"no-store"})
 
 
+@app.get("/api/v1/admin/guide")
+def admin_guide(service=Depends(_manager)):
+    content = (DASHBOARD_DIR.parent / "admin-guide.html").read_text(encoding="utf8")
+    return JSONResponse({"html": content}, headers={"Cache-Control": "no-store"})
+
+
 class CandidateRequest(BaseModel):
     ticker: str = Field(pattern="^[A-Z0-9]{2,10}$")
     sector: str = Field(min_length=1, max_length=80)
@@ -435,5 +441,5 @@ def serve_admin(service=Depends(get_service)):
 
 
 @app.get("/details", include_in_schema=False)
-def serve_details():
-    return FileResponse(DASHBOARD_DIR / "index.html")
+def serve_details(service=Depends(get_service)):
+    return serve_dashboard_root(service)

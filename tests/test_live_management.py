@@ -155,12 +155,18 @@ class LiveManagementTest(unittest.TestCase):
                                 ensure_ready=lambda:{"status":"ready"})
         with patch.dict(app.dependency_overrides,{get_service:lambda:service}),TestClient(app) as c:
             self.assertEqual(c.get("/admin").status_code,200)
+            self.assertEqual(c.get("/api/v1/admin/guide").status_code,401)
+            self.assertNotIn("Tạo bản thử",c.get("/static/guide.html").text)
+            self.assertEqual(c.get("/static/admin-guide.html").status_code,404)
+            self.assertIn('role="tablist"',c.get("/").text)
+            self.assertEqual(c.get("/").text,c.get("/details").text)
             self.assertEqual(c.get("/api/v1/admin/state").status_code,401)
             self.assertEqual(c.post("/api/v1/jobs/catchup",json={}).status_code,401)
             path="/api/v1/admin/settings"
             settings={"target":9,"auto_build":False}
             self.assertEqual(c.post(path,json=settings).status_code,401)
             c.headers.update({"X-Radar-Token":admin_key(service)})
+            self.assertIn("Tạo bản thử",c.get("/api/v1/admin/guide").json()["html"])
             self.assertEqual(c.post(path,json=dict(settings,target=20)).status_code,422)
             self.assertEqual(c.post(path,json=settings).status_code,200)
             self.assertEqual(json.loads((self.s.live_dir/"control.json").read_text()),settings)

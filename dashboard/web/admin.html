@@ -2,8 +2,8 @@
 <html lang="vi"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Quản lý bản live · VieVolatility</title>
-<link rel="icon" href="/static/vievolatility.svg"><link rel="stylesheet" href="/static/live.css">
-<script defer src="/static/admin.js?v=3"></script></head>
+<link rel="icon" href="/static/vievolatility.svg"><link rel="stylesheet" href="/static/live.css?v=4">
+<script defer src="/static/admin.js?v=4"></script></head>
 <body class="admin">
 <header><nav><a class="brand" href="/"><img src="/static/vievolatility.svg" alt="">Vie<span>Volatility</span></a>
 <a href="/">Bản tin</a><a href="/details">Phân tích sâu</a><a href="/admin" aria-current="page" class="right">Quản lý</a></nav></header>
@@ -17,9 +17,9 @@
 </form>
 <div id="workspace" hidden>
 <div class="intro"><div><small>VẬN HÀNH / LIVE</small><h1>Quản lý hệ thống</h1><p id="version"></p></div>
-<div class="tools"><a href="/static/guide.html#quan-ly" target="_blank" rel="noopener">Hướng dẫn quản lý ↗</a><button id="refresh">↻ Làm mới</button><button id="logout">Đăng xuất</button></div></div>
+<div class="tools"><button id="refresh">↻ Làm mới</button><button id="logout">Đăng xuất</button></div></div>
 <section id="stats" class="stats"></section>
-<div class="tabs"><button data-tab="pool" aria-selected="true">Rổ đang dùng</button><button data-tab="market">Khám phá mã</button><button data-tab="operations">Đồng bộ và cài đặt</button><button data-tab="log">Nhật ký</button></div>
+<div class="tabs"><button data-tab="pool" aria-selected="true">Rổ đang dùng</button><button data-tab="market">Khám phá mã</button><button data-tab="operations">Đồng bộ và cài đặt</button><button data-tab="log">Nhật ký</button><button data-tab="manual">Hướng dẫn quản lý</button></div>
 <section id="pool" class="panel stack">
 <div class="title"><h2>Quản lý mã</h2><input id="find" type="search" placeholder="Tìm mã…" aria-label="Tìm mã"><select id="sector" aria-label="Ngành"></select>
 <select id="filter" aria-label="Vai trò"><option value="">Tất cả vai trò</option><option value="CORE">Core</option><option value="SATELLITE">Satellite</option><option value="RESERVE">Dự phòng</option><option value="EXCLUDED">Đã loại / tạm dừng</option></select></div>
@@ -51,6 +51,7 @@
 <p>Quét lúc 18:35 giờ Việt Nam khi bộ lập lịch hoạt động. Mỗi ngành vẫn công bố tối đa 5 dự báo. Kích hoạt bản thử cần người quản lý duyệt.</p></section></section>
 <section id="log" class="stack" hidden><section class="panel stack"><h2>Lịch sử thay đổi mã</h2><div class="overflow"><table><thead><tr><th>Thời điểm</th><th>Hiệu lực</th><th>Mã</th><th>Thay đổi</th><th>Mã thay</th><th>Lý do</th></tr></thead><tbody id="edits"></tbody></table></div></section>
 <section class="panel stack"><h2>Tác vụ gần nhất</h2><div class="overflow"><table><thead><tr><th>Thời điểm</th><th>Tác vụ</th><th>Kết quả</th><th>Ghi chú</th></tr></thead><tbody id="jobs"></tbody></table></div></section></section>
+<section id="manual" class="stack" hidden></section>
 </div>
 <dialog id="editor"><form id="change"><h2 id="edit-title"></h2><p id="edit-description"></p>
 <label>Thao tác<select id="action"></select></label><label id="replace-label">Mã thay thế cùng ngành<select id="replacement"></select></label>

@@ -1,6 +1,6 @@
 # Hướng dẫn bản phát lại và Radar
 
-Tài liệu này mô tả giao diện và dữ liệu phục vụ hiện có. Bản Preperiod-2025.1 độc lập với [báo cáo cuối](../reports/final/README.md). Không dùng chỉ số trên bản demo để thay cho kết quả G.
+Tài liệu này mô tả giao diện và dữ liệu phục vụ hiện có. Bản Preperiod-2025.2 độc lập với [báo cáo cuối](../reports/final/README.md). Không dùng chỉ số trên bản demo để thay cho kết quả G.
 
 ### Phát lại kết quả nghiên cứu
 
@@ -10,7 +10,7 @@ Dùng Python 3.11 trong môi trường dự án. Xem [cách cài đặt, kiểm 
 python -m src.radar.research
 ```
 
-Mở [VieVolatility](http://127.0.0.1:8000). Nhãn **Preperiod** cho biết Dashboard đang phát lại phiên 31/12/2025 từ dữ liệu đóng cửa đến 30/12. Chọn FPT để đối chiếu dự báo và thực tế. Tab Danh mục tách kết quả công bố khỏi mô phỏng tùy chỉnh. Tab Giám sát hiển thị QLIKE Test 0,562169 trên 6.360 dự báo. Chế độ này dùng kho tạm và điểm PhoBERT có sẵn, không đồng bộ hay huấn luyện. Các hướng dẫn dùng kho live bên dưới dành cho vận hành với dữ liệu mới.
+Mở [VieVolatility](http://127.0.0.1:8000). Nhãn **Preperiod** cho biết Dashboard đang phát lại phiên 31/12/2025 từ dữ liệu đóng cửa đến 30/12. Chọn FPT để đối chiếu dự báo và thực tế. Tab Danh mục tách kết quả công bố khỏi mô phỏng tùy chỉnh. Tab Giám sát hiển thị QLIKE Test 0,561178 trên 6.360 dự báo. Chế độ này dùng kho tạm và điểm PhoBERT có sẵn, không đồng bộ hay huấn luyện. Các hướng dẫn dùng kho live bên dưới dành cho vận hành với dữ liệu mới.
 
 ### Xem kết quả ngay trên GitHub
 

@@ -2,8 +2,8 @@
 const $ = id => document.getElementById(id);
 const pct = v => Number.isFinite(v) ? v.toFixed(2).replace(".",",")+"%" : "—";
 const date = d => d?.split("-").reverse().join("/") || "—";
-const level = {LOW:"Thấp",NORMAL:"Bình thường",ELEVATED:"Tăng",HIGH:"Cao"};
-const statusText = {PROVISIONAL:"Bản tạm", SEALED_PREMARKET:"Đã chốt trước phiên", STALE:"Dữ liệu cũ", MISSED_PREMARKET:"Lỡ giờ chốt"};
+const level = {LOW:"Thấp",NORMAL:"Bình thường",ELEVATED:"Khá cao",HIGH:"Cao"};
+const statusText = {PROVISIONAL:"Ước tính sơ bộ", SEALED_PREMARKET:"Đã chốt trước phiên", STALE:"Giá chưa cập nhật", MISSED_PREMARKET:"Chưa chốt trước phiên"};
 const node = (tag,text,cls) => {
   const e=document.createElement(tag);
   if (text != null) e.textContent=text;
@@ -43,7 +43,7 @@ function plot(series,mini=false) {
     });
     path.setAttribute("d",d);
     path.setAttribute("fill","none");
-    path.setAttribute("stroke",index?"#3862c1":"#008277");
+    path.setAttribute("stroke",index?"var(--estimate)":"var(--actual)");
     path.setAttribute("stroke-width",mini?"1.55":"2");
     if(index) path.setAttribute("stroke-dasharray","5 3");
     svg.append(path);
@@ -63,6 +63,7 @@ function render() {
     tr.onclick=()=>detail(r);
     tr.insertCell().append(btn,node("span",r.sector,"sub"));
     tr.insertCell().append(node("strong",pct(r.pred_daily_vol_pct)));
+    const average=tr.insertCell();average.className="wide";average.textContent=pct(r.ma20_vol_pct);
     const cell=tr.insertCell();cell.className="wide";cell.append(plot([r.trend],true));
     tr.insertCell().append(node("span",level[r.risk_regime],"badge "+r.risk_regime));
     tr.insertCell().textContent="›";
@@ -79,7 +80,7 @@ async function detail(r) {
     if(selected!==r.ticker) return;
     box.replaceChildren(node("h2",pct(d.next_pred_daily_vol_pct)+" · "+date(d.next_trading_date)),
       node("p","Khoảng ước tính 80% từ "+pct(d.next_pred_low_pct)+" đến "+pct(d.next_pred_high_pct)),
-      node("p",d.exchange+" · "+r.role+" · Trung bình 20 phiên "+pct(r.ma20_vol_pct)),
+      node("p",d.exchange+" · Phiên gần nhất "+pct(r.last_realized_vol_pct)+" · Trung bình 20 phiên "+pct(r.ma20_vol_pct)),
       node("h3","Biến động 60 phiên gần nhất"),
       node("p","Nét liền xanh lục là thực tế. Nét đứt xanh lam là dự báo tính lại."),
       plot([d.realized_daily_vol_pct,d.st_gat_pred_daily_vol_pct]),
@@ -94,15 +95,15 @@ async function detail(r) {
   } catch(e) {box.textContent=e.message}
 }
 function display() {
-  const list=data.forecasts, u=data.universe;
-  const sectors=[...new Set(Object.values(u.members).map(m=>m.sector))].sort();
+  const list=data.forecasts;
+  const sectors=[...new Set(list.map(m=>m.sector))].sort();
   $("date").textContent=date(data.target_date);
-  $("when").textContent=(statusText[data.forecast_status]||data.forecast_status)+" · Giá đóng cửa ngày "+date(data.last_closed_date);
+  $("when").textContent=(statusText[data.forecast_status]||"Dự báo trước phiên")+" · Giá đóng cửa ngày "+date(data.last_closed_date);
   const warnings=[];
   if(data.freshness.is_stale) warnings.push("Dữ liệu giá chưa đến phiên gần nhất.");
   const errors=Object.keys(data.news_sync.errors_by_source||{});
-  if(errors.length) warnings.push("Nguồn "+errors.join(", ")+" gặp lỗi. Dự báo có thể thiếu tin mới.");
-  else if(data.news_sync.status!=="ok"&&["unknown","unverified","partial"].includes(data.news_sync.status)) warnings.push("Nguồn tin chưa được xác minh đầy đủ.");
+  const partial=errors.length>0||["unknown","unverified","partial"].includes(data.news_sync.status);
+  if(partial)warnings.push("Một số tin mới có thể chưa được cập nhật.");
   if(list.length<30) warnings.push("Chỉ có "+list.length+"/30 mã đủ dữ liệu dự báo.");
   showNotice(warnings.join(" "),!list.length);
   const avg=a=>a.length?a.reduce((n,r)=>n+r.pred_daily_vol_pct,0)/a.length:null;
@@ -110,12 +111,11 @@ function display() {
   $("summary").replaceChildren();
   for (const [title,value,hint] of [
     ["Biến động trung bình",pct(avg(list)),"Ước tính trong một phiên"],
-    ["Mã biến động cao",k.high_risk_tickers+" / "+list.length,k.elevated_risk_tickers+" mã ở mức tăng"],
-    ["Có tin mới",k.fresh_news_tickers+" mã",errors.length?"Thiếu nguồn "+errors.join(", "):"Đã ghi nhận trước phiên"],
-    ["Phạm vi theo dõi",list.length+" mã",sectors.length+" ngành · "+list.filter(x=>x.role==="CORE").length+" Core"]]) {
+    ["Cao hơn trung bình",list.filter(x=>x.pred_daily_vol_pct>x.ma20_vol_pct).length+" / "+list.length+" mã","So với 20 phiên của từng mã"],
+    ["Biến động cao",k.high_risk_tickers+" mã",k.elevated_risk_tickers+" mã ở mức khá cao"],
+    ["Có tin mới",k.fresh_news_tickers+" mã",partial?"Tin có thể chưa đầy đủ":"Đã ghi nhận trước phiên"]]) {
     const card=node("article");card.append(node("p",title),node("strong",value),node("p",hint));$("summary").append(card);
   }
-  $("universe").textContent="Mỗi ngành có tối đa 3 Core và 2 Satellite. Mô hình theo dõi "+Object.keys(u.members).length+" ứng viên. Mã chưa xác minh được giá sẽ tạm ẩn dự báo.";
   const previous=$("industry").value;
   $("industry").replaceChildren(new Option("Tất cả ngành",""));
   const groups=sectors.map(s=>[s,avg(list.filter(x=>x.sector===s))]).sort((a,b)=>b[1]-a[1]);
@@ -151,7 +151,7 @@ async function refresh(manual=false){
   $("reload").disabled=true;
   try{
     const next=await get("latest");
-    if(!next.universe)throw Error("Cần mở lại bản live động.");
+    if(!next.universe)throw Error("Chưa có bản tin cho phiên này.");
     const before=data;
     data=next;display();
     if(manual&&data.forecasts.length){
@@ -168,5 +168,39 @@ $("stock").onclose=()=>{selected=null};
 $("search").oninput=$("industry").onchange=render;
 $("sort").onclick=()=>{desc=!desc;$("sort").textContent="Dự báo "+(desc?"↓":"↑");render()};
 $("reload").onclick=()=>refresh(true);
-refresh();
-setInterval(()=>{if(!document.hidden&&!selected)refresh()},60000);
+// Keep both views mounted. The detailed charts load only on the first visit.
+const panels=["brief","analysis"];
+const frame=$("analysis-view");
+let activeTab;
+function chooseTab(id,writeHistory=false){
+  if(activeTab===id)return;
+  activeTab=id;
+  for(const name of panels){
+    const tab=$(name+"-tab");
+    tab.setAttribute("aria-selected",String(name===id));
+    tab.tabIndex=name===id?0:-1;
+    $(name).hidden=name!==id;
+  }
+  const deep=id==="analysis";
+  if(writeHistory)history.pushState(null,"",deep?"/details":"/");
+  document.title="VieVolatility · "+(deep?"Phân tích sâu":"Bản tin biến động");
+  if(deep){
+    if(frame.getAttribute("src")==="about:blank")frame.src="/static/index.html?panel=analysis";
+    else requestAnimationFrame(()=>frame.contentWindow.dispatchEvent(new Event("reader-visible")));
+  }else refresh();
+}
+for(const name of panels){
+  const tab=$(name+"-tab");
+  tab.onclick=()=>chooseTab(name,true);
+  tab.onkeydown=e=>{
+    if(!["ArrowRight","ArrowLeft","Home","End"].includes(e.key))return;
+    e.preventDefault();
+    const next=e.key==="Home"?"brief":e.key==="End"?"analysis":panels.find(p=>p!==name);
+    chooseTab(next,true);
+    $(next+"-tab").focus();
+  };
+}
+const restoreTab=()=>chooseTab(location.pathname==="/details"?"analysis":"brief");
+window.addEventListener("popstate",restoreTab);
+restoreTab();
+setInterval(()=>{if(activeTab==="brief"&&!document.hidden&&!selected)refresh()},60000);

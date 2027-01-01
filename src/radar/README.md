@@ -73,7 +73,7 @@ Khi huấn luyện với PhoBERT, Radar đưa tin của phiên đã đóng vào 
 
 ## Cấu hình đồ thị
 
-Kết quả [walk-forward](../../reports/evaluation_protocol.md#chọn-gamma-và-chân-trời-fevd) nằm trong `processed/run_summary.json` của từng rổ. Khi suy luận, Radar dựng lại đồ thị theo thông số của checkpoint đang phục vụ. Tỷ lệ trộn riêng của màn hình lan truyền là 0,25.
+Kết quả [chọn đồ thị hai vòng](../../reports/evaluation_protocol.md#chọn-đồ-thị-hai-vòng) nằm trong `processed/run_summary.json` của từng rổ. Khi suy luận, Radar dựng lại đồ thị theo thông số của checkpoint đang phục vụ. Tỷ lệ trộn riêng của màn hình lan truyền là 0,25.
 
 ## Lịch giao dịch
 

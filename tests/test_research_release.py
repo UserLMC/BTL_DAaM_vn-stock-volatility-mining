@@ -9,7 +9,7 @@ import pandas as pd
 import torch
 
 from src.radar.api import app, get_service
-from src.radar.research import REPORTS, ResearchRadar, read_release
+from src.radar.research import GRAPH_KEYS, REPORTS, ROOT, ResearchRadar, read_release
 from src.radar.mlflow_registry import RadarModelRegistry
 
 
@@ -53,18 +53,27 @@ class ReleaseTest(unittest.TestCase):
                 self.assertEqual(get("spillover/network")["target_date"], radar["target_date"])
                 bt = get("portfolio/backtest")
                 published = next(r for r in bt["published"] if "PhoBERT" in r["strategy"])
-                self.assertAlmostEqual(published["test_vol_qlike"], 0.5621693672)
-                self.assertEqual(published["cumulative_return_pct"], 19.01)
+                reference = pd.read_csv(REPORTS / "multimodal_metrics.csv")
+                test = reference[(reference.split == "test") & reference.model.str.contains("PhoBERT")].iloc[0]
+                self.assertAlmostEqual(published["test_vol_qlike"], test.qlike)
+                nav = pd.read_csv(REPORTS.parent.parent / "data/processed/portfolio_daily_nav.csv")
+                self.assertAlmostEqual(published["cumulative_return_pct"],
+                                       100 * (nav[published["strategy"]].iloc[-1] - 1), delta=.0051)
                 self.assertEqual(bt["missing_baselines"], [])
                 self.assertEqual(bt["n_sessions"], 212)
                 self.assertEqual(len(get("portfolio/paper-trading")["nav_history"]), 212)
                 m = get("monitoring/overview")
                 self.assertEqual(m["champion"]["window"]["n_predictions"], 6360)
-                self.assertEqual(m["forecast_graph"], dict(gamma=0.25, window_size=30, top_k=3, fevd_horizon=1))
+                grid = pd.read_csv(ROOT / "processed/graph_grid_search.csv")
+                self.assertEqual(m["forecast_graph"], {k: grid.iloc[0][k] for k in GRAPH_KEYS})
+                top = m["research_evidence"]["top_graph_configs"]
+                self.assertEqual([r["rank"] for r in top], [1, 2, 3])
+                self.assertTrue(all(r["n_runs"] == 6 for r in top))
+                self.assertEqual({k: top[0][k] for k in GRAPH_KEYS}, m["forecast_graph"])
                 self.assertTrue(m["plugins"]["forecaster"]["multimodal_ready"])
                 self.assertEqual(m["rolling_series"]["dates"][-1], radar["target_date"])
                 self.assertEqual(bt["metrics"][0]["test_vol_qlike"], radar["champion_model"]["test_qlike"])
-                self.assertAlmostEqual(m["champion"]["metrics"]["test_qlike"], 0.562169, places=6)
+                self.assertAlmostEqual(m["champion"]["metrics"]["test_qlike"], test.qlike, places=6)
                 self.assertEqual(client.post("/api/v1/jobs/catchup", json={},
                                              headers={"X-Radar-Token": service.config.admin_token}).status_code, 409)
                 sync.assert_not_called()

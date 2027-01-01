@@ -1,6 +1,6 @@
-# VieVolatility · Preperiod-2025.1
+# VieVolatility · Preperiod-2025.2
 
-Bản phát lại phiên 31/12/2025 dùng ST-GAT đa phương thức đã huấn luyện, điểm tin PhoBERT-ABSA v2 và đồ thị Preperiod (γ = 0,25, H = 1, W = 30, Top-k = 3). Dữ liệu được lưu sẵn. Ba tab ngoài Tổng quan cần mạng để tải Plotly từ CDN.
+Bản phát lại phiên 31/12/2025 dùng ST-GAT đa phương thức đã huấn luyện, điểm tin PhoBERT-ABSA v2 và đồ thị Preperiod (W=60, k=5, H=1, γ=0,0). Dữ liệu được lưu sẵn. Gói demo có sẵn Plotly để vẽ biểu đồ ngoại tuyến.
 
 ## Mở bản demo
 
@@ -21,16 +21,16 @@ Nếu cổng đã dùng, thêm `--port 8001` và mở http://127.0.0.1:8001. D�
 
 ## Đối chiếu bốn tab
 
-- **Tổng quan** hiển thị 30 mã với dữ liệu đã đóng đến 30/12/2025. Chọn FPT để xem dự báo ngày 31/12 khoảng 1,163% và mức thực tế được hiển thị riêng.
+- **Tổng quan** hiển thị 30 mã với dữ liệu đã đóng đến 30/12/2025. Chọn FPT để xem dự báo ngày 31/12 khoảng 1,155% và mức thực tế được hiển thị riêng.
 - **Lan truyền** dùng ma trận đã lưu cho cùng phiên dự báo.
 - **Danh mục** hiển thị bảng từ `reports/portfolio_backtest_metrics.csv`. Mô phỏng bên dưới dùng quy tắc T+2.5, phí và ràng buộc tùy chỉnh nên hiệu quả có thể khác bảng gốc.
-- **Giám sát** hiển thị 212 phiên Test từ 03/03 đến 31/12/2025, QLIKE 0,562169, RMSE 0,010215 và MAE 0,007282. Đường 20 phiên chỉ tính trên cửa sổ gần nhất.
+- **Giám sát** hiển thị 212 phiên Test từ 03/03 đến 31/12/2025, QLIKE 0,561178, RMSE 0,010207 và MAE 0,007253. Đường 20 phiên chỉ tính trên cửa sổ gần nhất.
 
 ## Kiểm tra và xuất gói
 
 ```sh
 python -m unittest discover -s tests -p test_research_release.py
-python -m src.radar.research --export VieVolatility-Preperiod-2025.1.zip
+python -m src.radar.research --export VieVolatility-Preperiod-2025.2.zip
 ```
 
 Chọn tên ZIP chưa tồn tại. Bản xuất gồm mã nguồn, giao diện, kiểm thử, checkpoint, đầu vào và báo cáo cần thiết. Thư viện Python được cài riêng. Kho live và tệp cấu hình cá nhân không đi kèm.

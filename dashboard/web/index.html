@@ -10,8 +10,12 @@
     try {
       if (localStorage.getItem("radar.theme") === "light") document.documentElement.dataset.theme = "light";
     } catch {}
+    if (window !== parent && new URLSearchParams(location.search).get("panel") === "analysis") {
+      document.documentElement.classList.add("analysis-view");
+      document.documentElement.dataset.theme = parent.document.documentElement.dataset.theme;
+    }
   </script>
-  <link rel="stylesheet" href="/static/styles.css?v=12" />
+  <link rel="stylesheet" href="/static/styles.css?v=13" />
 </head>
 <body>
   <header class="topbar">
@@ -558,6 +562,6 @@
   </main>
 
   <div id="sync-notices" role="status" aria-live="polite" aria-atomic="false"></div>
-  <script src="/static/app.js?v=16"></script>
+  <script src="/static/app.js?v=18"></script>
 </body>
 </html>

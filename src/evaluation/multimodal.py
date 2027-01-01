@@ -44,7 +44,7 @@ def main():
         result = train_st_gat_bundle(panel, periods)
         for split, key in (("validation", "val_metrics"), ("test", "test_metrics")):
             row = dict(cohort=COHORT, model=name, split=split, gamma=panel["gamma"],
-                       fevd_horizon=panel["fevd_horizon"],
+                       fevd_horizon=panel["fevd_horizon"], window_size=panel["window_size"], top_k=panel["top_k"],
                        epoch=result["hyperparams"]["best_epoch"],
                        n=result["predictions"][periods[split]].size, **result[key])
             print(row, flush=True)

@@ -43,6 +43,19 @@ function chooseTab(tab){
     b.setAttribute("aria-selected",String(b.dataset.tab===tab));
     $(b.dataset.tab).hidden=b.dataset.tab!==tab;
   }
+  const manual=$("manual");
+  if(tab==="manual"&&!manual.dataset.loaded)run(async()=>{
+    manual.textContent="Đang tải hướng dẫn…";
+    try{
+      const guide=await admin("guide");
+      // Only the fixed, packaged HTML document is served by this protected endpoint.
+      manual.innerHTML=guide.html;
+      manual.dataset.loaded="true";
+    }catch(error){
+      manual.textContent="Chọn lại Hướng dẫn quản lý để thử lại.";
+      throw error;
+    }
+  });
 }
 for(const b of document.querySelectorAll("[data-tab]"))b.onclick=()=>chooseTab(b.dataset.tab);
 function renderMembers(){

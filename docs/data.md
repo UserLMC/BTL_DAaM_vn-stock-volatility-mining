@@ -4,7 +4,7 @@
 
 Giá và tin dùng hai rổ cố định. Đầu vào tin cho ST-GAT Final bắt đầu ngày 25/04/2024. Kỳ kiểm tra năm 2025 có 212 phiên, kỳ hồi cứu năm 2026 có 233 phiên. [Giao thức thử nghiệm](reproduction.md) tách lịch huấn luyện này với lịch của bản phát lại dưới đây. Xem [thống kê tin và ngày thiếu giá](../kaggle/event_gated/README.md) và [đối chiếu VNDIRECT](../reports/risk/README.md).
 
-## Dữ liệu nền và bản phát lại Preperiod-2025.1
+## Dữ liệu nền và bản phát lại Preperiod-2025.2
 
 ### Hai rổ và cách chia thời gian
 

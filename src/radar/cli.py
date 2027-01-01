@@ -64,6 +64,8 @@ def main(argv: list[str] | None = None) -> int:
     p_retrain = sub.add_parser("retrain", help="Huấn luyện ngoại tuyến (offline) cặp Event-Gated P6 + M0 đa seed & baseline tăng dần.")
     p_retrain.add_argument("--seeds", type=str, default=",".join(map(str, ENSEMBLE_SEEDS)), help="Danh sách seed cách nhau bởi dấu phẩy.")
     p_retrain.add_argument("--force-promote", action="store_true", help="Bỏ qua điều kiện incumbent để thăng hạng checkpoint mới.")
+    p_retrain.add_argument("--research-graph", action="store_true",
+                           help="Lấy cấu hình đồ thị mới từ run_summary.json khi huấn luyện lại.")
     p_retrain.add_argument("--device", type=str, default="auto", choices=["auto", "cpu", "cuda"], help="Thiết bị huấn luyện.")
 
     sub.add_parser("fit-baselines", help="Fit và lưu artifact suy luận tăng dần cho HAR-RV, GARCH(1,1) và XGBoost.")
@@ -100,9 +102,7 @@ def main(argv: list[str] | None = None) -> int:
         svc = RadarService()
         svc.store.bootstrap_from_research(force=False)
         existing_meta = svc.registry.get_champion_metadata()
-        hp = existing_meta.get("hyperparams") if existing_meta else None
-        if svc.store.rolling and hp is None:
-            hp = dict(window_size=30, fevd_horizon=1, top_k=3, gamma=0.25)
+        hp = existing_meta.get("hyperparams") if existing_meta and not args.research_graph else None
         panel = build_live_panel_and_next_step(svc.store, checkpoint=hp)
         res = svc.registry.retrain_production_pair(
             panel,

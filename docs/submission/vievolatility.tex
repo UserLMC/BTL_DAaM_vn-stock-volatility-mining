@@ -116,7 +116,7 @@ Mạng chú ý đồ thị theo không gian và thời gian (ST-GAT) nhận hai 
 \label{sec:graph}
 \textit{Quan hệ cùng ngành.} Mỗi cổ phiếu là một nút. Chúng tôi nối hai nút có cùng mã ngành ICB cấp 2, kể cả chính nút đang xét, rồi chuẩn hóa từng hàng để được $A^{\mathrm{ICB}}$. Phân ngành ICB chi tiết hơn sáu nhóm dùng để lấy mẫu ở Mục~\ref{sec:data}.
 
-\textit{Quan hệ biến đổi theo thời gian.} Với mỗi phiên $t$, chúng tôi tính chuỗi biến động trung bình của từng nhóm lấy mẫu trong 30 phiên trước đó. Trên sáu chuỗi này, chúng tôi ước lượng mô hình tự hồi quy vectơ bậc một (VAR) có hệ số chặn
+\textit{Quan hệ biến đổi theo thời gian.} Với mỗi phiên $t$, chúng tôi tính chuỗi biến động trung bình của từng nhóm lấy mẫu trong $W$ phiên trước đó. Trên sáu chuỗi này, chúng tôi ước lượng mô hình tự hồi quy vectơ bậc một (VAR) có hệ số chặn
 \begin{equation}
  u_s=c+B u_{s-1}+\varepsilon_s,\qquad
  \mathrm{Cov}(\varepsilon_s)=\Sigma .
@@ -136,12 +136,12 @@ Gọi $s(i)$ là nhóm của mã $i$ và $\rho_{ij,t}$ là tương quan giữa h
 \begin{equation}
  b_{ij,t}=\widetilde{\theta}_{s(i),s(j)}(H)\max(0,\rho_{ij,t}).
 \end{equation}
-Mỗi hàng giữ tối đa ba cạnh dương lớn nhất ngoài đường chéo. Chúng tôi thêm cạnh tự nối trọng số 1, chuẩn hóa hàng để được $A^{\mathrm{dyn}}_t$ rồi phối hợp hai đồ thị theo
+Mỗi hàng giữ tối đa $k$ cạnh dương lớn nhất ngoài đường chéo. Chúng tôi thêm cạnh tự nối trọng số 1, chuẩn hóa hàng để được $A^{\mathrm{dyn}}_t$ rồi phối hợp hai đồ thị theo
 \begin{equation}
- A_t(\gamma,H)=\gamma A^{\mathrm{ICB}}+(1-\gamma)A^{\mathrm{dyn}}_t(H).
+ A_t(W,k,H,\gamma)=\gamma A^{\mathrm{ICB}}+(1-\gamma)A^{\mathrm{dyn}}_t(W,k,H).
  \label{eq:mix}
 \end{equation}
-Khi $\gamma=1$, mọi giá trị $H$ cho cùng một ma trận kề.
+Khi $\gamma=1$, mọi tổ hợp $(W,k,H)$ cho cùng một ma trận kề.
 
 \subsection{Từ cảm xúc theo khía cạnh đến xác suất đề cập}
 \label{sec:absa}
@@ -230,28 +230,28 @@ Chúng tôi giữ tất cả cổ phiếu cùng ngày trong một tập. Hai th�
 \subsection{Mô hình đối chứng}
 Bốn mô hình dùng dữ liệu thị trường làm mốc cho thí nghiệm đồ thị. HAR-RV~\cite{corsi} hồi quy riêng cho mỗi mã với ba biến lịch sử của độ biến động. GARCH(1,1)~\cite{garch} ước lượng phương sai có điều kiện từ lợi suất log giữa hai lần đóng cửa liên tiếp, do đó bao hàm biến động qua đêm. XGBoost~\cite{xgb} học trên năm đặc trưng thị trường với 150 cây độ sâu tối đa 3. GRU dùng chuỗi mười phiên với trạng thái ẩn 16 chiều. Hai mô hình sau học chung trên 30 mã trong mỗi rổ.
 
-\subsection{Chọn đồ thị bằng xác thực cuốn chiếu}
-Chúng tôi dùng xác thực cuốn chiếu (\textit{walk-forward}) để chọn $(H,\gamma)$ cho ST-GAT với bộ tin ban đầu. Lưới gồm $H\in\{1,3,5,10\}$ và $\gamma$ từ 0 đến 1, bước $0{,}25$. Theo~\eqref{eq:mix}, chỉ cần chấm ICB thuần một lần. Mỗi rổ có 17 cấu hình, ba lượt cuốn chiếu và ba hạt giống 42, 123, 2026, tương ứng 153 lần huấn luyện.
+\subsection{Chọn đồ thị qua hai vòng xác thực}
+Chúng tôi xét $W\in\{30,60\}$, $k\in\{3,5\}$, $H\in\{1,5\}$ và $\gamma\in\{0;\,0{,}5;\,1\}$ cho ST-GAT với bộ tin ban đầu. Theo~\eqref{eq:mix}, ICB thuần chỉ cần chấm một lần. Với $H=1$, FEVD chỉ dùng $\Phi_0=I$ nên phản ánh đồng biến tức thời của phần dư VAR. Với $H=5$, các phản ứng trễ cũng đóng góp.
 
-% data/{preperiod/,}processed/graph_walk_forward.csv
 \begin{table}[t]
 \centering
-\caption{Lịch cuốn chiếu để chọn đồ thị. Cột đầu là ngày kết thúc huấn luyện. Mỗi lượt dành 70 phiên để chọn số vòng.}
+\caption{Hai cửa sổ xác thực. Mỗi cửa sổ dành 105 phiên liền trước đoạn chấm để chọn số vòng học.}
 \label{tab:folds}
 \begin{tabular*}{\columnwidth}{@{\extracolsep{\fill}}lllr@{}}
 \toprule
 Học đến & Chọn số vòng & Chấm cấu hình & Phiên\\
 \midrule
-09/01/24 & 10/01--24/04/24 & 25/04--06/08/24 & 71\\
-25/04/24 & 26/04--06/08/24 & 07/08--14/11/24 & 70\\
-06/08/24 & 07/08--14/11/24 & 15/11/24--28/02/25 & 70\\
+20/11/23 & 21/11/23--24/04/24 & 25/04--26/09/24 & 106\\
+25/04/24 & 26/04--26/09/24 & 27/09/24--28/02/25 & 105\\
 \bottomrule
 \end{tabular*}
 \end{table}
 
-Mỗi lượt ở Bảng~\ref{tab:folds} bắt đầu với mô hình và tham số chuẩn hóa mới. Khi chấm, chúng tôi giữ cố định trọng số mạng, cập nhật đặc trưng và đồ thị đến hết phiên trước. Chúng tôi xếp hạng theo QLIKE trung bình của chín lần chạy với trọng số bằng nhau, ưu tiên RMSE thấp hơn nếu hòa.
+Mỗi lượt ở Bảng~\ref{tab:folds} khởi tạo lại mạng và bộ chuẩn hóa trên phần huấn luyện mở rộng. Khi chấm, trọng số mạng được giữ cố định, còn dữ liệu được cập nhật đến hết phiên trước.
 
-Trên đồ thị đã chọn, chúng tôi huấn luyện lại hai mô hình có và không có tin với hạt giống 42, chọn số vòng trên cả tập xác thực. Thí nghiệm loại bỏ từng thành phần (\textit{ablation study}) xét chín biến thể với cả ba hạt giống. Chúng tôi thay đổi cạnh hoặc kênh tin, giữ nguyên $H$ đã chọn, khởi tạo nhánh giá và thứ tự lô trong từng cặp.
+Vòng đầu chạy 17 cấu hình trên hai cửa sổ với hạt giống 42. Ba cấu hình đứng đầu được chạy thêm với hạt giống 123 và 2026, tổng cộng $34+12=46$ lượt mỗi rổ. Cả hai vòng ưu tiên QLIKE trung bình thấp nhất, rồi RMSE nếu bằng điểm. Vòng cuối tính đều sáu lượt mỗi cấu hình, kể cả hai lượt đầu. Sàng lọc bằng một hạt giống có thể bỏ sót cấu hình tốt.
+
+Trên đồ thị đã chọn, chúng tôi huấn luyện lại hai mô hình có và không có tin với hạt giống 42, chọn số vòng trên cả tập xác thực. Thí nghiệm loại bỏ từng thành phần (\textit{ablation study}) xét chín biến thể với cả ba hạt giống. Chúng tôi thay đổi cạnh hoặc kênh tin, giữ nguyên $(W,k,H)$ đã chọn, khởi tạo nhánh giá và thứ tự lô trong từng cặp.
 
 \subsection{Chọn biểu diễn văn bản và huấn luyện ST-GAT}
 Với ba hạt giống như ở thí nghiệm đồ thị, chúng tôi chọn cấu hình PhoBERT, số vòng và ngưỡng trên 121 tiêu đề xác thực. Macro-F1 là trung bình F1 của các mức cảm xúc có trong tập tham chiếu. Lớp không đề cập bị loại khỏi trung bình, song nhận diện thừa hoặc bỏ sót vẫn tạo lỗi.
@@ -309,49 +309,28 @@ GRU & 0,551558 & 0,684835 & 0,524721 & 0,654265\\
 HAR-RV đứng đầu trên tập xác thực của cả hai rổ (Bảng~\ref{tab:base}). Khi kiểm tra năm 2025, XGBoost vượt HAR-RV ở Preperiod và chỉ kém dưới $0{,}0001$ QLIKE ở Study. GRU có sai số cao nhất trên cả hai rổ.
 
 \subsection{Kết quả chọn đồ thị}
-Trên Preperiod, cấu hình $(H,\gamma)=(1,0{,}25)$ đứng đầu với QLIKE cuốn chiếu $0{,}421776$. Trên Study, cấu hình $(1,0{,}75)$ đứng đầu với QLIKE $0{,}403858$. Khoảng cách với cấu hình kế tiếp ở cả hai rổ đều dưới $0{,}00011$ (Hình~\ref{fig:grid}). Khi đối chiếu riêng từng lượt, cấu hình được chọn có QLIKE thấp hơn ICB thuần ở hai trong ba lượt trên mỗi rổ.
+Bảng~\ref{tab:grid} trình bày ba cấu hình vào vòng cuối của mỗi rổ. Cả hai rổ giữ nguyên thứ hạng sau khi bổ sung hai hạt giống. Study chọn cửa sổ 30 phiên và trộn đều hai đồ thị. Preperiod chọn cửa sổ 60 phiên và chỉ dùng đồ thị động. Cả hai chọn $k=5$ và $H=1$. Vì vậy, các cạnh động phản ánh đồng biến tức thời sau khi loại phần dự báo của VAR. Hướng cạnh sau chuẩn hóa và lọc không đủ để kết luận cú sốc truyền trễ giữa các nhóm.
 
-% 10^6 x (điểm của cấu hình - điểm thấp nhất trong cùng rổ).
-% Nguồn: graph_grid_search.csv ở data/processed và data/preperiod/processed.
-\begin{figure}[t]
+\begin{table}[t]
 \centering
-\begin{tikzpicture}[x=.81cm,y=.51cm,font=\sffamily\footnotesize]
-\foreach \x/\lab in {0/Preperiod,5/Study}{
-  \node[text=ink,font=\sffamily\bfseries\footnotesize] at (\x+1.5,5.25) {\lab};
-  \foreach \j/\h in {0/1,1/3,2/5,3/10}
-    \node[text=ink] at (\x+\j,4.47) {\h};
-}
-\node[text=ink] at (-1.2,4.47) {$\gamma \backslash H$};
-\foreach \r/\g in {4/0,3/{0,25},2/{0,50},1/{0,75},0/1}
-  \node[text=ink] at (-1.2,\r-.35) {\g};
-\foreach \x/\y/\v in {
-  0/4/349,1/4/473,2/4/763,3/4/680,
-  0/3/0,1/3/107,2/3/175,3/3/220,
-  0/2/91,1/2/169,2/2/197,3/2/227,
-  0/1/60,1/1/67,2/1/61,3/1/119,
-  5/4/240,6/4/460,7/4/464,8/4/489,
-  5/3/125,6/3/257,7/3/231,8/3/230,
-  5/2/361,6/2/417,7/2/406,8/2/393,
-  5/1/0,6/1/103,7/1/552,8/1/664}{
-  \ifnum\v=0
-    \fill[sea] (\x-.48,\y-.8) rectangle (\x+.48,\y+.1);
-    \node[white,font=\sffamily\bfseries\footnotesize] at (\x,\y-.35) {0};
-  \else
-    \pgfmathtruncatemacro{\shadevalue}{6+0.047*\v}
-    \fill[rust!\shadevalue] (\x-.48,\y-.8) rectangle (\x+.48,\y+.1);
-    \node at (\x,\y-.35) {\v};
-  \fi
-}
-\foreach \x/\v in {0/{1.226},5/208}{
-  \fill[ink!8] (\x-.48,-.8) rectangle (\x+3.48,.1);
-  \node[text=ink] at (\x+1.5,-.35) {ICB thuần\enspace \v};
-}
-\end{tikzpicture}
-\caption{Phần QLIKE tăng thêm so với cấu hình tốt nhất của từng rổ, đơn vị $10^{-6}$. Cột biểu diễn $H$, hàng biểu diễn $\gamma$. Ô xanh có điểm thấp nhất. Hàng cuối gộp các cấu hình có cùng đồ thị ICB.}
-\label{fig:grid}
-\end{figure}
+\caption{Kết quả chọn đồ thị theo QLIKE. Mỗi rổ xếp theo điểm vòng cuối từ thấp đến cao. Cột $r$ là hạng sàng lọc.}
+\label{tab:grid}
+\begin{tabular*}{\columnwidth}{@{\extracolsep{\fill}}lrrrrrrr@{}}
+\toprule
+Rổ & $W$ & $k$ & $H$ & $\gamma$ & $r$ & Vòng 1 & Vòng cuối\\
+\midrule
+Preperiod & 60 & 5 & 1 & 0,0 & 1 & 0,418862 & \textbf{0,419591}\\
+Preperiod & 60 & 5 & 5 & 0,0 & 2 & 0,418929 & 0,419724\\
+Preperiod & 30 & 3 & 5 & 0,0 & 3 & 0,419293 & 0,420390\\
+\midrule
+Study & 30 & 5 & 1 & 0,5 & 1 & 0,398999 & \textbf{0,400139}\\
+Study & 60 & 5 & 1 & 0,5 & 2 & 0,399022 & 0,400187\\
+Study & 30 & 5 & 5 & 0,5 & 3 & 0,399055 & 0,400237\\
+\bottomrule
+\end{tabular*}
+\end{table}
 
-Chúng tôi kiểm tra tác dụng của bộ tin ban đầu trên đồ thị đã chọn. Với một lần khởi tạo, QLIKE kiểm tra trên Preperiod thay đổi từ $0{,}562375$ khi chỉ dùng thị trường và đồ thị xuống $0{,}562169$ khi thêm tin. Trên Study, điểm tăng từ $0{,}532794$ lên $0{,}532904$. Hai thay đổi nhỏ và trái dấu này là lý do cần xem xét riêng từng thành phần qua nhiều lần khởi tạo.
+Sau khi chọn đồ thị, chúng tôi huấn luyện lại với hạt giống 42. QLIKE kiểm tra của mô hình chỉ dùng giá và đồ thị so với mô hình thêm tin lần lượt là 0,561505 và 0,561178 trên Preperiod, 0,531801 và 0,532129 trên Study. Kết quả một lần khởi tạo cần được đối chiếu với thí nghiệm nhiều hạt giống.
 
 \subsection{Đóng góp của các cạnh và các kênh tin}
 % reports/ablation/summary.csv và comparisons.csv
@@ -372,19 +351,19 @@ ICB & Cảm xúc & 0,566933 & 0,534536\\
 ICB & Đủ tám kênh & 0,566757 & 0,538464\\
 ICB & Đủ tám kênh* & 0,566730 & 0,538392\\
 \midrule
-Động & Đủ tám kênh & \textbf{0,564342} & 0,541000\\
-Trộn đều & Đủ tám kênh & 0,565594 & 0,534731\\
+Động & Đủ tám kênh & \textbf{0,562352} & 0,535424\\
+Trộn đều & Đủ tám kênh & 0,563923 & 0,534531\\
 \bottomrule
 \end{tabular*}
 \end{table}
 
-Trên tập xác thực, mô hình chỉ dùng ICB và dữ liệu thị trường đứng đầu ở Preperiod, còn mô hình trộn đều hai đồ thị và dùng đủ tám kênh tin đứng đầu ở Study. Cả hai đều mất vị trí này trên tập kiểm tra (Bảng~\ref{tab:ablate}).
+Trên tập xác thực, đồ thị động với đủ tin đứng đầu cả hai rổ khi lấy trung bình ba hạt giống. Trên tập kiểm tra, cấu hình này vẫn đứng đầu Preperiod. Ở Study, ICB chỉ dùng giá đạt QLIKE thấp nhất (Bảng~\ref{tab:ablate}).
 
 \textit{Vai trò của các cạnh.} Khi chỉ giữ cạnh tự nối, mỗi mã chỉ nhận thông tin của chính nó. Chuyển từ tự nối sang ICB trong điều kiện không dùng tin làm giảm QLIKE ở cả hai rổ. Sau hiệu chỉnh, cả hai chênh lệch đều chưa đạt ngưỡng \pct{5}.
 
-Khi giữ đủ tám kênh tin, thay ICB bằng đồ thị động trên Preperiod cho chênh lệch $-0{,}002415$, khoảng \pct{95} từ $-0{,}007908$ đến $+0{,}001525$. Trên Study, trộn đều hai đồ thị giúp giảm $0{,}003733$ so với ICB ($\ph=0{,}0381$). Giá trị $p$ này chỉ kiểm định mức trộn cố định $\gamma=0{,}5$.
+Khi giữ đủ tám kênh tin, thay ICB bằng đồ thị động trên Preperiod cho chênh lệch $-0{,}004405$, khoảng \pct{95} từng cặp từ $-0{,}009769$ đến $-0{,}000192$ ($\ph=0{,}7532$). Trên Study, trộn đều hai đồ thị giúp giảm QLIKE $0{,}003933$ so với ICB ($\ph=0{,}0916$). Cả hai chênh lệch đều chưa đạt ngưỡng \pct{5} sau hiệu chỉnh đa kiểm định.
 
-\textit{Vai trò của tin.} Với ICB trên Study, đưa đủ tám kênh vào mô hình làm tăng QLIKE so với bỏ toàn bộ tin ($\ph=0{,}0154$) và so với chỉ giữ bốn điểm cảm xúc ($\ph=0{,}0155$). Dùng riêng lượng tin cũng kém hơn bỏ tin ($\ph=0{,}0157$). Cùng với phép so sánh đồ thị trộn đều, đây là bốn trong 22 phép thử đạt ngưỡng \pct{5}. Không cặp nào ở Preperiod đạt ngưỡng này. Việc bỏ cổng học được ở~\eqref{eq:fuse} không tạo ra khác biệt rõ rệt trên cả hai rổ.
+\textit{Vai trò của tin.} Với ICB trên Study, đưa đủ tám kênh vào mô hình làm tăng QLIKE so với bỏ toàn bộ tin ($\ph=0{,}0154$) và so với chỉ giữ bốn điểm cảm xúc ($\ph=0{,}0155$). Dùng riêng lượng tin cũng kém hơn bỏ tin ($\ph=0{,}0157$). Đây là ba trong 22 phép thử đạt ngưỡng \pct{5}. Không cặp nào ở Preperiod đạt ngưỡng này. Việc bỏ cổng học được ở~\eqref{eq:fuse} không tạo ra khác biệt rõ rệt trên cả hai rổ.
 
 \subsection{Đánh giá PhoBERT và lựa chọn tín hiệu tiêu đề}
 \textit{Phân loại văn bản.} U đạt Macro-F1 cao nhất trên tập xác thực tiêu đề nên được chọn cho bước dự báo. Trên hai tập có nhãn do Qwen tạo, W lại có điểm cao hơn U (Bảng~\ref{tab:nlp}). Các hàng này phản ánh mức đồng thuận với mô hình gán nhãn. Do thành phần mẫu và nguồn nhãn thay đổi, chúng tôi chỉ so sánh các cấu hình trong cùng một hàng.
@@ -601,7 +580,7 @@ Một dấu thời gian trên trang tin không xác nhận phiên bản tiêu đ
 \subsection{Độ bất định và khả năng kiểm chứng}
 Bootstrap theo phiên đo biến thiên do lấy mẫu thời gian với mô hình đã cố định. Phép thử không phản ánh toàn bộ bất định nếu huấn luyện lại hoặc thay nguồn dữ liệu. Với 5.000 lần lấy mẫu và cách tính $p$ có cộng một vào cả tử và mẫu, giá trị nhỏ nhất có thể báo cáo là $1/5001$. Trong kỳ 2026, 16 phép thử cùng chạm ngưỡng này, nên chúng cùng có $\ph=66/5001\approx0{,}0132$. Cần đọc giá trị này cùng ước lượng chênh lệch và khoảng tin cậy.
 
-Chúng tôi sử dụng các bảng kết quả của VieVolatility tại phiên bản \textsf{1082b23}. Nhật ký cuốn chiếu và bảng xếp hạng trong thư mục \textsf{processed} của mỗi rổ cho phép tính lại Hình~\ref{fig:grid}. Các bảng trong \textsf{reports/ablation} và \textsf{reports/stgat\_final} lưu điểm từng lần chạy. Thư mục \textsf{reports/final} chứa số liệu dự báo, mô phỏng và kiểm định tổng kết. Người đọc có thể kiểm tra các phép gộp và hiệu chỉnh Holm từ các bảng này. Để huấn luyện lại hoặc lặp lại bootstrap từ dự báo từng mã cần thêm các gói dữ liệu riêng.
+Nhật ký hai vòng và bảng xếp hạng trong thư mục \textsf{processed} của mỗi rổ cho phép tính lại Bảng~\ref{tab:grid}. Các bảng trong \textsf{reports/ablation} và \textsf{reports/stgat\_final} lưu điểm từng lần chạy. Thư mục \textsf{reports/final} chứa số liệu dự báo, mô phỏng và kiểm định tổng kết. Người đọc có thể kiểm tra các phép gộp và hiệu chỉnh Holm từ các bảng này. Để huấn luyện lại hoặc lặp lại bootstrap từ dự báo từng mã cần thêm các gói dữ liệu riêng.
 
 \section{Kết luận và hướng nghiên cứu}
 Trong nghiên cứu này, kết hợp đếm tin với chuyển nhánh theo sự kiện giúp giảm QLIKE nhất quán hơn việc bổ sung chủ đề. Mức cải thiện khi đọc thêm tiêu đề phụ thuộc vào rổ cổ phiếu, kỳ đánh giá và thước đo sai số. Trong mô phỏng, cách kiểm soát tỷ lệ vốn ảnh hưởng đến kết quả nhiều hơn cách biểu diễn tin. Chúng tôi chưa có đủ bằng chứng để kết luận rằng việc phân biệt chủ đề làm tăng lợi suất sau phí.

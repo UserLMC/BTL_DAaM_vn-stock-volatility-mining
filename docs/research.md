@@ -36,7 +36,7 @@ cd BTL_DAaM_vn-stock-volatility-mining
 python3 scripts/verify_research.py
 ```
 
-Trên Windows có thể dùng `py -3.11 scripts/verify_research.py`. [Chương trình kiểm tra](../scripts/verify_research.py) chỉ dùng thư viện chuẩn. Nó đọc bảng công khai, kiểm tra cú pháp 5 Notebook, mã băm 19 tệp phát lại, 48 tổ hợp nhãn, 9 lượt PhoBERT và đối chiếu các chỉ tiêu chính. Không tải trọng số, huấn luyện hay ghi đè dữ liệu.
+Trên Windows có thể dùng `py -3.11 scripts/verify_research.py`. [Chương trình kiểm tra](../scripts/verify_research.py) chỉ dùng thư viện chuẩn. Nó đọc bảng công khai, kiểm tra cú pháp 5 Notebook, mã băm 21 tệp phát lại, 48 tổ hợp nhãn, 9 lượt PhoBERT và đối chiếu các chỉ tiêu chính. Không tải trọng số, huấn luyện hay ghi đè dữ liệu.
 
 Trong kết quả in ra, hãy tìm hai dòng dưới đây. P6 là nhánh dùng PhoBERT khi có tin mới. P5 chỉ đếm tin với cùng điều kiện. Hậu tố COST chỉ chiến lược điều chỉnh vốn và giới hạn giao dịch.
 
@@ -50,7 +50,7 @@ OK · 60 forecast rows · 172 portfolio rows · 132 primary tests
 | Thành phần | Dữ liệu và mô hình | Dùng để làm gì? |
 |---|---|---|
 | [Nghiên cứu cuối](../reports/final/README.md) | Hai rổ, hai kỳ 2025 và 2026. Tổ hợp 5 lần huấn luyện ST-GAT, chọn nhánh theo tin mới | Trích kết luận, kiểm định đóng góp của PhoBERT và phân tích lợi nhuận sau phí |
-| [Bản phát lại Preperiod-2025.1](../data/preperiod/release/README.md) | Phiên 31/12/2025, checkpoint đa phương thức và điểm PhoBERT v2 đã đóng gói | Demo trên bản clone với dữ liệu cố định, không cần kho vận hành |
+| [Bản phát lại Preperiod-2025.2](../data/preperiod/release/README.md) | Phiên 31/12/2025, checkpoint đa phương thức và điểm PhoBERT v2 đã đóng gói | Demo trên bản clone với dữ liệu cố định, không cần kho vận hành |
 | [Radar](../src/radar/README.md) | Dữ liệu vận hành và mô hình được chọn trong kho riêng | Theo dõi, đồng bộ, suy luận và so sánh mô hình phục vụ |
 
 **Khi trích kết quả nghiên cứu, dùng các bảng trong [reports/final](../reports/final/).** Việc công bố một thí nghiệm mới không tự thay mô hình đang phục vụ trên Radar. Chỉ số của bản phát lại thuộc một thiết kế khác.
@@ -401,7 +401,7 @@ py -3.11 -m venv .venv
 
 </details>
 
-Mở [http://127.0.0.1:8000](http://127.0.0.1:8000/). Chọn **FPT** trong Tổng quan. Bản phát lại dùng giá đóng cửa đến 30/12/2025 để dự báo 31/12/2025, với biến động FPT khoảng **1,163%**. Tab Giám sát hiển thị QLIKE Test **0,562169** của bản phát lại. Chế độ này dùng kho tạm, chặn đồng bộ và chỉ suy luận từ mô hình đã lưu.
+Mở [http://127.0.0.1:8000](http://127.0.0.1:8000/). Chọn **FPT** trong Tổng quan. Bản phát lại dùng giá đóng cửa đến 30/12/2025 để dự báo 31/12/2025, với biến động FPT khoảng **1,155%**. Tab Giám sát hiển thị QLIKE Test **0,561178** của bản phát lại. Chế độ này dùng kho tạm, chặn đồng bộ và chỉ suy luận từ mô hình đã lưu.
 
 Dừng bằng `Ctrl+C`. Lần sau, kích hoạt lại môi trường và chạy `python -m src.radar.research` hoặc dùng lại dòng cuối của khối PowerShell trên Windows. Nếu cổng bận, thêm `--port 8001` vào lệnh rồi mở [cổng 8001](http://127.0.0.1:8001/).
 

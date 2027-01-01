@@ -16,6 +16,7 @@ import torch
 from src.evaluation.protocol import score_predictions, split_by_date
 from src.evaluation.sentiment_contract import validate_sentiment
 from src.models.multimodal_st_gat import MODEL_NAME, PROVIDER, news_features
+from src.spillover_graph.walk_forward import rank_results
 
 from .config import PROJECT_ROOT, RadarConfig
 from .market_graph import compute_spillover_analytics
@@ -35,10 +36,11 @@ INPUTS = [
         "market_tensors.pt", "graph_adj_tensors_v2.pt", "sentiment_tensors_v2.pt")),
     *(ROOT / "processed" / name for name in (
         "market_ohlcv_vol.parquet", "vnindex_ohlcv_vol.parquet", "selected_30_tickers.csv",
-        "news_aligned.parquet", "trading_calendar.csv", "graph_grid_search.csv", "stat_tests.csv")),
+        "news_aligned.parquet", "trading_calendar.csv", "graph_grid_search.csv", "graph_walk_forward.csv", "stat_tests.csv")),
     *(REPORTS / name for name in (
         "multimodal_metrics.csv", "multimodal_predictions.csv", "baseline_metrics.csv")),
     PROJECT_ROOT / "reports/portfolio_backtest_metrics.csv",
+    PROJECT_ROOT / "data/processed/portfolio_daily_nav.csv",
     RELEASE / "news_scores.parquet", RELEASE / "baselines.npz",
 ]
 
@@ -94,7 +96,12 @@ def read_release():
     validate_sentiment(sentiment, market, calendar)
     for key in ("dates", "tickers", "sectors", "icb_codes"):
         check(graph[key] == market[key], f"Lệch trục đồ thị {key}.")
-    winner = pd.read_csv(ROOT / "processed/graph_grid_search.csv").iloc[0]
+    grid = pd.read_csv(ROOT / "processed/graph_grid_search.csv", float_precision="round_trip")
+    runs = pd.read_csv(ROOT / "processed/graph_walk_forward.csv", float_precision="round_trip")
+    pd.testing.assert_frame_equal(grid, rank_results(runs), atol=1e-12, rtol=1e-12)
+    winner = grid.iloc[0]
+    check(winner["rank"] == 1 and winner.finalist and
+          graph["validation_summary"]["total_runs"] == len(runs), "Sai kết quả chọn đồ thị hai vòng.")
     for key in GRAPH_KEYS:
         check(hp[key] == graph[key] == winner[key], f"Sai cấu hình {key}.")
 
@@ -121,7 +128,7 @@ def read_release():
     for split, prefix in (("validation", "val"), ("test", "test")):
         row = table[(table.model == MODEL_NAME) & (table.split == split)].iloc[0]
         check(row.cohort == "preperiod" and row.epoch == hp["best_epoch"]
-              and row.gamma == hp["gamma"] and row.fevd_horizon == hp["fevd_horizon"], "Sai cấu hình báo cáo.")
+              and all(row[k] == hp[k] for k in GRAPH_KEYS), "Sai cấu hình báo cáo.")
         verify_predictions(market, predictions, row, split, MODEL_NAME)
         metrics.update({f"{prefix}_{key}": float(row[key]) for key in ("qlike", "rmse", "mae")})
         for name, arr in baselines.items():
@@ -212,7 +219,7 @@ def export_zip(destination: Path):
              PROJECT_ROOT / "requirements.txt", PROJECT_ROOT / "requirements/test.txt",
              PROJECT_ROOT / "requirements/demo.txt", PROJECT_ROOT / "src/data_collection/aspect_keywords.json",
              *PROJECT_ROOT.glob("src/**/*.py"), *(PROJECT_ROOT / "dashboard/web" / name for name in (
-                 "app.js", "index.html", "styles.css", "vievolatility.svg")),
+                 "app.js", "index.html", "styles.css", "vievolatility.svg", "vendor/plotly-2.35.2.min.js")),
              PROJECT_ROOT / "tests/test_research_release.py"]
     with ZipFile(destination, "x", compression=ZIP_DEFLATED) as archive:
         archive.write(RELEASE / "README.md", "VieVolatility/README.md")

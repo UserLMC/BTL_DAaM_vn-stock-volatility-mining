@@ -6,33 +6,37 @@ Xem thêm [thực nghiệm Giai đoạn 4](ablation/README.md) để đối chi�
 
 ## Chọn đồ thị trước khi huấn luyện lại
 
-ST-GAT với đủ tám kênh tin được huấn luyện lại từ đầu cho mỗi tổ hợp tham số, giai đoạn và seed. Lấy trung bình QLIKE của 9 lượt để xếp hạng. Bảng dưới so sánh với đối chứng ICB và với H = 5 tại cùng γ đã chọn.
+Mỗi rổ có 17 cấu hình. Seed 42 sàng lọc trên hai đoạn Validation. Ba cấu hình có QLIKE thấp nhất được chạy thêm với seed 123 và 2026 trên cùng hai đoạn. Hạng cuối dùng cả sáu lượt của mỗi cấu hình vào vòng hai.
 
-| Rổ | γ | H | QLIKE walk-forward | Cùng γ, H = 5 | ICB thuần |
-|---|---:|---:|---:|---:|---:|
-| [Study](../data/processed/graph_grid_search.csv) | 0,75 | 1 | 0,403858 | 0,404410 | 0,404066 |
-| [Preperiod](../data/preperiod/processed/graph_grid_search.csv) | 0,25 | 1 | 0,421776 | 0,421951 | 0,423001 |
+| Rổ | Cấu hình | Hạng vòng 1 | QLIKE vòng 1 | Hạng cuối | QLIKE 3 seed |
+|---|---|---:|---:|---:|---:|
+| Study | W=30, k=5, H=1, γ=0,5 | 1 | 0,398999 | 1 | 0,400139 |
+| Study | W=60, k=5, H=1, γ=0,5 | 2 | 0,399022 | 2 | 0,400187 |
+| Study | W=30, k=5, H=5, γ=0,5 | 3 | 0,399055 | 3 | 0,400237 |
+| Preperiod | W=60, k=5, H=1, γ=0,0 | 1 | 0,418862 | 1 | 0,419591 |
+| Preperiod | W=60, k=5, H=5, γ=0,0 | 2 | 0,418929 | 2 | 0,419724 |
+| Preperiod | W=30, k=3, H=5, γ=0,0 | 3 | 0,419293 | 3 | 0,420390 |
 
-Study dành 75% trọng số ban đầu cho ICB, Preperiod dành 25%. Với H = 1, Generalized FEVD phản ánh đồng biến tức thời của phần dư VAR. Mô hình vẫn dự báo phiên kế tiếp. Giữ W = 30 và Top-k = 3 trong cả phép so sánh. Chênh lệch QLIKE với cấu hình đứng thứ hai lần lượt là 0,000103 và 0,000060. So với ICB thuần, mỗi cấu hình được chọn có sai số thấp hơn ở hai trong ba giai đoạn. Đây là kết quả trong lưới đã thử.
+Cả hai rổ giữ nguyên thứ hạng sau khi thêm hai seed. Khoảng cách giữa hai cấu hình dẫn đầu chỉ là 0,000047 ở Study và 0,000133 ở Preperiod. H = 1 phản ánh đồng biến tức thời của phần dư VAR. Không thể suy ra chiều lan truyền trễ từ hướng cạnh sau chuẩn hóa và lọc Top-5.
 
-Xem biểu đồ [Study](figures/grid_search_heatmap.png) và [Preperiod](preperiod/figures/grid_search_heatmap.png), cùng [quy ước chia thời gian](evaluation_protocol.md#chọn-gamma-và-chân-trời-fevd).
+[Toàn bộ lưới Study](../data/processed/graph_grid_search.csv) · [Toàn bộ lưới Preperiod](../data/preperiod/processed/graph_grid_search.csv). Các cấu hình bị loại sau hai lượt đầu chỉ có hạng sàng lọc. Việc dùng một seed ở vòng đầu có thể loại sớm một cấu hình tốt.
+
+Xem biểu đồ [Study](figures/grid_search_heatmap.png) và [Preperiod](preperiod/figures/grid_search_heatmap.png), cùng [quy ước chia thời gian](evaluation_protocol.md#chọn-đồ-thị-hai-vòng).
 
 ## Kết quả
 
-Giữ nguyên đồ thị của mỗi rổ, thêm tin làm QLIKE Test giảm 0,000205 trên Preperiod và tăng 0,000110 trên Study. RMSE và MAE giảm nhẹ ở cả hai rổ. Đây là so sánh có điều kiện trên đồ thị đã chọn với đủ tin và một seed, nên chưa thể kết luận tin tức luôn cải thiện dự báo.
+Hai mô hình dùng chung đồ thị trong mỗi rổ. Huấn luyện lại với seed 42 trên 985 phiên, chọn epoch trên cả 211 phiên Validation. Mỗi hàng có 6.330 dự báo Validation và 6.360 dự báo Test.
 
-| Rổ | Đầu vào | QLIKE Validation ↓ | QLIKE Test ↓ | RMSE Test ↓ | MAE Test ↓ |
-|---|---|---:|---:|---:|---:|
-| Study | Giá + đồ thị | 0,397615 | 0,532794 | 0,01018386 | 0,00718146 |
-| Study | Thêm tin | 0,397999 | 0,532904 | 0,01018250 | 0,00717419 |
-| Preperiod | Giá + đồ thị | 0,418991 | 0,562375 | 0,01022268 | 0,00729156 |
-| Preperiod | Thêm tin | 0,418894 | 0,562169 | 0,01021541 | 0,00728200 |
+| Rổ | Đầu vào | Epoch | QLIKE Validation | QLIKE Test | RMSE Test | MAE Test |
+|---|---|---:|---:|---:|---:|---:|
+| Study | Giá + đồ thị | 27 | 0,396864 | 0,531801 | 0,01016644 | 0,00716160 |
+| Study | Thêm tin | 27 | 0,397306 | 0,532129 | 0,01016432 | 0,00715163 |
+| Preperiod | Giá + đồ thị | 30 | 0,416700 | 0,561505 | 0,01021228 | 0,00725776 |
+| Preperiod | Thêm tin | 30 | 0,416876 | 0,561178 | 0,01020656 | 0,00725339 |
 
-Mỗi rổ có 6.330 dự báo Validation và 6.360 dự báo Test. Cả hai mô hình chọn epoch 27 trên Study và 30 trên Preperiod. [Bảng Study](multimodal_metrics.csv) và [bảng Preperiod](preperiod/multimodal_metrics.csv) lưu điểm số trước khi làm tròn. [Backtest](portfolio_backtest_metrics.csv) dùng cả hai chuỗi dự báo Preperiod.
+Chênh lệch QLIKE Test khi thêm tin (có tin trừ không có tin) là 0,000328 trên Study và -0,000327 trên Preperiod. Số âm tương ứng với sai số thấp hơn. Đây là so sánh mô tả một seed trên đồ thị đã chọn với đủ tin.
 
-### So với ICB thuần trên cùng môi trường
-
-Giữ đủ kênh tin và seed 42, đối chứng `full` trong [bảng từng lượt](ablation/metrics.csv) đạt QLIKE Test 0,533114 trên Study và 0,564987 trên Preperiod. Đồ thị được chọn giảm QLIKE lần lượt khoảng 0,039% và 0,499%. Kiểm định 22 cặp trong báo cáo ablation áp dụng cho các cấu hình cố định trong báo cáo đó. So sánh đồ thị được chọn với ICB ở đây là kết quả mô tả của một seed.
+[Bảng Study](multimodal_metrics.csv) · [Bảng Preperiod](preperiod/multimodal_metrics.csv) · [Backtest Preperiod](portfolio_backtest_metrics.csv).
 
 ## Dữ liệu đi vào mô hình như thế nào?
 
@@ -41,7 +45,7 @@ Ví dụ dự báo sáng thứ Hai 03/03/2025 dùng điểm tin của phiên th�
 1. Với mỗi mã và mỗi bước trong chuỗi 10 phiên, năm đặc trưng giá được chuẩn hóa theo mã và theo toàn rổ, tạo 10 giá trị. Cả hai bộ chuẩn hóa chỉ dùng Train.
 2. [Nhánh tin](../src/models/multimodal_st_gat.py) nhận bốn điểm PhoBERT-ABSA, log(1 + số tin), mức bất thường của lượng tin, độ phân tán và cờ có tin trực tiếp. Ngày vắng tin vẫn có thể mang tín hiệu suy giảm từ lịch sử hoặc từ ngành.
 3. Mô hình học trọng số từ 0 đến 1 cho từng đặc trưng giá. Mỗi trọng số điều chỉnh phần tín hiệu tin được cộng vào đặc trưng đó. Phép chiếu tin khởi tạo bằng 0. Khi cả tám đầu vào tin bằng 0, phần cộng thêm luôn bằng 0.
-4. GRU đọc chuỗi đã kết hợp. Hai lớp GAT truyền tín hiệu qua đồ thị v2. Lớp cuối dùng cả đầu ra GRU, GAT, các mốc biến động 1, 5 và 22 phiên cùng hệ số riêng từng mã để dự báo biến động ngày. Mỗi rổ dùng một đồ thị do ST-GAT đa phương thức chọn qua [ba giai đoạn walk-forward](evaluation_protocol.md#chọn-gamma-và-chân-trời-fevd). Cặp có tin và không có tin dùng chung đồ thị để giữ cố định quan hệ giữa các mã.
+4. GRU đọc chuỗi đã kết hợp. Hai lớp GAT truyền tín hiệu qua đồ thị v2. Lớp cuối dùng cả đầu ra GRU, GAT, các mốc biến động 1, 5 và 22 phiên cùng hệ số riêng từng mã để dự báo biến động ngày. Mỗi rổ dùng một đồ thị do ST-GAT đa phương thức chọn qua [hai vòng chọn đồ thị](evaluation_protocol.md#chọn-đồ-thị-hai-vòng). Cặp có tin và không có tin dùng chung đồ thị để giữ cố định quan hệ giữa các mã.
 
 [Chương trình so sánh](../src/evaluation/multimodal.py) dùng chung [hàm huấn luyện Radar](../src/radar/mlflow_registry.py) cho hai kiến trúc. Giữ nguyên khởi tạo nhánh giá, thứ tự batch và dropout. Dùng Adam, tốc độ học 0,003, batch 32 ngày, MSE + 0,04 × QLIKE, bỏ nhãn thiếu theo mặt nạ observed. Tối đa 60 epoch, dừng sau 10 epoch không cải thiện. Cột `epoch` ghi thời điểm chọn trọng số theo [quy ước Validation](evaluation_protocol.md). Tập Test từ 03/03 đến 31/12/2025 chỉ dùng sau khi chọn trọng số. Các giới hạn về nhãn do AI gán và dữ liệu nội mẫu trước 25/04/2024 được ghi trong [báo cáo PhoBERT](absa/README.md).
 

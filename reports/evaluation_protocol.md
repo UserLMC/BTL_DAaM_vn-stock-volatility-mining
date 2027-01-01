@@ -8,7 +8,7 @@ Trước giờ mở cửa phiên giao dịch (t), mô hình xuất một dự b�
 
 Mỗi rổ có một bộ tensor giá và đồ thị riêng. Rổ khảo sát nằm trong `data/tensors`. Rổ chọn theo thanh khoản 2019 dùng cho backtest nằm trong `data/preperiod/tensors`. Thứ tự mã lấy từ `tickers` trong từng bộ. Hai rổ có cùng lịch, khác 5 mã.
 
-Sau khi bỏ phiên đầu để tính lợi suất, bỏ thêm `graph.window` phiên cho đặc trưng. Dùng `max(graph.windows) − graph.window` phiên tiếp theo để khởi tạo. Trên phần còn lại, lấy phần nguyên của 70% cho Train, phần nguyên của 15% cho Validation và phần còn lại cho Test. Các tham số nằm trong [pipeline.toml](../pipeline.toml). Hàm [split_by_date](../src/evaluation/protocol.py) tính lại lát cắt cho mọi mô hình. Lấy ngày chạy thực tế từ [bản tổng hợp khảo sát](../data/processed/run_summary.json) hoặc [bản tổng hợp backtest](../data/preperiod/processed/run_summary.json).
+Sau khi bỏ phiên đầu để tính lợi suất, bỏ thêm `graph.window` phiên cho đặc trưng. Dùng `graph.warmup` phiên tiếp theo để khởi tạo. Trên phần còn lại, lấy phần nguyên của 70% cho Train, phần nguyên của 15% cho Validation và phần còn lại cho Test. Các tham số nằm trong [pipeline.toml](../pipeline.toml). Hàm [split_by_date](../src/evaluation/protocol.py) tính lại lát cắt cho mọi mô hình. Lấy ngày chạy thực tế từ [bản tổng hợp khảo sát](../data/processed/run_summary.json) hoặc [bản tổng hợp backtest](../data/preperiod/processed/run_summary.json).
 
 Với lịch 1.499 phiên, mỗi tensor có 1.438 ngày mục tiêu.
 
@@ -33,21 +33,25 @@ Mọi mã của cùng ngày nằm trong cùng tập. Cửa sổ đầu vào có 
 
 Các quy ước thời gian dựa trên [mã tạo đặc trưng giá](../src/spillover_graph/build_market_features.py), [cửa sổ ước lượng đồ thị](../src/spillover_graph/graph_refinement.py) và [quy tắc căn ngày tin tức](../src/data_collection/align_and_eda.py).
 
-## Chọn gamma và chân trời FEVD
+## Chọn đồ thị hai vòng
 
-[Walk-forward](../src/spillover_graph/walk_forward.py) chia 211 phiên Validation thành ba đoạn liên tiếp. Đầu mỗi đoạn, khởi tạo lại ST-GAT đa phương thức và ước lượng lại bộ chuẩn hóa trên phần huấn luyện mở rộng. Dành 70 phiên ngay trước đoạn chấm để chọn epoch. Giữ trọng số cố định trong đoạn chấm, cập nhật đặc trưng và ma trận kề mỗi ngày từ lịch sử đến hết phiên trước.
+[Quy trình chọn đồ thị](../src/spillover_graph/walk_forward.py) chạy riêng trên từng rổ. Mỗi cấu hình dùng ST-GAT với đủ tám kênh tin. Thay đổi cửa sổ VAR và tương quan W ∈ {30, 60}, số cạnh động tối đa mỗi hàng k ∈ {3, 5}, chân trời FEVD H ∈ {1, 5} và tỷ trọng đồ thị tĩnh γ ∈ {0, 0,5, 1}. Lưới có 16 cấu hình động hoặc trộn và một đối chứng ICB thuần. Với γ = 1, W = 60, k = 3 và H = 5 chỉ dùng để dựng các thống kê phụ. Lọc Top-k trước khi trộn, nên tổng số láng giềng sau trộn có thể lớn hơn k.
+
+Giữ nguyên 30 phiên khởi tạo dù lưới W thay đổi. Chia 211 phiên Validation theo thứ tự thời gian. Mỗi lượt khởi tạo lại mạng và ước lượng bộ chuẩn hóa trên phần huấn luyện mở rộng. Dành 105 phiên trước đoạn chấm cho việc chọn epoch. Giữ trọng số cố định trong đoạn chấm và cập nhật đồ thị, đặc trưng đến hết phiên trước. Tập Test từ 03/03/2025 không tham gia hai vòng.
 
 | Lượt | Huấn luyện từ 20/05/2020 đến | Chọn epoch | Chấm để xếp hạng | Số phiên chấm |
 |---|---|---|---|---:|
-| 1 | 09/01/2024 | 10/01 – 24/04/2024 | 25/04 – 06/08/2024 | 71 |
-| 2 | 25/04/2024 | 26/04 – 06/08/2024 | 07/08 – 14/11/2024 | 70 |
-| 3 | 06/08/2024 | 07/08 – 14/11/2024 | 15/11/2024 – 28/02/2025 | 70 |
+| 1 | 20/11/2023 | 21/11/2023 – 24/04/2024 | 25/04 – 26/09/2024 | 106 |
+| 2 | 25/04/2024 | 26/04 – 26/09/2024 | 27/09/2024 – 28/02/2025 | 105 |
 
-Giữ cửa sổ VAR 30 phiên và Top-3 như thí nghiệm đồ thị động trước đây. H là chân trời phân rã phương sai của VAR. ST-GAT luôn dự báo một phiên tiếp theo. Thử H bằng 1, 3, 5 và 10 với γ bằng 0, 0,25, 0,5 và 0,75. Khi γ bằng 1, mọi H tạo cùng đầu vào ICB. Chỉ chấm một lần và ghi H mặc định cho các phân tích ngành. Mỗi rổ có 17 cấu hình × 3 đoạn × 3 seed (42, 123, 2026), tổng cộng 153 lượt.
+1. **Sàng lọc.** Chạy seed 42 cho 17 cấu hình trên hai đoạn (34 lượt). Xếp theo trung bình QLIKE rồi trung bình RMSE, mỗi đoạn có trọng số bằng nhau. Giữ ba cấu hình đầu.
+2. **Xác nhận.** Với từng cấu hình được giữ, chạy thêm seed 123 và 2026 trên cả hai đoạn (12 lượt). Xếp hạng lại trong ba cấu hình bằng trung bình sáu lượt, gồm hai lượt seed 42 đã chạy. Nếu hòa cả QLIKE và RMSE, ưu tiên lần lượt W, k, H, γ nhỏ hơn ở cả hai vòng.
+
+Mỗi rổ có 46 lượt. Trong bảng kết quả, `screen_rank` và `screen_qlike` so sánh cả 17 cấu hình. Chỉ ba dòng `finalist` có hạng cuối `rank` và `n_runs = 6`. Các dòng còn lại chỉ có điểm của hai lượt sàng lọc. Không xếp lẫn điểm của hai nhóm. Việc dùng một seed ở vòng đầu có thể bỏ sót cấu hình tốt. Hai vòng dùng chung ngày Validation nên đây là một quy trình chọn tham số, không phải hai phép đánh giá độc lập.
 
 Với H = 1, vòng lặp [Generalized FEVD](../src/spillover_graph/build_spillover_graph.py) chỉ dùng ma trận phản ứng tại bước 0 (ma trận đơn vị). Khi đó, trước khi chuẩn hóa hàng, phần tử giữa hai ngành là bình phương tương quan phần dư VAR. Chuẩn hóa hàng và lọc Top-k có thể tạo trọng số hai chiều khác nhau. H = 1 phản ánh đồng biến tức thời sau khi loại phần dự báo từ quá khứ. Các bước phản ứng trễ bắt đầu đóng góp từ H = 2.
 
-Xếp hạng riêng từng rổ bằng trung bình cộng QLIKE của 9 lượt cho từng cấu hình, sau đó dùng RMSE trung bình nếu bằng điểm. Mỗi đoạn có trọng số bằng nhau. Xem nhật ký [Study](../data/processed/graph_walk_forward.csv) và [Preperiod](../data/preperiod/processed/graph_walk_forward.csv). Sau khi chọn đồ thị, huấn luyện lại cặp ST-GAT có và không có tin với seed 42 trên 985 phiên Train, chọn epoch trên toàn bộ 211 phiên Validation và chấm trên 212 phiên Test. QLIKE Validation của cặp này và QLIKE walk-forward dùng các giai đoạn huấn luyện khác nhau.
+Xem nhật ký [Study](../data/processed/graph_walk_forward.csv) và [Preperiod](../data/preperiod/processed/graph_walk_forward.csv). Sau khi chọn đồ thị, huấn luyện lại cặp ST-GAT có và không có tin với seed 42 trên 985 phiên Train, chọn epoch trên toàn bộ 211 phiên Validation và chấm trên 212 phiên Test. QLIKE Validation của cặp này và QLIKE walk-forward dùng các giai đoạn huấn luyện khác nhau.
 
 ## Chấm điểm và chọn mô hình
 
@@ -97,5 +101,5 @@ QLIKE làm tròn sáu chữ số. Mỗi rổ có 6.330 dự báo Validation và 
 | GARCH(1,1) | 0,565646 | 0,577855 | 0,564256 | 0,605030 |
 | XGBoost | 0,418278 | 0,563133 | 0,438057 | 0,596747 |
 | GRU | 0,524721 | 0,654265 | 0,551558 | 0,684835 |
-| ST-GAT (giá + đồ thị) | 0,397615 | 0,532794 | 0,418991 | 0,562375 |
-| ST-GAT (giá + đồ thị + PhoBERT) | 0,397999 | 0,532904 | 0,418894 | 0,562169 |
+| ST-GAT (giá + đồ thị) | 0,396864 | 0,531801 | 0,416700 | 0,561505 |
+| ST-GAT (giá + đồ thị + PhoBERT) | 0,397306 | 0,532129 | 0,416876 | 0,561178 |

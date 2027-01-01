@@ -153,10 +153,8 @@ def compute_raw_spillover_sequence(
     Tính chuỗi ma trận lan truyền thô cấp cổ phiếu (chưa cộng self-loop, chưa chuẩn hóa hàng)
     trên cửa sổ trượt độ dài W = `window_size` (chỉ dùng dữ liệu quá khứ < t, chống look-ahead).
 
-    Tham số `start_offset` giúp đồng bộ trục thời gian đầu ra:
-    - Khi Grid Search với W in {30, 60, 90}: đặt start_offset = 90 để mọi W có cùng mốc ngày.
-    - Khi xuất Tensor chính thức đồng bộ với market_tensors.pt: đặt start_offset = 60.
-      Nếu W > 60 (ví dụ W = 90), 30 phiên đầu ở đầu tập Train dùng cửa sổ tích lũy [0 : t_raw] (>= 60 phiên).
+    Mọi W dùng cùng start_offset = 60 để đồng bộ với market_tensors.pt.
+    Thời gian khởi tạo trước Train do graph.warmup quy định riêng.
     """
     df = market_df.sort_values(["ticker", "trading_date"]).reset_index(drop=True)
     tickers = sorted(df["ticker"].unique().tolist())

@@ -75,9 +75,9 @@ python -m pip install -r requirements/demo.txt
 python -m src.radar.research
 ```
 
-Mở [http://127.0.0.1:8000](http://127.0.0.1:8000/) để xem bản phát lại `Preperiod-2025.1` (chỉ đọc, chặn đồng bộ; thêm `--port 8001` nếu cổng 8000 bận).
+Mở [http://127.0.0.1:8000](http://127.0.0.1:8000/) để xem bản phát lại `Preperiod-2025.2` (chỉ đọc, chặn đồng bộ; thêm `--port 8001` nếu cổng 8000 bận).
 
-Để đối chiếu toàn bộ bảng kết quả nghiên cứu và mã băm 19 tệp đầu vào (chỉ dùng thư viện chuẩn Python 3.11):
+Để đối chiếu toàn bộ bảng kết quả nghiên cứu và mã băm 21 tệp đầu vào (chỉ dùng thư viện chuẩn Python 3.11):
 
 ```bash
 python scripts/verify_research.py
