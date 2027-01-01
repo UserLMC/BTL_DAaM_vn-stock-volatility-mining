@@ -24,7 +24,7 @@
 
 ## Tài liệu trình bày
 
-[Bài báo ngắn](docs/submission/vievolatility.pdf) · [Báo cáo kỹ thuật 52 trang](docs/submission/technical-report.pdf) · [Slide thuyết trình](docs/submission/slides.pptx) · [Mã LaTeX](docs/submission/vievolatility.tex)
+[Bài báo ngắn](docs/submission/vievolatility.pdf) · [Báo cáo kỹ thuật 52 trang](docs/submission/technical-report.pdf) · [Mã LaTeX](docs/submission/vievolatility.tex)
 
 Dự án nghiên cứu liệu nội dung tin tức tiếng Việt có giúp dự báo **mức biến động trong phiên** của cổ phiếu hay không. Mô hình ST-GAT kết hợp lịch sử giá, đồ thị lan truyền giữa các ngành và đặc trưng tin tức do PhoBERT trích xuất.
 

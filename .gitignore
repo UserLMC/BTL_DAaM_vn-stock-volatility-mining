@@ -1,4 +1,5 @@
-# Local archive and private research bundles
+# Local archive, private study/presentation notes and research bundles
+/private/
 /LOCAL_ARCHIVE/
 /dist/
 /.build-*/
