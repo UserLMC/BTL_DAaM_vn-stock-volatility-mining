@@ -49,6 +49,8 @@ def _parse_seeds(raw: str) -> tuple[int, ...]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="VieVolatility CLI")
     sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("replay-universe", help="Đánh giá hồi cứu rổ động trên tập kiểm thử, tách khỏi nhật ký chốt.")
+    sub.add_parser("sync-notices", help="Tải và kiểm tra thông báo HOSE, HNX trong danh sách chờ.")
 
     sub.add_parser("bootstrap", help="Khởi tạo kho và nạp checkpoint có sẵn.")
 
@@ -78,7 +80,13 @@ def main(argv: list[str] | None = None) -> int:
 
     args = parser.parse_args(argv)
 
-    if args.command == "bootstrap":
+    if args.command == "sync-notices":
+        from .exchange_notices import sync_notices
+        res = sync_notices(RadarService().store)
+    elif args.command == "replay-universe":
+        from .rolling_evaluation import replay
+        res = replay(RadarService())
+    elif args.command == "bootstrap":
         res = bootstrap_radar_flow()
     elif args.command == "pre-market":
         res = pre_market_forecast_flow(max_news_pages=args.max_pages)
@@ -93,6 +101,8 @@ def main(argv: list[str] | None = None) -> int:
         svc.store.bootstrap_from_research(force=False)
         existing_meta = svc.registry.get_champion_metadata()
         hp = existing_meta.get("hyperparams") if existing_meta else None
+        if svc.store.rolling and hp is None:
+            hp = dict(window_size=30, fevd_horizon=1, top_k=3, gamma=0.25)
         panel = build_live_panel_and_next_step(svc.store, checkpoint=hp)
         res = svc.registry.retrain_production_pair(
             panel,
@@ -114,7 +124,7 @@ def main(argv: list[str] | None = None) -> int:
         args.out.parent.mkdir(parents=True, exist_ok=True)
         fields = [
             "target_date", "issued_at", "receipt_hash", "scored_at",
-            "n_actuals", "fresh_news_tickers", "champion_qlike", "challenger_qlike", "delta_qlike",
+            "n_actuals", "n_issued", "fresh_news_tickers", "champion_qlike", "challenger_qlike", "delta_qlike",
         ]
         with args.out.open("w", encoding="utf-8", newline="") as f:
             writer = csv.DictWriter(f, fieldnames=fields, lineterminator="\n")
@@ -144,6 +154,12 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     print(json.dumps(res, ensure_ascii=False, indent=2, default=str))
+    if args.command in {"pre-market", "post-market", "catchup", "eod-verify", "bootstrap"}:
+        state = res.get("state", res)
+        if state.get("status") != "ready":
+            return 1
+        if args.command == "pre-market" and state.get("forecast_status") != "SEALED_PREMARKET":
+            return 1
     return 0
 
 

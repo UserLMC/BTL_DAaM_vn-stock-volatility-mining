@@ -7,6 +7,7 @@ Lưu tham số nhẹ trong `registry/baselines_models.json` và `registry/xgboos
 from __future__ import annotations
 
 import json
+import logging
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
@@ -130,7 +131,7 @@ def fit_and_save_baseline_models(registry_dir: Path, panel: dict, periods: dict)
         with NamedTemporaryFile(dir=registry_dir, suffix=".json", delete=False) as tmp:
             tmp_path = Path(tmp.name)
         try:
-            xgb_booster.save_model(str(tmp_path))
+            tmp_path.write_bytes(xgb_booster.save_raw(raw_format="json"))
             tmp_path.replace(xgb_path)
             has_xgb = True
         except BaseException:
@@ -242,10 +243,15 @@ def predict_incremental_baseline(
             import xgboost as xgb
         except ImportError:
             return None
-        booster = xgb.Booster()
-        booster.load_model(str(model_path))
-        flat = x_ext.astype(np.float32).reshape(-1, x_ext.shape[-1])
-        preds = booster.predict(xgb.DMatrix(flat, nthread=1)).reshape(x_ext.shape[:2]).astype(np.float64)
+        try:
+            # Let Python handle Windows paths instead of XGBoost's native path resolver.
+            booster = xgb.Booster()
+            booster.load_model(bytearray(model_path.read_bytes()))
+            flat = x_ext.astype(np.float32).reshape(-1, x_ext.shape[-1])
+            preds = booster.predict(xgb.DMatrix(flat, nthread=1)).reshape(x_ext.shape[:2]).astype(np.float64)
+        except (OSError, ValueError, xgb.core.XGBoostError) as exc:
+            logging.getLogger(__name__).warning("Không dùng được đối chứng XGBoost: %s", exc)
+            return None
         preds = np.maximum(preds, EPS_VOL)
         return preds[:-1], preds[-1]
 

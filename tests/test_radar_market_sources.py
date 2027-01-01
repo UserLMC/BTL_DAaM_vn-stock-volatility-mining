@@ -29,6 +29,35 @@ def candles(price):
 class RadarMarketSourceTests(unittest.TestCase):
     end = datetime(2026, 1, 5, 16, tzinfo=market.ICT)
 
+    @patch("src.radar.ingestion.atomic_write_parquet")
+    def test_reject_missing_index_session_and_unobserved_day(self, write):
+        store = Mock()
+        store.is_bootstrapped.return_value = True
+        day = "2026-12-29"
+        base = pd.DataFrame([dict(trading_date=day, ticker="FPT", sector="IT", open=10, high=10,
+                                  low=10, close=10, volume=100, is_imputed=False)])
+        store.load_tickers.return_value = base[["ticker", "sector"]]
+        store.load_ohlcv.return_value = store.load_vnindex.return_value = base
+        for next_day, expected in [("2026-12-31", "thiếu phiên 2026-12-30"), ("2026-12-30", "giá thật")]:
+            index = pd.concat([base, base.assign(trading_date=next_day)], ignore_index=True)
+            with self.assertRaisesRegex(RuntimeError, expected):
+                market.sync_market_data_incremental(
+                    store, custom_fetcher=lambda tk, count: index if tk == "VNINDEX" else base)
+            write.assert_not_called()
+
+    @patch("src.radar.ingestion.sleep")
+    @patch("src.radar.ingestion.requests.get")
+    def test_total_news_outage_is_not_an_empty_news_day(self, get, sleep):
+        store = Mock()
+        store.load_tickers.return_value = pd.DataFrame([dict(ticker="FPT", sector="IT")])
+        store.load_news.return_value = pd.DataFrame(columns=["ticker", "url"])
+        get.return_value = response({}, 403)
+        with self.assertRaisesRegex(RuntimeError, "TCBS và CafeF"):
+            market.sync_news_incremental(store, max_pages_per_ticker=1)
+        get.side_effect = [requests.Timeout(), response({"listActivityNews": []}), response({}, 403)]
+        result = market.sync_news_incremental(store, max_pages_per_ticker=1)
+        self.assertEqual(result["errors_by_source"], {"CafeF": 1})
+
     def test_vietcap_primary_preserves_vnd_and_sends_seconds(self):
         session = Mock()
         session.post.return_value = response([dict(candles(47000), symbol="FPT")])

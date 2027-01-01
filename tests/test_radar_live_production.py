@@ -120,6 +120,7 @@ class CompetitionPreOpenSealingTests(unittest.TestCase):
             # 15:45 chiều 05/01 -> KHÔNG được niêm phong sớm để chờ tin qua đêm!
             afternoon = datetime(2026, 1, 5, 15, 45, tzinfo=ICT)
             self.assertFalse(issue_forecasts(store, panel, preds, now=afternoon))
+            self.assertFalse(issue_forecasts(store, panel, preds, now=datetime(2026, 1, 6, 2, 57, tzinfo=ICT)))
 
             # 08:30 sáng 06/01 -> niêm phong hợp lệ kèm mã băm SHA256
             morning = datetime(2026, 1, 6, 8, 30, tzinfo=ICT)
@@ -239,6 +240,19 @@ class EnsembleIncrementalBaselineAndSchedulerTests(unittest.TestCase):
                 with patch.dict("os.environ", RADAR_SENTIMENT="keyword"):
                     panel2 = build_live_panel_and_next_step(store, window_size=30, fevd_horizon=1, top_k=3, gamma_model=0.25)
             np.testing.assert_allclose(panel["sector_spillover"], panel2["sector_spillover"])
+            target = panel["next_trading_date"]
+            articles = pd.DataFrame([
+                dict(ticker=panel["tickers"][0], title="Tin trước giờ mở cửa", sapo="",
+                     published_at=f"{target} 07:45", ingested_at=f"{target}T{at}+07:00", url=at)
+                for at in ("08:00:00", "08:35:00.567", "08:50:00")
+            ])
+            with (patch.object(store, "load_news", return_value=articles),
+                  patch.dict("os.environ", RADAR_SENTIMENT="keyword")):
+                provisional = build_live_panel_and_next_step(store, window_size=30, fevd_horizon=1)
+                sealed = build_live_panel_and_next_step(
+                    store, window_size=30, fevd_horizon=1, latest_issue=(target, f"{target}T08:23:00+07:00"))
+            self.assertEqual(provisional["aligned_news"]["forecast_date"].eq(target).sum(), 2)
+            self.assertEqual(sealed["aligned_news"]["url"].tolist(), ["08:00:00"])
 
             # Giả lập kênh news_features 8 chiều để test huấn luyện 2-seed Event-Gated P6 vs M0 nhanh trên CPU
             t_len, n_stocks = panel["y"].shape
@@ -294,16 +308,31 @@ class EnsembleIncrementalBaselineAndSchedulerTests(unittest.TestCase):
             triggered_soon = flows.run_scheduler_step(cfg, now_vn=t_pre + timedelta(minutes=1))
             self.assertEqual(triggered_soon, [])
 
-            # Sau cooldown 6 phút -> tự động retry và thành công
+            # Thiếu checkpoint, giá cũ hoặc chưa chốt không được chiếm slot thành công.
+            for minute, state in [
+                (6, {"status": "checkpoint_missing"}),
+                (12, {"status": "stale"}),
+                (18, {"status": "ready", "forecast_status": "PROVISIONAL"}),
+            ]:
+                with patch("src.radar.flows.task_sync_news", return_value={"new_articles": 0}), \
+                     patch("src.radar.flows.task_refresh_serving_state", return_value=state), \
+                     patch.object(LiveRadarStore, "bootstrap_from_research", return_value={}):
+                    self.assertEqual(flows.run_scheduler_step(cfg, now_vn=t_pre + timedelta(minutes=minute)), ["pre_market"])
+                self.assertFalse(store.has_succeeded_slot("2026-01-06", "pre_market"))
+
+            # Lần thứ 5 đã chốt đúng ngày.
             with patch("src.radar.flows.task_sync_news", return_value={"new_articles": 1}), \
-                 patch("src.radar.flows.task_refresh_serving_state", return_value={"status": "checkpoint_missing"}), \
+                 patch("src.radar.flows.task_refresh_serving_state", return_value={
+                     "status": "ready", "forecast_status": "SEALED_PREMARKET", "next_trading_date": "2026-01-06"
+                 }) as refresh, \
                  patch.object(LiveRadarStore, "bootstrap_from_research", return_value={}):
-                triggered_retry = flows.run_scheduler_step(cfg, now_vn=t_pre + timedelta(minutes=6))
+                triggered_retry = flows.run_scheduler_step(cfg, now_vn=t_pre + timedelta(minutes=24))
+                self.assertTrue(refresh.call_args.kwargs["seal_premarket"])
             self.assertEqual(triggered_retry, ["pre_market"])
             self.assertTrue(store.has_succeeded_slot("2026-01-06", "pre_market"))
 
             # Đã thành công -> bỏ qua ở các nhịp sau
-            self.assertEqual(flows.run_scheduler_step(cfg, now_vn=t_pre + timedelta(minutes=15)), [])
+            self.assertEqual(flows.run_scheduler_step(cfg, now_vn=t_pre + timedelta(minutes=24)), [])
 
     def test_async_jobs_admin_token_and_freshness(self):
         f_stale = compute_freshness("2025-12-31", now_ict=datetime(2026, 1, 6, 16, 0, tzinfo=ICT))
@@ -312,6 +341,8 @@ class EnsembleIncrementalBaselineAndSchedulerTests(unittest.TestCase):
 
         f_ok = compute_freshness("2026-01-06", now_ict=datetime(2026, 1, 6, 16, 0, tzinfo=ICT))
         self.assertFalse(f_ok["is_stale"])
+        future = compute_freshness("2026-12-31", datetime(2026, 12, 31, 15, 29, tzinfo=ICT))
+        self.assertTrue(future["is_stale"])
 
         with TemporaryDirectory() as tmp:
             cfg = _make_cfg(Path(tmp), admin_token="secret-123")

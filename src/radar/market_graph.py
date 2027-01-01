@@ -28,7 +28,7 @@ from src.spillover_graph.graph_refinement import blend_static_dynamic_graph, top
 
 from .calendar import next_business_date
 from .config import get_ticker_exchange, get_ticker_price_limit
-from .news_alignment import annotate_forecast_dates
+from .news_alignment import ICT, annotate_forecast_dates
 from .plugins import SCORE_COLUMNS, get_sentiment_plugin
 from .storage import LiveRadarStore, atomic_write_parquet
 
@@ -142,6 +142,13 @@ def _load_or_update_spillover_cache(
     return sector_spillover, a_raw_seq, theta_next, a_stock_next
 
 
+def isolate_nodes(matrix, enabled):
+    """Retain each node's index, with no messages between masked and usable nodes."""
+    allowed = enabled[..., :, None] & enabled[..., None, :]
+    result = np.where(allowed, matrix, 0.0)
+    return result / np.maximum(result.sum(axis=-1, keepdims=True), 1e-8)
+
+
 def build_live_panel_and_next_step(
     store: LiveRadarStore,
     window_size: int | None = None,
@@ -150,6 +157,8 @@ def build_live_panel_and_next_step(
     gamma_model: float | None = None,
     gamma_contagion_view: float = 0.25,
     checkpoint: dict | None = None,
+    latest_issue: tuple[str, str] | None = None,
+    universe: dict | None = None,
 ) -> dict:
     """
     Xây dựng toàn bộ Tensor lịch sử + Lát cắt dự báo cho phiên giao dịch kế tiếp (next_trading_date):
@@ -196,6 +205,11 @@ def build_live_panel_and_next_step(
     valid_dates = all_dates[offset:]
     next_date = next_business_date(all_dates[-1])
 
+    if store.rolling:
+        if (len(set(tickers)) != len(tickers) or len(market_df) != len(all_dates) * len(tickers)
+                or market_df.duplicated(["trading_date", "ticker"]).any()):
+            raise ValueError("Mỗi phiên phải có đúng một vị trí cho từng mã của phiên bản rổ.")
+        market_df["is_imputed"] |= market_df["volume"].le(0)
     observed_df = ~market_df.pivot(index="trading_date", columns="ticker", values="is_imputed").loc[
         valid_dates, tickers
     ].astype(bool)
@@ -241,16 +255,17 @@ def build_live_panel_and_next_step(
         .unstack("sector")[sector_names]
         .sort_index()
         .ffill()
-        .bfill()
-        .fillna(0.0)
     )
     stock_pivot = (
         clean_mkt.pivot(index="trading_date", columns="ticker", values="sigma_gk_obs")[tickers]
         .sort_index()
         .ffill()
-        .bfill()
-        .fillna(0.0)
     )
+    if not store.rolling:
+        sector_pivot = sector_pivot.bfill()
+        stock_pivot = stock_pivot.bfill()
+    sector_pivot = sector_pivot.fillna(0.0)
+    stock_pivot = stock_pivot.fillna(0.0)
     sector_values = sector_pivot.to_numpy(dtype=np.float64)
     stock_values = stock_pivot.to_numpy(dtype=np.float64)
 
@@ -268,6 +283,15 @@ def build_live_panel_and_next_step(
         horizon=horizon,
     )
 
+    if store.rolling:
+        # The graph for t may only use availability known by close t-1.
+        known = ~market_df.pivot(index="trading_date", columns="ticker", values="is_imputed")[tickers].to_numpy(bool)
+        enabled = known[offset-1:-1]
+        enabled_next = known[-1].copy()
+        if universe is not None:
+            enabled_next &= np.array([universe["members"][tk]["status"] == "ACTIVE" for tk in tickers])
+        a_raw_seq = np.where(enabled[:, :, None] & enabled[:, None, :], a_raw_seq, 0.0)
+        a_stock_next = np.where(enabled_next[:, None] & enabled_next[None, :], a_stock_next, 0.0)
     a_sparse_hist = topk_sparsify(a_raw_seq, top_k=top_k, add_self_loop=True, normalize=True)
     a_model_hist = blend_static_dynamic_graph(a_static_norm, a_sparse_hist, gamma=gamma_model, normalize=True)
     a_contagion_hist = blend_static_dynamic_graph(
@@ -279,6 +303,12 @@ def build_live_panel_and_next_step(
     a_contagion_next = blend_static_dynamic_graph(
         a_static_norm, a_sparse_next, gamma=gamma_contagion_view, normalize=True
     )
+
+    if store.rolling:
+        a_model_hist = isolate_nodes(a_model_hist, enabled)
+        a_contagion_hist = isolate_nodes(a_contagion_hist, enabled)
+        a_model_next = isolate_nodes(a_model_next, enabled_next)
+        a_contagion_next = isolate_nodes(a_contagion_next, enabled_next)
 
     # Kênh tin tức theo mốc cắt trước ATO (premarket_cutoff, mặc định 08:50 ICT)
     plugin = get_sentiment_plugin()
@@ -294,6 +324,11 @@ def build_live_panel_and_next_step(
                 pass
 
     panel_dates = all_dates + [next_date]
+    # Reconstruct only information available at issue time. Never move old backfills
+    # into the current news bucket merely because they were downloaded today.
+    if latest_issue and latest_issue[0] == next_date and "ingested_at" in news:
+        seen = pd.to_datetime(news["ingested_at"], format="mixed", utc=True, errors="coerce")
+        news = news.loc[seen <= pd.Timestamp(latest_issue[1])]
     news_aligned = annotate_forecast_dates(
         news,
         panel_dates,
@@ -301,6 +336,12 @@ def build_live_panel_and_next_step(
         enforce_ingested=False,
     )
     if not news_aligned.empty:
+        if "ingested_at" in news_aligned:
+            h, m = store.config.premarket_cutoff
+            cutoff = pd.Timestamp(next_date, tz=ICT).replace(hour=h, minute=m)
+            target = news_aligned["forecast_date"] == next_date
+            seen = pd.to_datetime(news_aligned.loc[target, "ingested_at"], format="mixed", utc=True, errors="coerce")
+            news_aligned.loc[seen.index[~(seen < cutoff)], "forecast_date"] = None
         news_for_panel = news_aligned.dropna(subset=["forecast_date"]).copy()
         news_for_panel["trading_date"] = news_for_panel["forecast_date"]
     else:
@@ -322,6 +363,8 @@ def build_live_panel_and_next_step(
 
     return {
         **extra,
+        "universe": universe,
+        "aligned_news": news_aligned,
         "sent_panel": aligned,
         "fresh_news_mask_hist": fresh_news_mask_hist,
         "fresh_news_mask_next": fresh_news_mask_next,
@@ -384,6 +427,13 @@ def compute_spillover_analytics(panel: dict, target_date: str | None = None) -> 
         sec_mat = sec_seq[idx]
         stock_adj = panel["A_contagion"][idx]
         tsi_current = float(tsi_series[idx])
+
+    universe = panel.get("universe")
+    if universe and chosen_date == next_date:
+        positions = [i for i, tk in enumerate(tickers) if tk in universe["active"]]
+        tickers = [tickers[i] for i in positions]
+        sectors = [sectors[i] for i in positions]
+        stock_adj = stock_adj[np.ix_(positions, positions)]
 
     # Bảng To / From / Net Spillover cấp ngành (đơn vị %)
     sec_pct = sec_mat * 100.0

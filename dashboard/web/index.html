@@ -64,10 +64,20 @@
         <strong>Lưu ý sử dụng:</strong> Dự báo đo <strong>biên độ dao động trong phiên (Garman–Klass)</strong> cho phiên kế tiếp, không dự báo chiều tăng/giảm giá và không phải khuyến nghị mua/bán cổ phiếu.
       </div>
       <div class="kpi-grid" id="radar-kpis"></div>
+      <details id="rolling-panel" class="card" hidden>
+        <summary>Rổ động <span id="rolling-summary"></span></summary>
+        <p id="rolling-window" class="hint"></p>
+        <div id="rolling-sectors"></div>
+        <p class="hint" id="rolling-exclusions"></p>
+        <p class="hint">Core xét lại mỗi 6 tháng, Satellite mỗi quý và dự phòng mỗi tháng. Hệ thống kiểm tra dữ liệu từng phiên. Dấu * đánh dấu mã tạm loại hoặc đã rời rổ.</p>
+      </details>
       <div class="grid-2-asym">
         <div class="card watch">
           <div class="card-header">
             <h2>Bảng theo dõi <span id="row-count" aria-live="polite"></span></h2>
+            <select id="role-filter" class="input-sm" aria-label="Lọc nhóm" hidden>
+              <option value="ALL">Cả hai nhóm</option><option value="CORE">Core</option><option value="SATELLITE">Satellite</option>
+            </select>
             <button id="saved-only" aria-pressed="false">★ Đã lưu</button>
           </div>
           <div class="filter-row">
@@ -185,6 +195,7 @@
 
     <!-- TAB 3: LIVE PAPER-TRADING & VN T+2.5 BACKTEST -->
     <section id="tab-portfolio" class="tab-panel">
+      <p class="hint rolling-context" hidden>Mô phỏng lịch sử dùng toàn bộ tập mã của mô hình. Kết quả không phản ánh lịch sử thay đổi rổ Core và Satellite.</p>
       <div class="card" id="published-results" hidden>
         <div class="card-header"><div>
           <h2>Kết quả công bố · Preperiod</h2>
@@ -385,6 +396,17 @@
 
     <!-- TAB 4: MLOPS, DRIFT MONITORING & DATA AUDIT -->
     <section id="tab-mlops" class="tab-panel">
+      <p class="hint rolling-context" hidden>Biểu đồ mô hình dùng toàn bộ tập mã. Nhật ký trước phiên chỉ chấm những mã trong rổ đã chốt từng ngày.</p>
+      <div class="card" id="membership-metrics" hidden>
+        <h3>Sai số dự báo theo rổ</h3>
+        <p class="hint" id="replay-summary"></p>
+        <p class="hint" id="forward-summary"></p>
+        <div class="table-wrap">
+          <table><thead><tr><th>Ngành</th><th>Số quan sát hồi cứu</th><th>QLIKE hồi cứu</th><th>Số quan sát đã chốt</th><th>QLIKE đã chốt</th></tr></thead>
+            <tbody id="membership-scores"></tbody>
+          </table>
+        </div>
+      </div>
       <div class="kpi-grid overview" id="mlops-summary"></div>
       <div id="drift-banner" class="alert-banner">Đang kiểm tra độ ổn định của mô hình…</div>
 

@@ -64,7 +64,7 @@ def competition_status(store, champion, challenger):
 
 
 def issue_forecasts(store, panel, predictions, now=None, fresh_counts: dict[str, int] | None = None):
-    """Niêm phong dự báo chính thức CHỈ trong khung trước giờ mở cửa của chính ngày mục tiêu (today == target, < 09:00 ICT).
+    """Niêm phong dự báo chính thức từ 08:00 đến trước 09:00 ICT của ngày mục tiêu.
 
     Không đóng băng sớm vào 15:45 chiều hôm trước để tin tức qua đêm đến sáng 08:00-08:50 luôn được đưa vào dự báo!
     Lần niêm phong hợp lệ đầu tiên trước 09:00 sáng ngày mục tiêu là bất biến (INSERT OR IGNORE).
@@ -73,22 +73,31 @@ def issue_forecasts(store, panel, predictions, now=None, fresh_counts: dict[str,
     target = panel["next_trading_date"]
     source = panel["last_closed_date"]
     today = now.date().isoformat()
-    if target != next_business_date(source) or today != target or now.hour >= 9:
+    if target != next_business_date(source) or today != target or now.hour != 8:
         return False
     if len(predictions) != 2:
         raise ValueError("Cần hai lần huấn luyện khác nhau.")
+    universe = panel.get("universe")
+    selected = set(universe["active"] if universe else panel["tickers"])
+    if not selected or not selected.issubset(panel["tickers"]):
+        raise ValueError("Rổ chốt rỗng hoặc lệch trục mã.")
     values = {}
     for run, preds in predictions.items():
         if len(preds) != len(panel["tickers"]) or not np.isfinite(preds).all() or np.any(preds <= 0):
             raise ValueError("Dự báo không hợp lệ.")
-        values[run] = dict(zip(panel["tickers"], map(float, preds)))
+        values[run] = {tk: float(v) for tk, v in zip(panel["tickers"], preds) if tk in selected}
     issued_iso = now.isoformat()
     if fresh_counts is None and "sent_panel" in panel:
         cnt_row = panel["sent_panel"]["news_count"][-1]
-        fresh_counts = {tk: int(c) for tk, c in zip(panel["tickers"], cnt_row)}
+        fresh_counts = {tk: int(c) for tk, c in zip(panel["tickers"], cnt_row) if tk in selected}
     receipt_hash = _compute_receipt_hash(target, issued_iso, values, fresh_counts)
     store.ensure_schema()
     with store._connect() as conn:
+        if universe:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute("SELECT snapshot FROM universe_snapshots WHERE target_date=?", (target,)).fetchone()
+            if not row or json.loads(row[0]) != universe:
+                raise RuntimeError("Rổ đã thay đổi trong khi suy luận. Cần chạy lại trước khi chốt.")
         inserted = conn.execute(
             """INSERT OR IGNORE INTO paired_forecasts
                (target_date, issued_at, pair_key, champion_run, forecasts, receipt_hash, fresh_counts)
@@ -106,7 +115,7 @@ def issue_forecasts(store, panel, predictions, now=None, fresh_counts: dict[str,
         return inserted.rowcount == 1
 
 
-def frozen_forecasts(store, panel, runs):
+def frozen_forecasts(store, panel, runs, fallback=None):
     store.ensure_schema()
     with store._connect() as conn:
         row = conn.execute(
@@ -116,7 +125,11 @@ def frozen_forecasts(store, panel, runs):
     if not row:
         return None
     saved = json.loads(row["forecasts"])
-    return [np.array([saved[run][tk] for tk in panel["tickers"]]) for run in runs]
+    selected = set((panel.get("universe") or {}).get("active", panel["tickers"]))
+    if any(set(saved[run]) != selected for run in runs):
+        raise ValueError("Rổ đã chốt không khớp dự báo lưu trong SQLite.")
+    return [np.array([saved[run][tk] if tk in selected else (fallback[i][j] if fallback is not None else np.nan)
+                      for j, tk in enumerate(panel["tickers"])]) for i, run in enumerate(runs)]
 
 
 def score_forecasts(store, panel, now=None):
@@ -135,7 +148,7 @@ def score_forecasts(store, panel, now=None):
         scored = 0
         for row in pending:
             day = row["target_date"]
-            if day not in indices or (day == today and now.hour < 15):
+            if day not in indices or (day == today and (now.hour, now.minute) < (15, 30)):
                 continue
             i = indices[day]
             forecasts = json.loads(row["forecasts"])
@@ -145,7 +158,8 @@ def score_forecasts(store, panel, now=None):
                 if (panel["observed"][i, j] and isfinite(y) and y >= 0
                         and all(ticker in preds for preds in forecasts.values())):
                     actuals[ticker] = y
-            if len(actuals) < ceil(MIN_COVERAGE * len(panel["tickers"])):
+            issued_count = len(next(iter(forecasts.values())))
+            if not issued_count or len(actuals) < ceil(MIN_COVERAGE * issued_count):
                 continue
             scores = {run: mean(compute_pointwise_qlike(y, preds[tk]) for tk, y in actuals.items())
                       for run, preds in forecasts.items()}
@@ -167,7 +181,7 @@ def list_forward_log(
     store.ensure_schema()
     with store._connect() as conn:
         rows = conn.execute(
-            """SELECT target_date, issued_at, pair_key, champion_run, scored_at, actuals, scores,
+            """SELECT target_date, issued_at, pair_key, champion_run, scored_at, actuals, scores, forecasts,
                       receipt_hash, fresh_counts
                FROM paired_forecasts ORDER BY target_date DESC LIMIT ?""",
             (int(limit),),
@@ -191,6 +205,7 @@ def list_forward_log(
                 "receipt_hash": r["receipt_hash"] or "",
                 "scored_at": r["scored_at"],
                 "n_actuals": len(actuals),
+                "n_issued": len(next(iter(json.loads(r["forecasts"]).values()))),
                 "fresh_news_tickers": sum(1 for v in fresh.values() if int(v or 0) > 0),
                 "champion_qlike": round(float(champ_q), 6) if champ_q is not None else None,
                 "challenger_qlike": round(float(chal_q), 6) if chal_q is not None else None,

@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 import torch
@@ -81,6 +82,30 @@ class CompetitionTests(unittest.TestCase):
         self.assertEqual(self.status()["sessions"], 1)
         self.assertEqual(self.status()["challenger_qlike"], 0.)
         self.assertEqual(self.status()["last_scored"], "2026-01-05")
+
+    def test_bootstrap_does_not_seal_and_api_detects_another_workers_issue(self):
+        state = dict(panel=self.panel, runs=self.runs, champion_meta={"run_id": "v3"},
+                     challenger_meta={"run_id": "v2"}, next_pred=self.pred["v3"], challenger_next=self.pred["v2"])
+        sig = self.svc._current_signature()
+        with (patch.object(self.store, "bootstrap_from_research", return_value={}),
+              patch.object(self.svc, "_get_or_compute_state", return_value=state),
+              patch.object(self.svc, "_materialize_ledgers"),
+              patch.object(self.svc, "_freshness_info", return_value={"is_stale": False}),
+              patch("src.radar.service.issue_forecasts") as issue):
+            self.svc.ensure_ready()
+            issue.assert_not_called()
+            self.svc.ensure_ready(seal_premarket=True)
+            issue.assert_called_once()
+        other = RadarService(self.svc.config)
+        self.assertTrue(issue_forecasts(other.store, self.panel, self.pred, self.at(8)))
+        self.assertNotEqual(sig, self.svc._current_signature())
+
+    def test_unsealed_forecast_expires_after_open_even_with_fresh_prices(self):
+        with patch("src.radar.service.datetime") as clock:
+            clock.now.return_value = self.at(9)
+            state = {"panel": self.panel}
+            self.assertEqual(self.svc._forecast_status(state, {"is_stale": False}), "MISSED_PREMARKET")
+            self.assertEqual(self.svc._forecast_status(state, {"is_stale": True}), "STALE")
 
     def test_reporting_only_uses_latest_twenty_valid_sessions(self):
         for _ in range(12):

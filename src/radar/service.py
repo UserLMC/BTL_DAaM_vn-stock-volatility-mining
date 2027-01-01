@@ -37,7 +37,6 @@ from .mlflow_registry import (
     predict_with_saved_st_gat_detailed,
 )
 from .model_comparison import research_comparison
-from .news_alignment import annotate_forecast_dates
 from .plugins import ASPECT_NAMES, get_plugin_status
 from .quant_engine import (
     compute_capped_inverse_variance_weights,
@@ -45,6 +44,9 @@ from .quant_engine import (
     simulate_vn_portfolio,
 )
 from .storage import LiveRadarStore
+from .rolling import snapshot, history
+from .universe_version import verify_pair
+from .rolling_evaluation import monitoring
 
 ICT = timezone(timedelta(hours=7))
 
@@ -76,9 +78,11 @@ def compute_freshness(last_closed_date: str, now_ict: datetime | None = None) ->
                 missed += 1
             cur += timedelta(days=1)
 
-    is_stale = missed >= 1
+    is_stale = last_d != expected
     expected_iso = expected.isoformat()
-    if is_stale:
+    if last_d > expected:
+        msg = f"Giá ngày {last_closed_date} vượt quá phiên đã đóng gần nhất ({expected_iso})."
+    elif is_stale:
         msg = (
             f"Dữ liệu giá đóng cửa mới đến {last_closed_date}, chậm {missed} phiên so với phiên đóng cửa gần nhất ({expected_iso})."
         )
@@ -115,7 +119,12 @@ class RadarService:
         ]
         files.append(self.registry.baselines_cache_path)
         files.append(self.registry.registry_dir / BASELINE_MODELS_FILE)
-        return (ohlcv_m, news_m, *(p.stat().st_mtime_ns if p.exists() else 0 for p in files))
+        files.extend((self.store.vnindex_path, self.store.tickers_path))
+        files.append(self.store.live_dir / "universe_events.csv")
+        files.append(self.store.live_dir / "official_events.csv")
+        files.append(self.registry.registry_dir / "universe.json")
+        return (ohlcv_m, news_m, *(p.stat().st_mtime_ns if p.exists() else 0 for p in files),
+                self.store.edit_revision() if self.store.rolling else 0, self.store.latest_issue())
 
     def require_checkpoint(self) -> None:
         missing = self.registry.missing_champion_files()
@@ -125,8 +134,13 @@ class RadarService:
                 "Hãy khôi phục bộ checkpoint và metadata cùng phiên bản rồi nhấn Thử lại. "
                 "VieVolatility không tự huấn luyện."
             )
+        if self.store.rolling is True:
+            try:
+                verify_pair(self.store)
+            except (ValueError, OSError, KeyError) as exc:
+                raise CheckpointUnavailable(f"Không thể xác nhận phiên bản rổ. {exc}") from exc
 
-    def ensure_ready(self) -> dict:
+    def ensure_ready(self, *, seal_premarket: bool = False) -> dict:
         boot = self.store.bootstrap_from_research(force=False)
         try:
             state = self._get_or_compute_state()
@@ -139,22 +153,24 @@ class RadarService:
             }
         issued = False
         scored = score_forecasts(self.store, state["panel"])
-        if state["challenger_meta"]:
+        freshness = self._freshness_info(state["panel"]["last_closed_date"])
+        if seal_premarket and state["challenger_meta"] and not freshness["is_stale"]:
             issued = issue_forecasts(
                 self.store,
                 state["panel"],
                 dict(zip(state["runs"], (state["next_pred"], state["challenger_next"]))),
             )
-            if issued:
-                state["forecast_status"] = "SEALED_PREMARKET"
+            # Re-read the winning record even if another worker won INSERT OR IGNORE.
+            state = self._get_or_compute_state()
         self._materialize_ledgers(state)
         return {
             "bootstrap": boot,
-            "status": "ready",
+            "status": "stale" if freshness["is_stale"] else "ready",
+            "freshness": freshness,
             "training": None,
             "last_closed_date": state["panel"]["last_closed_date"],
             "next_trading_date": state["panel"]["next_trading_date"],
-            "forecast_status": state.get("forecast_status", "PROVISIONAL"),
+            "forecast_status": self._forecast_status(state, freshness),
             "champion_version": state["champion_meta"].get("version", "v1"),
             "paired_sessions_scored": scored,
             "paired_forecast_issued": issued,
@@ -194,7 +210,20 @@ class RadarService:
             return self._cached_state
 
         bundle, challenger = self.registry.load_active_bundles()
-        panel = build_live_panel_and_next_step(self.store, checkpoint=bundle["hyperparams"])
+        universe = None
+        if self.store.rolling:
+            meta = self.store.load_tickers()
+            version = verify_pair(self.store)
+            axis = sorted(meta.ticker)
+            if any(not b or list(b["tickers"]) != axis for b in (bundle, challenger)):
+                raise CheckpointUnavailable("Hai mô hình phải dùng đúng trục mã của rổ.")
+            universe = snapshot(self.store, self.store.load_ohlcv(), dict(zip(meta.ticker, meta.sector)), version)
+            if universe.get("pool_version", version["pool_version"]) != version["pool_version"]:
+                raise CheckpointUnavailable("Phiên đã chốt bằng phiên bản rổ khác.")
+        panel = build_live_panel_and_next_step(self.store, checkpoint=bundle["hyperparams"],
+                                               latest_issue=sig[-1], universe=universe)
+        if universe and universe["target_date"] != panel["next_trading_date"]:
+            raise RuntimeError("Dữ liệu giá thay đổi giữa lúc chọn rổ và suy luận.")
         detail = self._infer_bundle(bundle, panel)
         hist_preds = detail["hist_preds"]
         next_pred = detail["next_pred"]
@@ -207,14 +236,18 @@ class RadarService:
             hp = challenger["hyperparams"]
             other = panel
             if any(hp.get(k) != panel[k] for k in ("window_size", "fevd_horizon", "top_k", "gamma")):
-                other = build_live_panel_and_next_step(self.store, checkpoint=hp)
+                other = build_live_panel_and_next_step(self.store, checkpoint=hp, latest_issue=sig[-1], universe=universe)
                 if any(other[k] != panel[k] for k in ("tickers", "dates", "next_trading_date")):
                     raise ValueError("Hai mô hình phải dự báo cùng phiên và cùng rổ.")
             challenger_next = self._infer_bundle(challenger, other)["next_pred"]
-            frozen = frozen_forecasts(self.store, panel, runs)
+            frozen = frozen_forecasts(self.store, panel, runs, (next_pred, challenger_next))
             if frozen:
                 next_pred, challenger_next = frozen
                 forecast_status = "SEALED_PREMARKET"
+        for pred in (next_pred, challenger_next):
+            if pred is not None and (np.shape(pred) != (len(panel["tickers"]),)
+                                     or not np.isfinite(pred).all() or np.any(pred <= 0)):
+                raise ValueError("Dự báo biến động thiếu mã, không hữu hạn hoặc không dương.")
         spill_latest = compute_spillover_analytics(panel, target_date=panel["next_trading_date"])
 
         self._cached_state = {
@@ -310,9 +343,13 @@ class RadarService:
 
         recent_start = max(10, len(dates) - 25)
         forecast_rows: list[dict] = []
+        universe = panel.get("universe")
+        membership = {u["target_date"]: set(u["active"]) for u in history(self.store, 26)} if universe else {}
 
         for ti in range(recent_start, len(dates)):
             for ni, tk in enumerate(tickers):
+                if universe and (tk not in membership.get(dates[ti], ()) or not panel["observed"][ti, ni]):
+                    continue
                 pv = float(hist_preds[ti, ni])
                 rv = float(y_np[ti, ni])
                 hist_col = y_np[:ti, ni]
@@ -344,6 +381,8 @@ class RadarService:
 
         ti_next = len(dates)
         for ni, tk in enumerate(tickers):
+            if universe and tk not in universe["active"]:
+                continue
             pv = float(next_pred[ni])
             pct = float(np.mean(y_np[:, ni] <= pv) * 100.0)
             regime = (
@@ -371,7 +410,7 @@ class RadarService:
                 }
             )
 
-        self.store.upsert_forecasts(forecast_rows)
+        self.store.upsert_forecasts(forecast_rows, replace_pending=next_date if universe else None)
         self._materialize_paper(panel, hist_preds, state=state)
 
     def _materialize_paper(self, panel, hist_preds, state: dict | None = None):
@@ -532,6 +571,18 @@ class RadarService:
     def _forecast_state(self):
         return self._get_or_compute_state()
 
+    def _forecast_status(self, state: dict, freshness: dict) -> str:
+        if self.research_mode:
+            return "REPLAY"
+        if freshness["is_stale"]:
+            return "STALE"
+        if state.get("forecast_status") == "SEALED_PREMARKET":
+            return "SEALED_PREMARKET"
+        now = datetime.now(ICT)
+        if state["panel"]["next_trading_date"] == now.date().isoformat() and now.hour >= 9:
+            return "MISSED_PREMARKET"
+        return "PROVISIONAL"
+
     def _freshness_info(self, last_closed_date: str) -> dict:
         if self.research_mode:
             return {
@@ -558,17 +609,29 @@ class RadarService:
             except Exception:
                 model_age_days = None
 
+        status = self._forecast_status(state, freshness)
+        news_sync = {} if self.research_mode else self.store.news_sync_status()
+        degraded = status == "MISSED_PREMARKET" or news_sync.get("status") in {"partial", "unverified"}
+        universe = panel.get("universe") or {}
+        sectors = universe.get("sector_health", {})
+        degraded |= any(row["status"] != "OK" or row["gaps"] for row in sectors.values())
         return {
-            "status": "ok",
+            "status": "stale" if freshness["is_stale"] else ("degraded" if degraded else "ok"),
             "service": "VieVolatility",
             "cohort": self.config.cohort,
             "research_mode": self.research_mode,
             "last_closed_date": panel["last_closed_date"],
             "next_trading_date": panel["next_trading_date"],
-            "forecast_status": "REPLAY" if self.research_mode else state.get("forecast_status", "PROVISIONAL"),
+            "forecast_status": status,
+            "news_sync": news_sync,
             "freshness": freshness,
             "model_age_days": model_age_days,
-            "n_tickers": len(panel["tickers"]),
+            "n_tickers": len((panel.get("universe") or {}).get("active", panel["tickers"])),
+            "model_tickers": len(panel["tickers"]),
+            "universe_mode": "rolling" if panel.get("universe") else "fixed",
+            "universe_revision": (panel.get("universe") or {}).get("revision"),
+            "pool_version": universe.get("pool_version"),
+            "sector_health": sectors,
             "total_sessions": len(panel["dates"]),
             "storage": self.store.engine_info(),
             "last_job_runs": [] if self.research_mode else self.store.get_recent_jobs(limit=5),
@@ -603,12 +666,19 @@ class RadarService:
         cnt_arr = state["sent_panel"]["news_count"]
         shock_arr = state["sent_panel"]["news_shock"]
 
-        suggested_w = compute_capped_inverse_variance_weights(next_pred)
+        universe = panel.get("universe")
+        selected = set(universe["active"] if universe else tickers)
+        indices = [i for i, tk in enumerate(tickers) if tk in selected]
+        suggested_w = np.zeros_like(next_pred)
+        if indices:
+            suggested_w[indices] = compute_capped_inverse_variance_weights(next_pred[indices])
 
         rows = []
         ti_next = len(dates)
         y_tail_252 = y_np[-252:]
         for ni, tk in enumerate(tickers):
+            if tk not in selected:
+                continue
             pv = float(next_pred[ni])
             pl = float(next_low[ni])
             ph = float(next_high[ni])
@@ -626,6 +696,9 @@ class RadarService:
             rows.append(
                 {
                     "ticker": tk,
+                    **({"trend": [round(float(y)*100,3) if obs else None
+                                  for y,obs in zip(y_np[-20:,ni],panel["observed"][-20:,ni])]} if universe else {}),
+                    "role": universe["members"][tk]["role"] if universe else "FIXED",
                     "sector": sectors[ni],
                     "exchange": exchanges[ni],
                     "price_limit_pct": round(float(price_limits[ni]) * 100.0, 1),
@@ -656,16 +729,12 @@ class RadarService:
             )
         rows.sort(key=lambda r: r["pred_daily_vol_pct"], reverse=True)
 
-        news_df = self.store.load_news()
+        news_df = self.store.load_news() if self.research_mode else panel["aligned_news"]
+        if universe and not news_df.empty:
+            news_df = news_df[news_df.ticker.isin(selected)]
         recent_news = []
         if not news_df.empty:
-            if not self.research_mode:
-                news_df = annotate_forecast_dates(
-                    news_df,
-                    dates + [next_date],
-                    cutoff_hm=self.config.premarket_cutoff,
-                )
-            else:
+            if self.research_mode:
                 news_df = news_df.copy()
                 news_df["forecast_date"] = news_df["trading_date"].astype(str).str.slice(0, 10)
             latest_n = news_df.sort_values("trading_date", ascending=False).head(25).copy()
@@ -680,14 +749,17 @@ class RadarService:
         high_cnt = sum(1 for r in rows if r["risk_regime"] == "HIGH")
         elev_cnt = sum(1 for r in rows if r["risk_regime"] == "ELEVATED")
         fresh_tickers_cnt = sum(1 for r in rows if r["has_fresh_news"])
-        mean_ann_vol = round(float(np.mean([r["pred_ann_vol_pct"] for r in rows])), 2)
+        mean_ann_vol = round(float(np.mean([r["pred_ann_vol_pct"] for r in rows])), 2) if rows else None
 
+        freshness = self._freshness_info(panel["last_closed_date"])
         return {
             "target_date": next_date,
+            "universe": universe,
             "research_mode": self.research_mode,
             "last_closed_date": panel["last_closed_date"],
-            "forecast_status": "REPLAY" if self.research_mode else state.get("forecast_status", "PROVISIONAL"),
-            "freshness": self._freshness_info(panel["last_closed_date"]),
+            "forecast_status": self._forecast_status(state, freshness),
+            "freshness": freshness,
+            "news_sync": {} if self.research_mode else self.store.news_sync_status(),
             "champion_model": {
                 "name": state["champion_meta"].get("model_name", "ST-GAT (Price + Graph)"),
                 "version": state["champion_meta"].get("version", "v1"),
@@ -712,12 +784,14 @@ class RadarService:
         state = self._forecast_state()
         panel = state["panel"]
         tk = ticker.upper()
-        if tk not in panel["tickers"]:
+        if tk not in (panel.get("universe") or {}).get("active", panel["tickers"]):
             raise KeyError(f"Mã {tk} không thuộc danh mục theo dõi.")
         ni = panel["tickers"].index(tk)
         dates = panel["dates"][-lookback:]
         next_date = panel["next_trading_date"]
         realized = (panel["y"].numpy()[-lookback:, ni] * 100.0).round(4).tolist()
+        if panel.get("universe"):
+            realized = [y if obs else None for y,obs in zip(realized,panel["observed"][-lookback:,ni])]
         predicted = (state["hist_preds"][-lookback:, ni] * 100.0).round(4).tolist()
         har = self._baseline(state, "HAR-RV")
         har_pred = []
@@ -732,14 +806,12 @@ class RadarService:
         exchanges = panel.get("exchanges") or [get_ticker_exchange(t) for t in panel["tickers"]]
         price_limits = panel.get("price_limits") or [get_ticker_price_limit(t, ex) for t, ex in zip(panel["tickers"], exchanges)]
 
-        news_df = self.store.load_news()
+        news_df = self.store.load_news() if self.research_mode else panel["aligned_news"]
         tk_news = []
         if not news_df.empty:
             sub = news_df[news_df["ticker"] == tk].copy()
             if not sub.empty:
-                if not self.research_mode:
-                    sub = annotate_forecast_dates(sub, panel["dates"] + [next_date], cutoff_hm=self.config.premarket_cutoff)
-                else:
+                if self.research_mode:
                     sub["forecast_date"] = sub["trading_date"].astype(str).str.slice(0, 10)
                 sub = sub.sort_values("trading_date", ascending=False).head(15)
                 sub["used_in_next_forecast"] = sub["forecast_date"].astype(str) == next_date
@@ -750,6 +822,7 @@ class RadarService:
         return {
             "ticker": tk,
             "sector": panel["sectors"][ni],
+            "forecast_status": self._forecast_status(state, self._freshness_info(panel["last_closed_date"])),
             "exchange": exchanges[ni],
             "price_limit_pct": round(float(price_limits[ni]) * 100.0, 1),
             "next_trading_date": next_date,
@@ -1140,6 +1213,7 @@ class RadarService:
 
         return {
             "active_models": active_models,
+            "membership_metrics": monitoring(self.store, state) if panel.get("universe") else None,
             "research_comparison": research_comparison(self.config, active_models),
             "competition": comp,
             "freshness": self._freshness_info(panel["last_closed_date"]),

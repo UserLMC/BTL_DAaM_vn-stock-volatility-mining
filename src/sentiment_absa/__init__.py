@@ -9,15 +9,14 @@ import pandas as pd
 import torch
 
 from src.radar.plugins import ASPECT_NAMES, SCORE_COLUMNS, KeywordAspectSentimentV1
-from src.settings import PROJECT
 from .encoder import BACKBONE, CHECKPOINT, REVISION, ROOT, Encoder
 from .labels import CLASSES
 from .model import AspectModel, aspect_scores
 
 
 def _live_cache_path() -> Path:
-    live_dir = Path(os.environ.get("RADAR_LIVE_DIR", PROJECT / "data/live")).resolve()
-    return live_dir / "absa_live_cache.parquet"
+    from src.radar.config import get_radar_config
+    return get_radar_config().live_dir / "absa_live_cache.parquet"
 
 
 class PhoBertABSA(KeywordAspectSentimentV1):

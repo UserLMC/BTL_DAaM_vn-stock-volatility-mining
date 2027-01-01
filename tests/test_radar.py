@@ -116,6 +116,7 @@ class QuantEngineVNTests(unittest.TestCase):
             ("2025-01-24", "2025-02-03"), ("2025-12-31", "2026-01-05"),
             ("2026-02-13", "2026-02-23"), ("2026-08-28", "2026-09-03"),
             ("2026-11-23", "2026-11-25"), ("2027-02-03", "2027-02-11"),
+            ("2026-12-31", "2027-01-04"),
         ]:
             with self.subTest(last=last):
                 self.assertEqual(next_business_date(last), expected)

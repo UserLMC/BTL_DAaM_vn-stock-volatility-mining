@@ -58,6 +58,10 @@ class LiveRadarStore:
         self.tickers_path = self.live_dir / "tickers_live.csv"
         self.db_path = self.config.sqlite_path
 
+    @property
+    def rolling(self) -> bool:
+        return (self.live_dir / "rolling.enabled").is_file()
+
     def ensure_schema(self) -> None:
         self.live_dir.mkdir(parents=True, exist_ok=True)
         self.config.registry_dir.mkdir(parents=True, exist_ok=True)
@@ -89,6 +93,12 @@ class LiveRadarStore:
                     fresh_counts TEXT
                 );
                 CREATE INDEX IF NOT EXISTS paired_window ON paired_forecasts(pair_key, target_date);
+
+                CREATE TABLE IF NOT EXISTS universe_snapshots (
+                    target_date TEXT PRIMARY KEY,
+                    source_date TEXT NOT NULL,
+                    snapshot TEXT NOT NULL
+                );
 
                 CREATE TABLE IF NOT EXISTS job_runs (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -178,6 +188,17 @@ class LiveRadarStore:
             self._ensure_column(conn, "paired_forecasts", "receipt_hash", "TEXT")
             self._ensure_column(conn, "paired_forecasts", "fresh_counts", "TEXT")
             self._ensure_column(conn, "paper_nav_history", "unsettled_cash_vnd", "REAL DEFAULT 0.0")
+            if self.rolling:
+                conn.execute("""CREATE TABLE IF NOT EXISTS live_edits (
+                    id INTEGER PRIMARY KEY, created TEXT NOT NULL, effective TEXT NOT NULL,
+                    ticker TEXT NOT NULL, action TEXT NOT NULL, replacement TEXT, role TEXT,
+                    reason TEXT NOT NULL)""")
+
+    def edit_revision(self):
+        with self._connect() as conn:
+            if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='live_edits'").fetchone():
+                self.ensure_schema()
+            return conn.execute("SELECT COALESCE(MAX(id),0) FROM live_edits").fetchone()[0]
 
     @staticmethod
     def _ensure_column(conn: sqlite3.Connection, table: str, column: str, ddl: str) -> None:
@@ -205,6 +226,31 @@ class LiveRadarStore:
             and self.db_path.exists()
         )
 
+    def latest_issue(self) -> tuple[str, str] | None:
+        """The scheduler may have sealed a forecast without changing any parquet file."""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT target_date, issued_at FROM paired_forecasts ORDER BY target_date DESC LIMIT 1"
+            ).fetchone()
+        return tuple(row) if row else None
+
+    def news_sync_status(self) -> dict:
+        with self._connect() as conn:
+            row = conn.execute(
+                """SELECT created_at, category, details_json FROM audit_events
+                   WHERE category IN ('DAILY_NEWS_SYNC','NEWS_SCRAPE_ERROR') ORDER BY id DESC LIMIT 1"""
+            ).fetchone()
+        if not row:
+            return {"status": "unknown"}
+        details = json.loads(row["details_json"] or "{}")
+        errors = details.get("errors_by_source", details.get("counts", {}))
+        failed = row["category"] == "NEWS_SCRAPE_ERROR"
+        return {
+            "status": "unverified" if failed else ("partial" if details.get("scrape_errors") else "ok"),
+            "checked_at": row["created_at"],
+            "errors_by_source": errors,
+        }
+
     def engine_info(self) -> dict:
         return {
             "analytics_engine": "duckdb+parquet" if HAS_DUCKDB else "pyarrow+parquet",
@@ -225,6 +271,8 @@ class LiveRadarStore:
                 "last_trading_date": str(ohlcv["trading_date"].max()),
             }
 
+        if self.rolling:
+            raise RuntimeError("Kho rolling thiếu tệp, cần khôi phục đúng phiên bản rổ.")
         src_dir = self.config.research_data_dir / "processed"
         ohlcv_df = pd.read_parquet(src_dir / "market_ohlcv_vol.parquet").sort_values(
             ["ticker", "trading_date"]
@@ -407,12 +455,14 @@ class LiveRadarStore:
             result.append(item)
         return result
 
-    def upsert_forecasts(self, records: list[dict]) -> None:
-        if not records:
+    def upsert_forecasts(self, records: list[dict], *, replace_pending: str | None = None) -> None:
+        if not records and not replace_pending:
             return
         self.ensure_schema()
         now = utc_now_iso()
         with self._connect() as conn:
+            if replace_pending:
+                conn.execute("DELETE FROM forecast_ledger WHERE target_date=? AND realized_vol IS NULL", (replace_pending,))
             conn.executemany(
                 """
                 INSERT INTO forecast_ledger (

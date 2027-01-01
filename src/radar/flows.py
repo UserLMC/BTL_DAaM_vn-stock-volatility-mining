@@ -17,7 +17,8 @@ from .alerts import AlertDispatcher
 from .calendar import is_trading_day
 from .config import RadarConfig, get_radar_config
 from .ingestion import sync_market_data_incremental, sync_news_incremental
-from .service import RadarService
+from .service import RadarService, compute_freshness
+from .exchange_notices import sync_notices
 
 try:
     from prefect import flow, task  # type: ignore
@@ -56,8 +57,8 @@ def task_sync_news(service: RadarService, max_pages: int | None = None) -> dict:
 
 
 @task(name="refresh-forecasts-and-paper-ledger")
-def task_refresh_serving_state(service: RadarService) -> dict:
-    state = service.ensure_ready()
+def task_refresh_serving_state(service: RadarService, *, seal_premarket: bool = False) -> dict:
+    state = service.ensure_ready(seal_premarket=seal_premarket)
     if state["status"] == "checkpoint_missing":
         print(state["message"], flush=True)
     return state
@@ -85,7 +86,20 @@ def _run_tracked_job(
         started_at=started_at,
     )
     try:
+        notices = None
+        if service.store.rolling is True:
+            notices = sync_notices(service.store, fetch_pending=False)
         result = runner()
+        if notices:
+            result["exchange_notices"] = notices
+        state = result.get("state", {})
+        if slot_name and state.get("status") != "ready":
+            raise RuntimeError(state.get("message") or state.get("freshness", {}).get("message")
+                               or "Dự báo chưa sẵn sàng.")
+        if slot_name == "pre_market" and (
+            state.get("next_trading_date") != day or state.get("forecast_status") != "SEALED_PREMARKET"
+        ):
+            raise RuntimeError(f"Chưa chốt được dự báo trước giờ mở cửa cho {day}.")
         service.store.record_job_finish(job_id, status="SUCCESS", summary=result)
         return {**result, "job_id": job_id}
     except Exception as exc:
@@ -178,10 +192,18 @@ def pre_market_forecast_flow(
     service = RadarService(config or get_radar_config())
 
     def _run():
-        service.store.bootstrap_from_research(force=False)
+        boot = service.store.bootstrap_from_research(force=False)
+        market_res = None
+        if boot.get("last_trading_date") and compute_freshness(boot["last_trading_date"])["is_stale"]:
+            market_res = task_sync_market(service)
+        elif service.store.rolling is True:
+            last = service.store.load_ohlcv()
+            last = last[last.trading_date == boot.get("last_trading_date")]
+            if last.data_source.isin(["provider_gap", "quarantined_ohlc"]).any():
+                market_res = task_sync_market(service, allow_reverify_last=True)
         news_res = task_sync_news(service, max_pages=max_news_pages)
-        serving_res = task_refresh_serving_state(service)
-        if serving_res.get("status") == "ready":
+        serving_res = task_refresh_serving_state(service, seal_premarket=True)
+        if serving_res.get("paired_forecast_issued"):
             try:
                 radar = service.get_pre_market_radar()
                 AlertDispatcher(service.config, service.store).send_premarket_brief(radar)
@@ -190,6 +212,7 @@ def pre_market_forecast_flow(
         return {
             "flow": "pre_market_forecast",
             "prefect_enabled": HAS_PREFECT,
+            "market": market_res,
             "news": news_res,
             "state": serving_res,
         }
@@ -286,5 +309,22 @@ def run_scheduler_daemon(poll_seconds: int = 30) -> None:
 
     print("[Radar Scheduler] Đang lắng nghe lịch giao dịch HOSE (múi giờ UTC+7, lưu trạng thái SQLite)...", flush=True)
     while True:
+        cfg = get_radar_config()
         run_scheduler_step(cfg)
+        now = datetime.now(ICT)
+        if (now.hour,now.minute) >= (18,35):
+            from .storage import LiveRadarStore
+            store=LiveRadarStore(cfg)
+            key=now.date().isoformat()
+            if store.rolling and _should_attempt_slot(store,key,"market_scan",now.astimezone(timezone.utc)):
+                from .management import scan
+                from filelock import FileLock
+                previous,_=store.get_slot_attempts(key,"market_scan")
+                job=store.record_job_start("market_scan",key,"market_scan",previous+1)
+                try:
+                    with FileLock(str(store.live_dir/"admin.lock"),timeout=0):
+                        result=scan(store,automatic=True)
+                    store.record_job_finish(job,"SUCCESS",summary=result)
+                except Exception as exc:
+                    store.record_job_finish(job,"FAILED",error_text=str(exc))
         time.sleep(poll_seconds)

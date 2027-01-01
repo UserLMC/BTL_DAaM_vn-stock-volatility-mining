@@ -10,6 +10,7 @@ from contextlib import asynccontextmanager
 import csv
 import io
 import os
+import secrets
 import threading
 from typing import Literal
 
@@ -28,6 +29,11 @@ from .flows import (
     pre_market_forecast_flow,
 )
 from .service import CheckpointUnavailable, RadarService
+from .rolling import history
+from .discovery import check_candidate
+from .job_results import feedback
+from . import management
+from filelock import FileLock, Timeout
 
 DASHBOARD_DIR = PROJECT_ROOT / "dashboard/web"
 
@@ -38,8 +44,9 @@ _active_job_id: int | None = None
 
 def get_service() -> RadarService:
     global _service_singleton
-    if _service_singleton is None:
-        _service_singleton = RadarService(get_radar_config())
+    cfg = get_radar_config()
+    if _service_singleton is None or _service_singleton.store.live_dir != cfg.live_dir:
+        _service_singleton = RadarService(cfg)
     return _service_singleton
 
 
@@ -47,6 +54,7 @@ def get_service() -> RadarService:
 async def lifespan(_app: FastAPI):
     provider = _app.dependency_overrides.get(get_service, get_service)
     svc = provider()
+    management.init_key(svc)
     state = svc.ensure_ready()
     if state["status"] == "checkpoint_missing":
         print(state["message"], flush=True)
@@ -82,15 +90,111 @@ class JobTriggerRequest(BaseModel):
     max_news_pages: int = Field(default=1, ge=1, le=5, description="Số trang tin quét mỗi mã.")
 
 
-def _verify_admin_token(x_radar_token: str | None = Header(default=None)) -> None:
-    expected = get_radar_config().admin_token
-    if expected and x_radar_token != expected:
+def _verify_admin_token(x_radar_token: str | None = Header(default=None), service=Depends(get_service)) -> None:
+    expected = management.admin_key(service)
+    if service.store.rolling and not expected:
+        raise HTTPException(status_code=503, detail="Chưa cấu hình khóa quản lý.")
+    if expected and not secrets.compare_digest((x_radar_token or "").encode(),expected.encode()):
         raise HTTPException(status_code=401, detail="Thiếu hoặc sai X-Radar-Token.")
 
 
 @app.get("/api/v1/auth/status", tags=["System"])
-def api_auth_status():
-    return {"admin_token_required": bool(get_radar_config().admin_token)}
+def api_auth_status(service=Depends(get_service)):
+    return {"admin_token_required": bool(management.admin_key(service))}
+
+
+def _manager(service=Depends(get_service), _auth=Depends(_verify_admin_token)):
+    if service.research_mode or not service.store.rolling:
+        raise HTTPException(409, "Quản lý chỉ dành cho bản live động.")
+    return service
+
+
+class EditRequest(BaseModel):
+    revision: str
+    edit_id: int
+    target: str
+    action: Literal["REMOVE","PAUSE","RESTORE"]
+    ticker: str
+    replacement: str | None = None
+    reason: str = Field(min_length=1,max_length=300)
+
+
+class ControlRequest(BaseModel):
+    target: int = Field(ge=7,le=10)
+    auto_build: bool
+
+
+class BuildRequest(BaseModel):
+    additions: dict[str,str] = Field(default_factory=dict)
+    version: str = ""
+
+
+@app.get("/api/v1/admin/state")
+def admin_state(service=Depends(_manager)):
+    return JSONResponse(management.overview(service),headers={"Cache-Control":"no-store"})
+
+
+class CandidateRequest(BaseModel):
+    ticker: str = Field(pattern="^[A-Z0-9]{2,10}$")
+    sector: str = Field(min_length=1, max_length=80)
+
+
+@app.post("/api/v1/admin/check")
+def admin_check(body: CandidateRequest, service=Depends(_manager)):
+    store = service.store
+    try:
+        with FileLock(str(store.live_dir / "admin.lock"), timeout=0):
+            return check_candidate(store, body.ticker, body.sector)
+    except Timeout as exc:
+        raise HTTPException(409, "Đang cập nhật rổ. Hãy thử lại sau.") from exc
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@app.post("/api/v1/admin/edits")
+def admin_edits(body: EditRequest, service=Depends(_manager)):
+    try:
+        with FileLock(str(service.store.live_dir / "admin.lock"),timeout=0):
+            service._forecast_state()
+            result=management.edit(service.store,**body.model_dump())
+            service._forecast_state()
+            return result
+    except (Timeout,ValueError) as e:
+        raise HTTPException(409, "Đang cập nhật rổ." if isinstance(e,Timeout) else str(e)) from e
+
+
+@app.post("/api/v1/admin/settings")
+def admin_settings(body: ControlRequest, service=Depends(_manager)):
+    store=service.store
+    try:
+        with FileLock(str(store.live_dir / "admin.lock"),timeout=0):
+            management.save_json(store.live_dir/"control.json",body.model_dump())
+            store.log_audit(category="DISCOVERY_SETTINGS",severity="INFO",message="Cập nhật cấu hình quét",details=body.model_dump())
+    except Timeout as exc:
+        raise HTTPException(409,"Đang cập nhật rổ.") from exc
+    return body
+
+
+@app.post("/api/v1/admin/tasks/{operation}")
+def admin_task(operation: Literal["scan","build","activate"],body: BuildRequest, service=Depends(_manager)):
+    store=service.store
+    lock_path=str(store.live_dir/"admin.lock")
+    if operation=="activate":
+        try:
+            with FileLock(lock_path,timeout=0):
+                return management.activate(service,body.version)
+        except (ValueError,Timeout) as exc:
+            raise HTTPException(409,"Đang cập nhật rổ." if isinstance(exc,Timeout) else str(exc)) from exc
+    job=store.record_job_start("universe_"+operation)
+    def worker():
+        try:
+            with FileLock(lock_path,timeout=0):
+                result=management.scan(store) if operation=="scan" else management.build(store,body.additions)
+            store.record_job_finish(job,"SUCCESS",summary=result)
+        except Exception as exc:
+            store.record_job_finish(job,"FAILED",error_text="Đang có tác vụ khác." if isinstance(exc,Timeout) else str(exc))
+    threading.Thread(target=worker,daemon=True).start()
+    return JSONResponse({"job_id":job},status_code=202)
 
 
 @app.get("/api/v1/ready", tags=["System"])
@@ -110,6 +214,14 @@ def api_health(service: RadarService = Depends(get_service)):
 @app.get("/api/v1/radar/latest", tags=["Risk Radar"])
 def api_pre_market_radar(service: RadarService = Depends(get_service)):
     return service.get_pre_market_radar()
+
+
+@app.get("/api/v1/radar/universe", tags=["Risk Radar"])
+def api_universe(limit: int = Query(default=1, ge=1, le=250), service: RadarService = Depends(get_service)):
+    if service.research_mode or not service.store.rolling:
+        return {"mode": "fixed", "snapshots": []}
+    service._forecast_state()
+    return {"mode": "rolling", "snapshots": history(service.store, limit)}
 
 
 @app.get("/api/v1/radar/ticker/{ticker}", tags=["Risk Radar"])
@@ -222,7 +334,7 @@ def api_forward_log(
         buf = io.StringIO()
         fields = [
             "target_date", "issued_at", "receipt_hash", "scored_at",
-            "n_actuals", "fresh_news_tickers", "champion_qlike", "challenger_qlike", "delta_qlike",
+            "n_actuals", "n_issued", "fresh_news_tickers", "champion_qlike", "challenger_qlike", "delta_qlike",
         ]
         writer = csv.DictWriter(buf, fieldnames=fields, lineterminator="\n")
         writer.writeheader()
@@ -291,10 +403,15 @@ def api_trigger_job(
 
 
 @app.get("/api/v1/jobs/{job_id}", tags=["Orchestration"])
-def api_job_status(job_id: int, service: RadarService = Depends(get_service)):
+def api_job_status(job_id: int, service: RadarService = Depends(get_service),
+                   x_radar_token: str | None = Header(default=None)):
+    if service.store.rolling:
+        _verify_admin_token(x_radar_token,service)
     job = service.store.get_job_run(job_id)
     if job is None:
         raise HTTPException(status_code=404, detail=f"Không tìm thấy job_id={job_id}.")
+    if service.store.rolling:
+        job.update(feedback(job))
     return job
 
 
@@ -303,8 +420,20 @@ if DASHBOARD_DIR.exists():
 
 
 @app.get("/", include_in_schema=False)
-def serve_dashboard_root():
-    index_file = DASHBOARD_DIR / "index.html"
+def serve_dashboard_root(service=Depends(get_service)):
+    index_file = DASHBOARD_DIR / ("live.html" if service.store.rolling and not service.research_mode else "index.html")
     if index_file.exists():
         return FileResponse(index_file)
     return JSONResponse({"message": "VieVolatility API đang hoạt động. Xem /docs."})
+
+
+@app.get("/admin", include_in_schema=False)
+def serve_admin(service=Depends(get_service)):
+    if service.research_mode or not service.store.rolling:
+        raise HTTPException(404)
+    return FileResponse(DASHBOARD_DIR / "admin.html",headers={"Cache-Control":"no-store"})
+
+
+@app.get("/details", include_in_schema=False)
+def serve_details():
+    return FileResponse(DASHBOARD_DIR / "index.html")

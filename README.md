@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/UserLMC/BTL_DAaM_vn-stock-volatility-mining/actions/workflows/pr-checks.yml"><img alt="Kiểm tra trên GitHub Actions" src="https://github.com/UserLMC/BTL_DAaM_vn-stock-volatility-mining/actions/workflows/pr-checks.yml/badge.svg?branch=developing" /></a>
+  <a href="https://github.com/UserLMC/BTL_DAaM_vn-stock-volatility-mining/actions/workflows/pr-checks.yml"><img alt="Kiểm tra trên GitHub Actions" src="https://github.com/UserLMC/BTL_DAaM_vn-stock-volatility-mining/actions/workflows/pr-checks.yml/badge.svg?branch=main" /></a>
   <img alt="Python 3.11" src="https://img.shields.io/badge/Python-3.11-3776AB?logo=python&amp;logoColor=white" />
   <img alt="PyTorch" src="https://img.shields.io/badge/PyTorch-ST--GAT-EE4C2C?logo=pytorch&amp;logoColor=white" />
   <img alt="PhoBERT-ABSA" src="https://img.shields.io/badge/NLP-PhoBERT--ABSA-6842A1" />
@@ -28,26 +28,41 @@
 
 Dự án nghiên cứu liệu nội dung tin tức tiếng Việt có giúp dự báo **mức biến động trong phiên** của cổ phiếu hay không. Mô hình ST-GAT kết hợp lịch sử giá, đồ thị lan truyền giữa các ngành và đặc trưng tin tức do PhoBERT trích xuất.
 
-## Demo live trên nhánh `developing`
+## Chạy bản live trên máy local
 
-Nhánh này giữ API, kho mô hình và bộ lập lịch cho phiên giao dịch tiếp theo. Để trình bày với dữ liệu cố định, dùng nhánh `main`.
+Yêu cầu **Python 3.11**, cài `requirements/prod.txt` (cài thêm `requirements/absa.txt` nếu chấm tin bằng PhoBERT) và đã có kho mô hình cục bộ (`data/live/`, kho rổ động đang kích hoạt đọc qua `data/live/rolling.active`). Mở **hai cửa sổ PowerShell** tại thư mục gốc dự án trong cùng môi trường:
 
-Chuẩn bị [checkpoint và dữ liệu cục bộ](docs/dashboard.md#mở-dashboard-bằng-python) trước khi chạy. Với Docker, sao chép `.env.example` thành `.env` nếu chưa có, kiểm tra thư mục trọng số rồi làm theo [hướng dẫn vận hành](src/radar/README.md). Lệnh sau khởi động cả API và bộ lập lịch.
-
-```sh
-docker compose up --build -d --wait
+```powershell
+# Cửa sổ 1: API và giao diện Dashboard
+conda activate dev_env
+Remove-Item Env:RADAR_LIVE_DIR -ErrorAction SilentlyContinue
+$env:RADAR_SENTIMENT = "phobert"
+python -m uvicorn src.radar.api:app --host 127.0.0.1 --port 8000
 ```
 
-Mở [Dashboard](http://127.0.0.1:8000). Bộ lập lịch chạy trên máy đang bật Docker, lấy tin lúc 08:00 và cập nhật giá đóng cửa lúc 15:45 theo giờ Việt Nam trong ngày giao dịch. Dừng bằng `docker compose down`.
-
-Nếu chạy trực tiếp bằng Python, cài `requirements/prod.txt` và chuẩn bị kho mô hình theo [hướng dẫn](docs/dashboard.md). Mở hai terminal tại thư mục dự án, mỗi cửa sổ chạy một lệnh sau trong cùng môi trường.
-
-```sh
-python -m uvicorn src.radar.api:app --host 127.0.0.1 --port 8000
+```powershell
+# Cửa sổ 2: Bộ lập lịch đồng bộ và chốt dự báo tự động (giờ Việt Nam)
+conda activate dev_env
+Remove-Item Env:RADAR_LIVE_DIR -ErrorAction SilentlyContinue
+$env:RADAR_SENTIMENT = "phobert"
 python -m src.radar.cli scheduler
 ```
 
-Lịch tự động trên máy chỉ hoạt động khi tiến trình scheduler đang chạy. GitHub Actions chỉ chạy lịch trên nhánh mặc định. Dữ liệu cá nhân, kho mô hình và `.env` nằm ngoài Git.
+- **Truy cập:** [Bản tin](http://127.0.0.1:8000/) · [Phân tích sâu](http://127.0.0.1:8000/details) · [Quản lý](http://127.0.0.1:8000/admin) (khóa lấy từ `RADAR_ADMIN_TOKEN` hoặc `data/live/radar-admin.key`) · [Hướng dẫn thao tác](http://127.0.0.1:8000/static/guide.html).
+- **Lịch tự động cục bộ (khi scheduler đang chạy):** quét tin và chốt dự báo từ `08:15`, cập nhật giá đóng cửa `15:40`, kiểm tra & sao lưu `18:00`, quét danh mục thị trường `18:35`.
+- **Chạy bằng Docker (tuỳ chọn):** sao chép `.env.example` thành `.env`, chuẩn bị thư mục trọng số rồi chạy `docker compose up --build -d --wait` (dừng bằng `docker compose down`).
+- Xem chi tiết [luồng dự báo, rổ động, khởi tạo kho mới và giới hạn vận hành](docs/radar-live.md) · [hướng dẫn vận hành](src/radar/README.md).
+
+### Bản phát lại nghiên cứu (dữ liệu cố định 31/12/2025)
+
+Nếu chỉ muốn trình bày kết quả nghiên cứu mà không cần kho `data/live/` hay PhoBERT cục bộ:
+
+```sh
+python -m pip install -r requirements/demo.txt
+python -m src.radar.research
+```
+
+Mở [http://127.0.0.1:8000](http://127.0.0.1:8000/) để xem bản phát lại `Preperiod-2025.1` (chỉ đọc, chặn đồng bộ). Dừng bằng `Ctrl+C`.
 
 ## Kết quả nghiên cứu
 

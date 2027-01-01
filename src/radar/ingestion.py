@@ -31,6 +31,7 @@ from .calendar import is_trading_day, next_business_date
 from .news_alignment import align_to_forecast_session, extend_calendar, parse_published_ict
 from .plugins import SCORE_COLUMNS, get_sentiment_plugin, normalize_vi_text
 from .storage import LiveRadarStore, atomic_write_parquet
+from .rolling import overrides
 
 ICT = timezone(timedelta(hours=7))
 VIETCAP_HISTORY_URL = "https://trading.vietcap.com.vn/api/chart/OHLCChart/gap-chart"
@@ -316,13 +317,17 @@ def sync_market_data_incremental(
     secondary_fetcher: Callable[[str, str], dict | None] | None = None,
     allow_reverify_last: bool = False,
 ) -> dict:
-    """Đồng bộ OHLCV mới nhất cho VNINDEX + 30 mã với cửa sổ lấp khoảng trống tự động (Watermark Backfill)."""
+    """Đồng bộ giá VNINDEX và các mã của phiên bản đang dùng."""
     if not store.is_bootstrapped():
         store.bootstrap_from_research()
 
     existing_ohlcv = store.load_ohlcv()
     existing_vni = store.load_vnindex()
     tickers_meta = store.load_tickers()
+    rolling = store.rolling is True
+    if rolling and (store.config.registry_dir / "champion" / "checkpoint.pt").exists():
+        from .universe_version import verify_pair
+        verify_pair(store)
 
     last_date = str(existing_vni["trading_date"].max())
     eff_count_back = int(count_back) if count_back is not None else compute_dynamic_count_back(last_date)
@@ -355,7 +360,13 @@ def sync_market_data_incremental(
         now = datetime.now(ICT)
         cutoff = now.date() if (now.hour, now.minute) >= (15, 30) else now.date() - timedelta(days=1)
         vni_fetched = vni_fetched[pd.to_datetime(vni_fetched["trading_date"]).dt.date <= cutoff]
-    new_dates = sorted(d for d in vni_fetched["trading_date"].tolist() if d > last_date)
+    new_dates = sorted({d for d in vni_fetched["trading_date"] if d > last_date})
+    previous = last_date
+    for day in new_dates:
+        expected = next_business_date(previous)
+        if day != expected:
+            raise RuntimeError(f"VNINDEX thiếu phiên {expected} trước {day}. Giữ nguyên kho giá.")
+        previous = day
     reverify_dates = (
         [last_date]
         if (allow_reverify_last and not new_dates and last_date in set(vni_fetched["trading_date"]))
@@ -400,6 +411,12 @@ def sync_market_data_incremental(
     reconciled_count = 0
     quarantined_count = 0
     suspended_count = 0
+    provider_gaps = []
+    blocked = {}
+    if rolling:
+        for day in target_dates:
+            states = overrides(store, day, set(tickers_meta.ticker))
+            blocked[day] = {tk for tk, status in states.items() if status != "ACTIVE"}
 
     for meta in tickers_meta.to_dict(orient="records"):
         tk = str(meta["ticker"])
@@ -407,10 +424,18 @@ def sync_market_data_incremental(
         icb_code = str(meta.get("icbCode2", ""))
         cur_tk_df = existing_ohlcv[existing_ohlcv["ticker"] == tk].sort_values("trading_date").copy()
 
-        fetched_tk = fetch_history(tk, eff_count_back)
+        skip = rolling and all(tk in blocked[day] for day in target_dates)
+        try:
+            fetched_tk = cur_tk_df.iloc[:0] if skip else fetch_history(tk, eff_count_back)
+        except RuntimeError:
+            if not rolling:
+                raise
+            store.log_audit(category="MISSING_PROVIDER", ticker=tk, severity="WARNING",
+                            message="Không tải được nến. Tạm loại khỏi dự báo, giữ trục mô hình.")
+            fetched_tk = cur_tk_df.iloc[:0]
         provider = fetched_tk.attrs.get("provider", "vietcap")
         if provider == "dnse" and (fetched_tk["trading_date"].min() > last_date
-                                   or fetched_tk["trading_date"].max() < target_dates[-1]):
+                                   or (not rolling and fetched_tk["trading_date"].max() < target_dates[-1])):
             raise RuntimeError(f"DNSE thiếu dữ liệu {tk} để ghép với phiên {last_date}. Giữ nguyên kho giá.")
         if session is not None and custom_fetcher is None:
             sleep(0.12)
@@ -421,15 +446,14 @@ def sync_market_data_incremental(
             full_fetched = fetch_history(tk, max(len(cur_tk_df) + len(target_dates) + 30, 1800))
             full_provider = full_fetched.attrs.get("provider", "vietcap")
             full_map = full_fetched.set_index("trading_date")
-            if full_provider == "dnse":
-                observed_dates = cur_tk_df.loc[~cur_tk_df["is_imputed"].astype(bool), "trading_date"]
-                if not set(observed_dates).issubset(full_map.index) or target_dates[-1] not in full_map.index:
-                    raise RuntimeError(f"DNSE thiếu lịch sử đã quan sát của {tk}. Giữ nguyên kho giá.")
+            observed_dates = cur_tk_df.loc[~cur_tk_df["is_imputed"].astype(bool), "trading_date"]
+            if not set(observed_dates).issubset(full_map.index) or target_dates[-1] not in full_map.index:
+                raise RuntimeError(f"{full_provider.upper()} thiếu lịch sử đã quan sát của {tk}. Giữ nguyên kho giá.")
             all_target_dates = sorted(set(cur_tk_df["trading_date"]).union(target_dates))
             rebuilt_rows = []
             prev_c = float(cur_tk_df["close"].iloc[0])
             for d_str in all_target_dates:
-                if d_str in full_map.index:
+                if d_str in full_map.index and tk not in blocked.get(d_str, ()):
                     r = full_map.loc[d_str]
                     candidate_bar = {
                         "trading_date": d_str,
@@ -475,7 +499,8 @@ def sync_market_data_incremental(
                             "volume": 0.0,
                             "is_imputed": True,
                             "is_resumption": False,
-                            "data_source": "suspended_carry",
+                            "data_source": ("provider_gap" if rolling and tk not in blocked.get(d_str, ())
+                                            else "suspended_carry"),
                             "icbCode2": icb_code,
                         }
                     )
@@ -496,8 +521,21 @@ def sync_market_data_incremental(
         prev_close = float(base_tk_df["close"].iloc[-1]) if not base_tk_df.empty else float(cur_tk_df["close"].iloc[-1])
         appended_rows = []
         for d_str in target_dates:
-            if d_str not in fetched_by_date.index:
-                suspended_count += 1
+            missing = rolling and tk not in blocked[d_str] and d_str not in fetched_by_date.index
+            if missing and sec_fn and provider != "dnse" and not fetched_tk.empty:
+                bar = sec_fn(tk, d_str)
+                if bar is not None:
+                    cols = ["open", "high", "low", "close", "volume"]
+                    fetched_by_date.loc[d_str, cols] = [bar[k] for k in cols]
+                    fallback_symbols.add(tk)
+            if d_str not in fetched_by_date.index or tk in blocked.get(d_str, ()):
+                if missing:
+                    provider_gaps.append([tk, d_str])
+                    if d_str in reverify_dates:
+                        appended_rows.append(cur_tk_df.loc[cur_tk_df.trading_date.eq(d_str)].iloc[-1].to_dict())
+                        continue
+                if not missing:
+                    suspended_count += 1
                 appended_rows.append(
                     {
                         "trading_date": d_str,
@@ -510,16 +548,17 @@ def sync_market_data_incremental(
                         "volume": 0.0,
                         "is_imputed": True,
                         "is_resumption": False,
-                        "data_source": "suspended_carry",
+                        "data_source": "provider_gap" if missing else "suspended_carry",
                         "icbCode2": icb_code,
                     }
                 )
                 store.log_audit(
-                    category="SUSPENDED_OR_MISSING_SESSION",
+                    category="PRICE_DATA_GAP" if missing else "SUSPENDED_OR_MISSING_SESSION",
                     severity="WARNING",
                     ticker=tk,
                     trading_date=d_str,
-                    message=f"Mã {tk} không có khớp lệnh trong phiên {d_str} -> giữ trục thời gian với observed=False.",
+                    message=f"Thiếu nến của {tk} phiên {d_str}. Chưa xác minh giao dịch." if missing
+                            else f"Không có nến giao dịch cho {tk} phiên {d_str}.",
                 )
                 continue
 
@@ -535,7 +574,7 @@ def sync_market_data_incremental(
                 "volume": float(r["volume"]),
                 "is_imputed": False,
                 "is_resumption": False,
-                "data_source": f"{provider}_live",
+                "data_source": "dnse_gap_fill" if missing else f"{provider}_live",
                 "icbCode2": icb_code,
             }
             checked_bar, event_type, event_details = reconcile_or_quarantine_bar(
@@ -561,6 +600,10 @@ def sync_market_data_incremental(
                     message=f"Cách ly nến lỗi chưa xác minh của {tk} phiên {d_str} để bảo vệ mô hình.",
                     details=event_details,
                 )
+            if rolling and d_str in reverify_dates and (checked_bar["is_imputed"] or checked_bar["volume"] <= 0):
+                saved = cur_tk_df.loc[cur_tk_df.trading_date.eq(d_str)].iloc[-1]
+                if not saved.is_imputed and saved.volume > 0:
+                    checked_bar = saved.to_dict()
             prev_close = float(checked_bar["close"])
             appended_rows.append(checked_bar)
 
@@ -575,6 +618,28 @@ def sync_market_data_incremental(
     if invalid_ohlc(all_ohlcv[~all_ohlcv["is_imputed"].astype(bool)]).any():
         raise RuntimeError("Data Quality Gate chặn ghi: phát hiện nến OHLC bất nhất lọt qua bước kiểm định.")
 
+    for day in target_dates:
+        rows = all_ohlcv.loc[all_ohlcv["trading_date"] == day]
+        observed = int((~rows["is_imputed"].astype(bool) & rows.volume.gt(0)).sum())
+        expected = len(tickers_meta) - len(blocked.get(day, ()))
+        if not expected or observed < 0.8 * expected:
+            raise RuntimeError(f"Phiên {day} chỉ có giá thật cho {observed}/{expected} mã. Giữ nguyên kho giá.")
+
+    # Count actual changes to stored values, not requests or provider label changes.
+    revised_tickers = []
+    index_revised = False
+    if reverify_dates:
+        fields = ["open", "high", "low", "close", "volume", "is_imputed"]
+        def last_values(frame):
+            return frame.loc[frame.trading_date.eq(last_date)].set_index("ticker")[fields].sort_index()
+
+        before, after = last_values(existing_ohlcv), last_values(all_ohlcv)
+        revised_tickers = after.index[after.ne(before.reindex(after.index)).any(axis=1)].tolist()
+        index_revised = bool(last_values(existing_vni).ne(last_values(vni_combined)).any().any())
+    observed_tickers = all_ohlcv.loc[
+        all_ohlcv.trading_date.isin(new_dates) & ~all_ohlcv.is_imputed.astype(bool) & all_ohlcv.volume.gt(0),
+        "ticker"
+    ].nunique()
     atomic_write_parquet(all_ohlcv, store.ohlcv_path)
     atomic_write_parquet(vni_combined[cols_order], store.vnindex_path)
 
@@ -585,11 +650,15 @@ def sync_market_data_incremental(
         "new_sessions": len(new_dates),
         "new_dates": new_dates,
         "reverified_dates": reverify_dates,
+        "revised_tickers": revised_tickers,
+        "index_revised": index_revised,
+        "tickers_with_new_prices": int(observed_tickers),
         "restated_tickers": restated_tickers,
         "fallback_symbols": sorted(fallback_symbols),
         "reconciled_bars": reconciled_count,
         "quarantined_bars": quarantined_count,
         "suspended_bars": suspended_count,
+        "provider_gaps": provider_gaps,
     }
     store.log_audit(
         category="DAILY_MARKET_SYNC",
@@ -686,6 +755,18 @@ def _parse_cafef_html(html_text: str) -> list[dict]:
         return parser.items
 
 
+def _get_news_page(url: str, headers: dict) -> requests.Response:
+    """Retry a transient network failure once, never retry an access denial."""
+    try:
+        response = requests.get(url, headers=headers, timeout=12)
+        if response.status_code not in {502, 503, 504}:
+            return response
+    except (requests.Timeout, requests.ConnectionError):
+        pass
+    sleep(0.5)
+    return requests.get(url, headers=headers, timeout=12)
+
+
 def _scrape_tcbs_incremental(
     ticker: str,
     known_urls: set[str],
@@ -694,16 +775,18 @@ def _scrape_tcbs_incremental(
 ) -> list[dict]:
     headers = {"User-Agent": "Mozilla/5.0", "Accept": "application/json"}
     records = []
-    now_iso = datetime.now(ICT).strftime("%Y-%m-%dT%H:%M:%S+07:00")
     for page in range(max_pages):
         url = f"https://apipubaws.tcbs.com.vn/tcanalysis/v1/ticker/{ticker}/activity-news?page={page}&size=50"
         try:
-            resp = requests.get(url, headers=headers, timeout=12)
+            resp = _get_news_page(url, headers)
             if resp.status_code != 200:
                 if errors is not None:
                     errors.append({"source": "TCBS", "ticker": ticker, "page": page, "error": f"HTTP {resp.status_code}"})
                 break
-            items = resp.json().get("listActivityNews", [])
+            items = resp.json()["listActivityNews"]
+            if not isinstance(items, list):
+                raise ValueError("TCBS trả sai định dạng danh sách tin")
+            now_iso = datetime.now(ICT).isoformat()
             if not items:
                 break
             hit_existing = False
@@ -744,19 +827,21 @@ def _scrape_cafef_incremental(
 ) -> list[dict]:
     headers = {"User-Agent": "Mozilla/5.0", "Referer": "https://cafef.vn/"}
     records = []
-    now_iso = datetime.now(ICT).strftime("%Y-%m-%dT%H:%M:%S+07:00")
     for page in range(1, max_pages + 1):
         url = (
             f"https://cafef.vn/du-lieu/Ajax/Events_RelatedNews_New.aspx"
             f"?symbol={ticker}&floorID=0&configID=0&PageIndex={page}&PageSize=30&Type=2"
         )
         try:
-            resp = requests.get(url, headers=headers, timeout=12)
-            if resp.status_code != 200 or not resp.text.strip():
-                if resp.status_code != 200 and errors is not None:
+            resp = _get_news_page(url, headers)
+            if resp.status_code != 200:
+                if errors is not None:
                     errors.append({"source": "CafeF", "ticker": ticker, "page": page, "error": f"HTTP {resp.status_code}"})
                 break
             li_items = _parse_cafef_html(resp.text)
+            if not li_items and page == 1:
+                raise ValueError("CafeF không trả danh sách tin trên trang đầu")
+            now_iso = datetime.now(ICT).isoformat()
             if not li_items:
                 break
             hit_existing = False
@@ -829,8 +914,8 @@ def sync_news_incremental(
             collected.extend(_scrape_cafef_incremental(tk, known_urls, max_pages=eff_pages, errors=scrape_errors))
             sleep(0.08)
 
+    by_src: dict[str, int] = {}
     if scrape_errors:
-        by_src: dict[str, int] = {}
         for err in scrape_errors:
             by_src[err["source"]] = by_src.get(err["source"], 0) + 1
         store.log_audit(
@@ -839,20 +924,26 @@ def sync_news_incremental(
             message=f"Gặp {len(scrape_errors)} lỗi khi cào tin ({by_src}).",
             details={"counts": by_src, "samples": scrape_errors[:10]},
         )
+        failed = {(e["source"], e["ticker"]) for e in scrape_errors}
+        if not collected and len(failed) == 2 * len(tickers_df):
+            raise RuntimeError("Cả TCBS và CafeF đều lỗi trên toàn bộ rổ. Chưa xác minh được tin mới.")
 
-    if not collected:
+    def unchanged(dropped: int = 0) -> dict:
+        summary = {
+            "status": "up_to_date", "new_articles": 0, "total_articles": len(existing_news),
+            "scrape_errors": len(scrape_errors), "errors_by_source": by_src,
+            "dropped_unparseable": dropped,
+        }
         store.log_audit(
             category="DAILY_NEWS_SYNC",
             severity="INFO",
-            message="Không phát hiện bài báo mới ngoài danh mục đã lưu.",
-            details={"scrape_errors": len(scrape_errors)},
+            message="Không có bài mới đủ điều kiện để lưu.",
+            details=summary,
         )
-        return {
-            "status": "up_to_date",
-            "new_articles": 0,
-            "total_articles": len(existing_news),
-            "scrape_errors": len(scrape_errors),
-        }
+        return summary
+
+    if not collected:
+        return unchanged()
 
     new_df = pd.DataFrame(collected)
     new_df["ticker"] = new_df["ticker"].str.upper()
@@ -860,12 +951,7 @@ def sync_news_incremental(
     known = pd.MultiIndex.from_frame(existing_news[["ticker", "url"]])
     new_df = new_df[~pd.MultiIndex.from_frame(new_df[["ticker", "url"]]).isin(known)].copy()
     if new_df.empty:
-        return {
-            "status": "up_to_date",
-            "new_articles": 0,
-            "total_articles": len(existing_news),
-            "scrape_errors": len(scrape_errors),
-        }
+        return unchanged()
 
     parsed_times = [parse_published_ict(v) for v in new_df["published_at"].tolist()]
     new_df["published_dt"] = [p[0] for p in parsed_times]
@@ -881,13 +967,7 @@ def sync_news_incremental(
         )
         new_df = new_df.loc[~invalid_time_mask].copy()
     if new_df.empty:
-        return {
-            "status": "up_to_date",
-            "new_articles": 0,
-            "total_articles": len(existing_news),
-            "dropped_unparseable": dropped_unparseable,
-            "scrape_errors": len(scrape_errors),
-        }
+        return unchanged(dropped_unparseable)
 
     # Mở rộng lịch giao dịch vượt qua ngày tin mới nhất để căn đúng phiên giao dịch & phiên dự báo.
     base_cal = sorted(set(vni_df["trading_date"].astype(str).str.slice(0, 10).tolist()))
@@ -936,6 +1016,7 @@ def sync_news_incremental(
             "new_articles": added,
             "dropped_unparseable": dropped_unparseable,
             "scrape_errors": len(scrape_errors),
+            "errors_by_source": by_src,
             "sentiment_provider": plugin.plugin_name,
         },
     )
@@ -945,4 +1026,5 @@ def sync_news_incremental(
         "total_articles": len(merged),
         "dropped_unparseable": dropped_unparseable,
         "scrape_errors": len(scrape_errors),
+        "errors_by_source": by_src,
     }

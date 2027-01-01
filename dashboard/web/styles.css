@@ -1,3 +1,20 @@
+#rolling-panel {margin-bottom:16px;padding:14px 18px}
+#rolling-panel summary {cursor:pointer;font-weight:650;color:var(--heading)}
+#rolling-summary {color:var(--accent);font-size:13px;margin-left:10px;line-height:1.8}
+#rolling-panel .hint,.rolling-context {margin:12px 0;line-height:1.6}
+#rolling-sectors {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:10px}
+#rolling-sectors section {background:var(--bg-elev);padding:13px;border-radius:10px;font-size:13px;line-height:1.9}
+#rolling-sectors strong {display:block;margin-bottom:5px}
+#rolling-sectors div {display:grid;grid-template-columns:82px 1fr}
+#rolling-sectors span {color:var(--muted)}
+#rolling-exclusions {color:var(--warning)}
+#rolling-sectors p {margin:0 0 8px;color:var(--muted)}
+#rolling-sectors p.pool-warning {color:var(--warning);font-weight:650}
+#membership-metrics {padding:18px;margin-bottom:16px}
+#membership-metrics .table-wrap {overflow-x:auto}
+#membership-metrics th {white-space:nowrap}
+#role-filter {font-size:12px;max-width:125px}
+@media(max-width:600px){.watch .card-header {flex-wrap:wrap;gap:6px}}
 :root {
   --bg: #090f17;
   --bg-card: #111b27;

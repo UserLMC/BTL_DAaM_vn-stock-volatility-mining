@@ -502,7 +502,7 @@ Hai Notebook đầu là hai điểm vào quy trình tạo nhãn. Đợt công b�
 | [`requirements/`](../requirements/) | Môi trường cho bản phát lại, API, kiểm thử và thí nghiệm |
 | [`docs/`](./) | [Dữ liệu](data.md) · [Dashboard](dashboard.md) · [Tái thực nghiệm](reproduction.md) |
 
-[GitHub Actions](../.github/workflows/pr-checks.yml) kiểm tra khi mở, cập nhật hoặc mở lại pull request và khi push vào `developing`. Quy trình kiểm tra cú pháp, kết quả nghiên cứu công khai, dữ liệu hai rổ, độ phủ tin và kiểm thử hồi quy. [Đồng bộ Radar](../.github/workflows/daily-radar-sync.yml) lưu cấu hình cho GitHub Actions. Lịch GitHub chỉ áp dụng cho nhánh mặc định. Dùng bộ lập lịch Docker khi chạy nhánh `developing`.
+[GitHub Actions](../.github/workflows/pr-checks.yml) kiểm tra khi mở, cập nhật hoặc mở lại pull request và khi push vào `main` hoặc `developing`. Quy trình kiểm tra cú pháp, kết quả nghiên cứu công khai, dữ liệu hai rổ, độ phủ tin và kiểm thử hồi quy. Bộ lập lịch vận hành live chạy cục bộ hoặc trong Docker.
 
 ## Giới hạn nghiên cứu
 

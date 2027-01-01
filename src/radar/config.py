@@ -146,9 +146,17 @@ DEFAULT_MARKET_RULES = VNMarketRules()
 
 def get_radar_config(live_dir: Path | None = None, cohort: str | None = None) -> RadarConfig:
     cut_h, cut_m = _parse_cutoff(os.environ.get("RADAR_PREMARKET_CUTOFF", "08:50"))
+    default_dir = PROJECT_ROOT / "data/live"
+    pointer = default_dir / "rolling.active"
+    if not live_dir and not os.environ.get("RADAR_LIVE_DIR") and pointer.is_file():
+        from .universe_version import version_dir
+        version = pointer.read_text(encoding="utf-8-sig").strip()
+        default_dir = default_dir / "rolling" if version in ("", "1", "rolling") else version_dir(default_dir, version)
+        if not (default_dir / "rolling.enabled").is_file():
+            raise RuntimeError("Thiếu kho rolling đã kích hoạt.")
     cfg = RadarConfig(
         cohort=os.environ.get("RADAR_COHORT", "preperiod"),
-        live_dir=Path(os.environ.get("RADAR_LIVE_DIR", PROJECT_ROOT / "data/live")).resolve(),
+        live_dir=Path(os.environ.get("RADAR_LIVE_DIR", default_dir)).resolve(),
         mlflow_tracking_uri=os.environ.get(
             "MLFLOW_TRACKING_URI", f"file://{(PROJECT_ROOT / 'mlruns').resolve().as_posix()}"
         ),

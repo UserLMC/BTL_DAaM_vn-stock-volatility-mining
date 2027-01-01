@@ -1029,6 +1029,9 @@ class RadarModelRegistry:
                     if p6_bundle is not m0_bundle
                     else None
                 )
+                if self.store.rolling is True:
+                    from .universe_version import bind_pair
+                    bind_pair(self.store, panel["tickers"])
             run_records.append(
                 {
                     "run_id": p6_run_id, "mlflow_synced": False, "created_at": now_iso, "batch_id": batch_id,

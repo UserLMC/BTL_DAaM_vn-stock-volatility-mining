@@ -251,8 +251,10 @@ function setupTabs() {
     el("ticker-search").select();
   });
   el("risk-filter").onchange = renderRadarTable;
+  el("role-filter").onchange = renderRadarTable;
   el("reset").onclick = () => {
     el("risk-filter").value = el("sector-filter").value = "ALL";
+    el("role-filter").value = "ALL";
     el("ticker-search").value = "";
     el("saved-only").setAttribute("aria-pressed", "false");
     renderRadarTable();
@@ -273,8 +275,18 @@ function setupTabs() {
 }
 
 function setSession(data) {
+  document.querySelectorAll(".rolling-context").forEach(e => e.hidden = !data.universe && data.universe_mode !== "rolling");
   const replay = Boolean(data.research_mode);
-  el("sync-menu").hidden = replay;
+  const rolling = Boolean(data.universe || data.universe_mode === "rolling");
+  el("sync-menu").hidden = replay || rolling;
+  if (rolling && !el("live-home")) {
+    const back = document.createElement("a");
+    back.id = "live-home";
+    back.href = "/";
+    back.className = "btn";
+    back.textContent = "← Bản tin";
+    el("sync-menu").before(back);
+  }
   el("research-label").hidden = el("research-info").hidden = !replay;
   if (replay) {
     el("research-caption").textContent = "Tổng quan và Lan truyền dùng dữ liệu đến " +
@@ -284,20 +296,37 @@ function setSession(data) {
   const fresh = data.freshness;
   const staleBanner = el("stale-banner");
   if (!replay && fresh?.is_stale) {
-    el("health-pill").textContent = "Dữ liệu cũ (-" + fresh.stale_sessions + "p)";
+    el("health-pill").textContent = fresh.stale_sessions ? "Chậm " + fresh.stale_sessions + " phiên" : "Sai ngày giá";
     el("health-pill").className = "stale";
     staleBanner.hidden = false;
     staleBanner.innerHTML = '<span class="pill pill-warn">Dữ liệu cũ</span><span>' +
       escapeText(fresh.message) + ' Nhấn <strong>Đồng bộ → Bù giá và tin còn thiếu</strong> để cập nhật.</span>';
+  } else if (!replay && data.forecast_status === "MISSED_PREMARKET") {
+    el("health-pill").textContent = "Lỡ giờ chốt";
+    el("health-pill").className = "stale";
+    staleBanner.hidden = false;
+    staleBanner.textContent = "Phiên đã mở cửa. Kết quả tính lại chưa được chốt trước phiên và không được tính vào điểm live.";
+  } else if (!replay && ["partial", "unverified"].includes(data.news_sync?.status)) {
+    const sources = Object.keys(data.news_sync.errors_by_source || {}).join(", ");
+    el("health-pill").textContent = "Thiếu nguồn tin";
+    el("health-pill").className = "stale";
+    staleBanner.hidden = true;
+    const warning = "Lần quét gần nhất gặp lỗi" + (sources ? " ở " + sources : "") +
+      ". Dự báo có thể thiếu tin mới.";
+    if (staleBanner.dataset.lastWarning !== warning) showSyncNotice("Thiếu nguồn tin", warning, "error");
+    staleBanner.dataset.lastWarning = warning;
   } else {
     el("health-pill").textContent = "Đã kết nối";
     el("health-pill").className = "online";
     staleBanner.hidden = true;
+    delete staleBanner.dataset.lastWarning;
   }
   const fs = data.forecast_status || (replay ? "REPLAY" : "PROVISIONAL");
   const fsPill = el("forecast-status-pill");
   const fsMeta = {
     SEALED_PREMARKET: ["Chốt trước ATO", "pill pill-ok"],
+    STALE: ["Giá chưa hợp lệ", "pill pill-danger"],
+    MISSED_PREMARKET: ["Chưa chốt trước phiên", "pill pill-danger"],
     PROVISIONAL: ["Dự kiến · chờ tin sáng", "pill pill-warn"],
     REPLAY: ["Phát lại", "pill pill-ok"],
   }[fs] || [fs, "pill"];
@@ -311,11 +340,12 @@ function setSession(data) {
 function renderRadarTable() {
   if (!radarCache) return;
   const sec = el("sector-filter").value, level = el("risk-filter").value;
+  const role = el("role-filter").value;
   const q = el("ticker-search").value.trim().toUpperCase();
   const savedOnly = el("saved-only").getAttribute("aria-pressed") === "true";
   el("saved-only").textContent = "★ Đã lưu (" + radarCache.forecasts.filter(r => saved.has(r.ticker)).length + ")";
   const rows = radarCache.forecasts.filter(r => (!savedOnly || saved.has(r.ticker)) && (sec === "ALL" || r.sector === sec) &&
-    (level === "ALL" || r.risk_regime === level) && r.ticker.includes(q));
+    (role === "ALL" || r.role === role) && (level === "ALL" || r.risk_regime === level) && r.ticker.includes(q));
   const key = sortKey === "risk_regime" ? "vol_percentile" : sortKey;
   rows.sort((a, b) => direction * (key === "ticker" ? a.ticker.localeCompare(b.ticker) : a[key] - b[key]));
   el("row-count").textContent = rows.length + "/" + radarCache.forecasts.length;
@@ -337,7 +367,7 @@ function renderRadarTable() {
     const change = r.vol_change_vs_ma20_pct;
     const hasRange = Number.isFinite(r.pred_low_daily_vol_pct) && Number.isFinite(r.pred_high_daily_vol_pct);
     const rangeHtml = hasRange
-      ? '<span class="sub-range">80%: ' + fmt(r.pred_low_daily_vol_pct) + '–' + fmt(r.pred_high_daily_vol_pct) + '%</span>'
+      ? '<span class="sub-range">Ước tính 80% · ' + fmt(r.pred_low_daily_vol_pct) + '–' + fmt(r.pred_high_daily_vol_pct) + '%</span>'
       : "";
     const p252 = Number.isFinite(r.vol_percentile_252d) ? '<span class="sub-range">1Y: P' + Math.round(r.vol_percentile_252d) + '</span>' : "";
     const freshBadge = r.has_fresh_news ? '<span class="news-fresh-dot" title="Có tin mới đã vào dự báo">+' + Number(r.fresh_news_count || 1) + ' tin</span>' : "";
@@ -353,7 +383,7 @@ function renderRadarTable() {
       escapeText(risk[r.risk_regime] || r.risk_regime) + '</span></td><td>' + pct(r.suggested_weight_pct) + '</td>';
     tr.querySelector("button").textContent = r.ticker;
     tr.querySelector(".ex-badge").textContent = r.exchange || "HOSE";
-    tr.querySelector("small").textContent = r.sector;
+    tr.querySelector("small").textContent = r.sector + (radarCache.universe ? (r.role === "CORE" ? " · Core" : " · Satellite") : "");
     const star = tr.querySelector(".star");
     star.setAttribute("aria-pressed", saved.has(r.ticker));
     star.setAttribute("aria-label", "Lưu mã " + r.ticker);
@@ -396,7 +426,7 @@ async function loadTickerDetail(r) {
     : "—";
   const branchLabel = r.routing_branch === "MULTIMODAL" ? "Đa phương thức (có tin)" : "Giá & Đồ thị (M0)";
   el("detail-stats").innerHTML = [
-    ["Khoảng 80%", rangeStr], ["Năm hóa", pct(r.pred_ann_vol_pct)],
+    ["Khoảng ước tính 80%", rangeStr], ["Năm hóa", pct(r.pred_ann_vol_pct)],
     ["Nhánh mô hình", branchLabel], ["Nguồn lan truyền", r.top_spillover_source || "—"],
     ["Tin mới / 5 phiên", (r.fresh_news_count || 0) + " / " + r.news_count_5d],
     ["Điểm cảm xúc", fmt(r.sentiment_score)],
@@ -454,8 +484,59 @@ function renderNewsList(items) {
   }
 }
 
+function renderUniverse(u) {
+  el("rolling-panel").hidden = el("role-filter").hidden = !u;
+  if (!u) {
+    el("role-filter").value = "ALL";
+    return;
+  }
+  const members = Object.entries(u.members);
+  const count = role => members.filter(([,r]) => r.role === role && r.status === "ACTIVE").length;
+  const reserves = members.filter(([,r]) => r.role === "RESERVE" && r.status === "ACTIVE").length;
+  el("rolling-summary").textContent = u.active.length + "/" + members.length + " mã · " +
+    count("CORE") + " Core · " + count("SATELLITE") + " Satellite · " + reserves + " dự phòng đủ điều kiện";
+  el("rolling-window").textContent = "Dữ liệu từ " + dateVN(u.window_start) + " đến " + dateVN(u.source_date)
+    + " · Xếp hạng có hiệu lực từ " + dateVN(u.ranked_on)
+    + (u.pool_version ? " · Phiên bản " + u.pool_version : "");
+  const grid = el("rolling-sectors");
+  grid.replaceChildren();
+  const roles = {CORE:"Core", SATELLITE:"Satellite", RESERVE:"Dự phòng"};
+  for (const sector of [...new Set(members.map(([,r]) => r.sector))].sort()) {
+    const box = document.createElement("section");
+    const name = document.createElement("strong");
+    name.textContent = sector;
+    box.append(name);
+    const h = u.sector_health?.[sector];
+    if (h) {
+      const note = document.createElement("p");
+      note.textContent = h.available + "/5 có dự báo · " + h.reserves + " dự phòng hợp lệ"
+        + (h.gaps ? " · " + h.gaps + " lỗi dữ liệu" : "")
+        + (h.status === "LOW" ? " · Ít dự phòng" : h.status === "SHORT" ? " · Thiếu mã" : "");
+      note.className = h.status !== "OK" || h.gaps ? "pool-warning" : "";
+      box.append(note);
+    }
+    for (const [role, label] of Object.entries(roles)) {
+      const line = document.createElement("div");
+      const caption = document.createElement("span");
+      caption.textContent = label;
+      const names = members.filter(([,r]) => r.sector === sector && r.role === role)
+        .map(([tk,r]) => tk + (r.status !== "ACTIVE" ? "*" : "")).sort();
+      line.append(caption, names.join(" · ") || "—");
+      box.append(line);
+    }
+    grid.append(box);
+  }
+  const labels = {coverage:"độ phủ hoặc hoạt động thấp", missing_bar:"thiếu giá cuối phiên",
+    provider_gap:"thiếu dữ liệu nguồn", quarantined_ohlc:"giá chưa xác minh",
+    SUSPENDED:"đình chỉ", REMOVED:"đã loại"};
+  el("rolling-exclusions").textContent = members.filter(([,r]) => r.status !== "ACTIVE")
+    .map(([tk,r]) => tk + " (" + (labels[r.reason] || labels[r.status] || r.status)
+      + (r.role !== "RESERVE" ? ", giữ vị trí, tạm ẩn dự báo" : "") + ")").join(" · ");
+}
+
 async function loadRadarTab() {
   radarCache = await apiGet("/api/v1/radar/latest");
+  renderUniverse(radarCache.universe);
   setSession(radarCache);
   const k = radarCache.kpis, cm = radarCache.champion_model;
   const n = radarCache.forecasts.length;
@@ -593,7 +674,7 @@ function renderSpilloverGraph() {
   const sp = spilloverCache;
   const sectors = [...sp.sector_summary].sort((a,b) => b.net_spillover_pct-a.net_spillover_pct);
   const source = sectors[0], sink = sectors.at(-1);
-  const hub = sp.nodes.reduce((a,b) => a.pagerank > b.pagerank ? a : b);
+  const hub = sp.nodes.reduce((a,b) => a.pagerank > b.pagerank ? a : b, {ticker:"—", sector:"", pagerank:0});
   const timeline = sp.tsi_timeline.filter(r => r.trading_date <= sp.target_date);
   summaryCards("spillover", [
     ["Lan truyền thị trường", pct(sp.current_tsi_pct), regimes[sp.contagion_regime]+" · "+dateVN(sp.target_date), sparkline(timeline.map(r => r.tsi_pct))],
@@ -1007,8 +1088,32 @@ async function loadBacktestAndPaperTab() {
     .join("");
 }
 
+function renderMembershipMetrics(metrics) {
+  el("membership-metrics").hidden = !metrics;
+  if (!metrics) return;
+  const {replay: r, forward: f} = metrics;
+  el("replay-summary").textContent = r
+    ? "Hồi cứu từ " + dateVN(r.start) + " đến " + dateVN(r.end) + " · " + r.scored + "/" + r.sessions
+      + " phiên · " + r.entries + " lượt vào rổ · " + r.short_sessions + " phiên thiếu mã · QLIKE "
+      + (r.qlike ?? "—") + " · RMSE " + (r.rmse ?? "—")
+      + (r.inputs_changed ? " · Dữ liệu đã cập nhật sau lần hồi cứu" : "")
+    : "Chưa chạy hồi cứu cho phiên bản này.";
+  el("forward-summary").textContent = f.sessions
+    ? "Dự báo đã chốt trước phiên, chấm trên " + f.sessions + " phiên gần nhất của cặp mô hình."
+    : "Chưa có dự báo đã chốt đủ dữ liệu để chấm. Dấu gạch ngang biểu thị chưa có điểm.";
+  const scores = el("membership-scores");
+  scores.replaceChildren();
+  const names = new Set([...Object.keys(r?.sectors || {}), ...Object.keys(f.sectors || {})]);
+  for (const name of [...names].sort()) {
+    const a = r?.sectors[name], b = f.sectors?.[name];
+    const row = scores.insertRow();
+    for (const value of [name, a?.n, a?.qlike, b?.n, b?.qlike]) row.insertCell().textContent = value ?? "—";
+  }
+}
+
 async function loadMlopsTab() {
   const m = await apiGet("/api/v1/monitoring/overview");
+  renderMembershipMetrics(m.membership_metrics);
   const dg = m.drift_gate;
   const banner = document.getElementById("drift-banner");
   const cls = dg.status === "HEALTHY" ? "pill-ok" : ["WATCH", "BASELINE_UNAVAILABLE"].includes(dg.status) ? "pill-warn" : "pill-danger";
@@ -1104,7 +1209,7 @@ async function loadMlopsTab() {
       : "Đang chờ chấm phiên niêm phong đầu tiên giữa Champion và Challenger." + (comp.pending_date ? " Phiên chờ chốt: " + dateVN(comp.pending_date) + "." : "");
     el("competition-status").textContent = scoredText;
     el("competition-rule").textContent = win && win.train_start
-      ? `Huấn luyện: ${dateVN(win.train_start)} – ${dateVN(win.train_end)} · Kiểm thử gốc: ${dateVN(win.test_start)} – ${dateVN(win.test_end)} · Phiên live mới: ${m.oos_anchor?.live_forward_sessions || 0}.`
+      ? `Huấn luyện từ ${dateVN(win.train_start)} đến ${dateVN(win.train_end)} · Kiểm thử từ ${dateVN(win.test_start)} đến ${dateVN(win.test_end)} · ${m.oos_anchor?.live_forward_sessions || 0} phiên giá mới · ${m.competition?.sessions || 0} phiên chốt đã chấm trong cửa sổ đối chiếu.`
       : "";
   } else {
     el("competition-status").textContent = champ.model_name
@@ -1146,7 +1251,7 @@ async function loadMlopsTab() {
         <td>${escapeText(dateVN(r.target_date))}</td>
         <td>${escapeText((r.issued_at || "").slice(0, 19).replace("T", " "))}</td>
         <td><code>${escapeText((r.receipt_hash || "").slice(0, 12) || "—")}</code></td>
-        <td>${Number(r.fresh_news_tickers || 0)}/30</td>
+        <td>${Number(r.fresh_news_tickers || 0)}/${Number(r.n_issued || 30)}</td>
         <td>${r.champion_qlike != null ? fmt(r.champion_qlike, 4) : "Chờ chốt"}</td>
         <td>${r.challenger_qlike != null ? fmt(r.challenger_qlike, 4) : "—"}</td>
       </tr>`).join("") || '<tr><td colspan="6">Chưa có phiên dự báo tiến về trước nào được niêm phong trước 09:00.</td></tr>';
@@ -1238,14 +1343,16 @@ function showSyncNotice(title, message, tone = "success") {
   heading.textContent = title;
   notice.append(heading, message);
   document.getElementById("sync-notices").append(notice);
-  setTimeout(() => notice.remove(), 7000);
+  setTimeout(() => notice.remove(), 5000);
 }
 
 function syncSummary(job, { market, news, state }) {
   const date = (iso) => iso.split("-").reverse().join("/");
   if (job === "pre_market") {
     const articles = news.new_articles ? `${news.new_articles} tin mới` : "Không có tin mới";
-    return `${articles}. Đã cập nhật dự báo phiên ${date(state.next_trading_date)}.`;
+    if (state.forecast_status === "MISSED_PREMARKET") return `${articles}. Đã qua giờ chốt của phiên này.`;
+    const label = state.forecast_status === "SEALED_PREMARKET" ? "Đã chốt" : "Tạm tính";
+    return `${articles}. ${label} cho phiên ${date(state.next_trading_date)}.`;
   }
   if (job === "post_market") {
     const sessions = market.new_sessions ? `Đã thêm ${market.new_sessions} phiên` : "Không có phiên mới";
@@ -1283,6 +1390,10 @@ function bindSyncButton(id, job, pendingLabel, body = {}) {
         : kickoff;
       try {
         const refreshed = await initAll();
+        if (result.state?.status === "stale") {
+          showSyncNotice("Giá chưa cập nhật đủ", result.state.freshness.message, "warning");
+          return;
+        }
         if (result.state?.status === "checkpoint_missing") {
           showSyncNotice("Đã đồng bộ dữ liệu", "Thiếu checkpoint nên chưa cập nhật dự báo.", "warning");
           return;
@@ -1364,6 +1475,32 @@ async function initAll() {
   return showPage(current);
 }
 
+// A separate scheduler can update the store while this tab stays open overnight.
+let checkingSession = false;
+async function checkLiveSession() {
+  if (checkingSession || document.hidden || !radarCache || radarCache.research_mode) return;
+  const previous = radarCache;
+  checkingSession = true;
+  try {
+    const health = await apiGet("/api/v1/health");
+    if (previous !== radarCache) return;
+    if (health.last_closed_date !== previous.last_closed_date ||
+        (health.universe_revision || null) !== (previous.universe?.revision || null) ||
+        health.forecast_status !== previous.forecast_status ||
+        health.news_sync?.checked_at !== previous.news_sync?.checked_at ||
+        health.freshness?.expected_last_closed_date !== previous.freshness?.expected_last_closed_date) {
+      await initAll();
+    } else {
+      setSession(health);
+    }
+  } catch {
+    el("health-pill").className = "stale";
+    el("health-pill").textContent = "Mất kết nối · dữ liệu đã tải";
+  } finally {
+    checkingSession = false;
+  }
+}
+
 document.addEventListener("DOMContentLoaded", async () => {
   setupTheme();
   setupTabs();
@@ -1373,6 +1510,8 @@ document.addEventListener("DOMContentLoaded", async () => {
     adminTokenRequired = Boolean(auth.admin_token_required);
   } catch {}
   await initAll();
+  setInterval(checkLiveSession, 60000);
+  document.addEventListener("visibilitychange", checkLiveSession);
 });
 
 // Du lieu F chi o trinh duyet, tach khoi luong dong bo Radar.
