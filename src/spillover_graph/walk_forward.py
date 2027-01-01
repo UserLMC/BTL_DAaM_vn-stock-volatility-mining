@@ -10,7 +10,7 @@ import torch
 
 from src.evaluation.protocol import split_by_date
 from src.evaluation.multimodal import load_market_and_news
-from src.models.st_gat import train_st_gat_bundle
+from src.radar.mlflow_registry import train_st_gat_bundle
 from src.settings import (COHORT, FEVD_HORIZON, FOLDS, GRAPH, HORIZONS, SEEDS,
                           PROCESSED_DIR, SELECTION_TOP_K, SELECTION_WINDOW)
 from .graph_refinement import blend_static_dynamic_graph, compute_raw_spillover_sequence, topk_sparsify

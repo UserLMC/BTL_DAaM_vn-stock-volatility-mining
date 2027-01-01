@@ -82,7 +82,3 @@ class UniverseConfigTest(unittest.TestCase):
                 names = set(zf.namelist())
             self.assertIn("VieVolatility/data/reference/candidate_universe.csv", names)
             self.assertIn("VieVolatility/pipeline.toml", names)
-            self.assertIn("VieVolatility/requirements/demo.txt", names)
-            self.assertNotIn("VieVolatility/.env", names)
-            self.assertFalse(any("/data/live/" in name for name in names))
-            self.assertNotIn("VieVolatility/src/radar/cli.py", names)

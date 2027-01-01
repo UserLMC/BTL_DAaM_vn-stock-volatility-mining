@@ -11,7 +11,7 @@
       if (localStorage.getItem("radar.theme") === "light") document.documentElement.dataset.theme = "light";
     } catch {}
   </script>
-  <link rel="stylesheet" href="/static/styles.css?v=replay-1" />
+  <link rel="stylesheet" href="/static/styles.css?v=12" />
 </head>
 <body>
   <header class="topbar">
@@ -33,25 +33,51 @@
           <path class="moon" d="M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10Z"/>
         </svg>
       </button>
-      <span id="research-label">Preperiod</span>
+      <span id="research-label" hidden>Preperiod</span>
+      <details id="sync-menu">
+        <summary class="btn btn-primary"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M21 10A9 9 0 0 0 5 6L3 9m0-6v6h6M3 14a9 9 0 0 0 16 4l2-3m0 6v-6h-6"/></svg><span id="sync-label">Đồng bộ</span> <span aria-hidden="true">⌄</span></summary>
+        <div>
+          <button id="btn-sync-pre">Quét tin trước phiên</button>
+          <button id="btn-sync-post">Cập nhật giá đóng cửa</button>
+          <button id="btn-catchup" title="Giữ nguyên mô hình hiện tại">Bù giá và tin còn thiếu</button>
+          <a href="/docs" target="_blank" rel="noopener">Tài liệu API ↗</a>
+        </div>
+      </details>
     </div>
   </header>
   <main class="container">
     <div class="page-head">
       <div><h1 id="page-title">Rủi ro trước phiên</h1><p id="as-of" class="hint"></p></div>
-      <div class="session-chip"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M3 5h18v16H3zM7 3v4m10-4v4M3 10h18"/></svg><span id="session"></span></div>
+      <div class="session-group">
+        <span id="forecast-status-pill" class="pill" hidden></span>
+        <div class="session-chip"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M3 5h18v16H3zM7 3v4m10-4v4M3 10h18"/></svg><span id="session"></span></div>
+      </div>
     </div>
+    <div id="stale-banner" class="alert-banner stale-banner" role="alert" hidden></div>
     <aside id="research-info" hidden>
       <strong>Phát lại nghiên cứu</strong>
       <span id="research-caption"></span>
     </aside>
     <div id="status" role="status" hidden></div>
     <section id="tab-radar" class="tab-panel active">
+      <div class="risk-disclaimer">
+        <strong>Lưu ý sử dụng:</strong> Dự báo đo <strong>biên độ dao động trong phiên (Garman–Klass)</strong> cho phiên kế tiếp, không dự báo chiều tăng/giảm giá và không phải khuyến nghị mua/bán cổ phiếu.
+      </div>
       <div class="kpi-grid" id="radar-kpis"></div>
+      <details id="rolling-panel" class="card" hidden>
+        <summary>Rổ động <span id="rolling-summary"></span></summary>
+        <p id="rolling-window" class="hint"></p>
+        <div id="rolling-sectors"></div>
+        <p class="hint" id="rolling-exclusions"></p>
+        <p class="hint">Core xét lại mỗi 6 tháng, Satellite mỗi quý và dự phòng mỗi tháng. Hệ thống kiểm tra dữ liệu từng phiên. Dấu * đánh dấu mã tạm loại hoặc đã rời rổ.</p>
+      </details>
       <div class="grid-2-asym">
         <div class="card watch">
           <div class="card-header">
             <h2>Bảng theo dõi <span id="row-count" aria-live="polite"></span></h2>
+            <select id="role-filter" class="input-sm" aria-label="Lọc nhóm" hidden>
+              <option value="ALL">Cả hai nhóm</option><option value="CORE">Core</option><option value="SATELLITE">Satellite</option>
+            </select>
             <button id="saved-only" aria-pressed="false">★ Đã lưu</button>
           </div>
           <div class="filter-row">
@@ -70,7 +96,7 @@
                 <th><button data-key="vol_change_vs_ma20_pct">So với MA20</button></th>
                 <th><button data-key="vol_percentile">Phân vị</button></th>
                 <th><button data-key="risk_regime">Rủi ro</button></th>
-                <th><button data-key="suggested_weight_pct">Tỷ trọng</button></th>
+                <th><button data-key="suggested_weight_pct" title="Tỷ trọng tham khảo nghịch đảo phương sai — không phải khuyến nghị đầu tư">Tỷ trọng TK</button></th>
               </tr></thead>
               <tbody></tbody>
             </table>
@@ -169,32 +195,7 @@
 
     <!-- TAB 3: LIVE PAPER-TRADING & VN T+2.5 BACKTEST -->
     <section id="tab-portfolio" class="tab-panel">
-      <div class="card risk-import">
-        <div class="card-header">
-          <div>
-            <h2>Đối chứng và quản trị rủi ro · F và G</h2>
-            <p class="hint" id="risk-status" role="status">Mở dashboard.json từ ZIP kết quả Kaggle. Trình duyệt chỉ đọc tệp trên máy.</p>
-          </div>
-          <button type="button" id="risk-open" class="btn btn-secondary">Mở kết quả</button>
-          <input id="risk-file" type="file" accept=".json,application/json" hidden />
-        </div>
-        <div id="risk-report" hidden>
-          <div class="risk-options">
-            <label>Kỳ <select id="risk-period" class="input-sm"></select></label>
-            <label>Rổ <select id="risk-cohort" class="input-sm"></select></label>
-            <label>Kịch bản <select id="risk-scenario" class="input-sm"></select></label>
-            <label>Mẫu so sánh <select id="risk-control" class="input-sm"></select></label>
-          </div>
-          <p id="risk-context" class="hint"></p>
-          <div class="table-wrap">
-            <table aria-label="Kết quả quản trị rủi ro sau phí">
-              <thead><tr><th>Chiến lược</th><th>NAV (triệu đồng)</th><th>Lãi ròng</th><th>Chênh (điểm %)</th><th>Biến động năm</th><th>Sụt giảm</th><th>Sharpe</th><th>Phí (triệu đồng)</th><th>Tiền mặt TB</th></tr></thead>
-              <tbody id="risk-rows"></tbody>
-            </table>
-          </div>
-          <p class="hint">BUY_HOLD mua giữ · SECTOR cân bằng ngành · SHARED dùng chung tỷ lệ theo giá · FVT mục tiêu cũ · VT theo mục tiêu biến động · MV phương sai tối thiểu · RP cân bằng rủi ro · COST hạn chế giao dịch · MATCH cùng tỷ lệ cổ phiếu mục tiêu với P6_VT · FIXED tỷ lệ cố định. VN-Index là chỉ số giá tham chiếu.</p>
-        </div>
-      </div>
+      <p class="hint rolling-context" hidden>Mô phỏng lịch sử dùng toàn bộ tập mã của mô hình. Kết quả không phản ánh lịch sử thay đổi rổ Core và Satellite.</p>
       <div class="card" id="published-results" hidden>
         <div class="card-header"><div>
           <h2>Kết quả công bố · Preperiod</h2>
@@ -249,12 +250,21 @@
             <input type="range" id="bt-cap" min="0.06" max="0.30" step="0.01" value="0.12" />
           </div>
           <div class="control-item">
-            <label>Phí mua / bán và thuế (bps)</label>
+            <label>Phí mua / bán+thuế / trượt giá (bps)</label>
             <div class="inline-inputs">
               <input type="number" required step="any" aria-label="Phí mua (bps)" id="bt-buy-bps" class="input-xs" value="15" min="0" max="100" />
               <span>/</span>
               <input type="number" required step="any" aria-label="Phí bán và thuế (bps)" id="bt-sell-bps" class="input-xs" value="25" min="0" max="100" />
+              <span>/</span>
+              <input type="number" required step="any" aria-label="Trượt giá mỗi chiều (bps)" id="bt-slip-bps" class="input-xs" value="5" min="0" max="50" />
             </div>
+          </div>
+          <div class="control-item">
+            <label class="checkbox-label">
+              <input type="checkbox" id="bt-vt-enable" />
+              <span>Mục tiêu biến động <strong id="lbl-vt">15%</strong></span>
+            </label>
+            <input type="range" id="bt-vt-target" min="0.08" max="0.30" step="0.01" value="0.15" disabled />
           </div>
           <div class="control-item align-end">
             <button type="submit" id="btn-run-backtest" class="btn btn-primary">Chạy mô phỏng</button>
@@ -307,7 +317,7 @@
         <div class="card-header">
           <div>
             <h2>Danh mục mô phỏng · Vốn đầu kỳ 1 tỷ đồng</h2>
-            <p class="hint">Tách cổ phiếu có thể bán ngay tại ATO và cổ phiếu đang chờ thanh toán.</p>
+            <p class="hint">Sổ cái tích lũy chuẩn VN: khóa cổ phiếu &amp; tiền bán T+2.5, trần/sàn theo sàn (HOSE ±7%, HNX ±10%, UPCoM ±15%), trượt giá 5 bps, giới hạn 5% ADV và chặn mã ngừng giao dịch.</p>
           </div>
         </div>
         <div id="paper-kpis" class="kpi-grid mb-12"></div>
@@ -355,10 +365,48 @@
           </div>
         </div>
       </div>
+
+      <details class="card risk-import mt-16">
+        <summary class="risk-summary">Công cụ nghiên cứu · Đối chiếu kết quả Kaggle F và G</summary>
+        <div class="card-header mt-12">
+          <div>
+            <p class="hint" id="risk-status" role="status">Mở dashboard.json từ ZIP kết quả Kaggle. Trình duyệt chỉ đọc tệp trên máy.</p>
+          </div>
+          <button type="button" id="risk-open" class="btn btn-secondary">Mở kết quả</button>
+          <input id="risk-file" type="file" accept=".json,application/json" hidden />
+        </div>
+        <div id="risk-report" hidden>
+          <div class="risk-options">
+            <label>Kỳ <select id="risk-period" class="input-sm"></select></label>
+            <label>Rổ <select id="risk-cohort" class="input-sm"></select></label>
+            <label>Kịch bản <select id="risk-scenario" class="input-sm"></select></label>
+            <label>Mẫu so sánh <select id="risk-control" class="input-sm"></select></label>
+          </div>
+          <p id="risk-context" class="hint"></p>
+          <div class="table-wrap">
+            <table aria-label="Kết quả quản trị rủi ro sau phí">
+              <thead><tr><th>Chiến lược</th><th>NAV (triệu đồng)</th><th>Lãi ròng</th><th>Chênh (điểm %)</th><th>Biến động năm</th><th>Sụt giảm</th><th>Sharpe</th><th>Phí (triệu đồng)</th><th>Tiền mặt TB</th></tr></thead>
+              <tbody id="risk-rows"></tbody>
+            </table>
+          </div>
+          <p class="hint">BUY_HOLD mua giữ · SECTOR cân bằng ngành · SHARED dùng chung tỷ lệ theo giá · FVT mục tiêu cũ · VT theo mục tiêu biến động · MV phương sai tối thiểu · RP cân bằng rủi ro · COST hạn chế giao dịch · MATCH cùng tỷ lệ cổ phiếu mục tiêu với P6_VT · FIXED tỷ lệ cố định. VN-Index là chỉ số giá tham chiếu.</p>
+        </div>
+      </details>
     </section>
 
     <!-- TAB 4: MLOPS, DRIFT MONITORING & DATA AUDIT -->
     <section id="tab-mlops" class="tab-panel">
+      <p class="hint rolling-context" hidden>Biểu đồ mô hình dùng toàn bộ tập mã. Nhật ký trước phiên chỉ chấm những mã trong rổ đã chốt từng ngày.</p>
+      <div class="card" id="membership-metrics" hidden>
+        <h3>Sai số dự báo theo rổ</h3>
+        <p class="hint" id="replay-summary"></p>
+        <p class="hint" id="forward-summary"></p>
+        <div class="table-wrap">
+          <table><thead><tr><th>Ngành</th><th>Số quan sát hồi cứu</th><th>QLIKE hồi cứu</th><th>Số quan sát đã chốt</th><th>QLIKE đã chốt</th></tr></thead>
+            <tbody id="membership-scores"></tbody>
+          </table>
+        </div>
+      </div>
       <div class="kpi-grid overview" id="mlops-summary"></div>
       <div id="drift-banner" class="alert-banner">Đang kiểm tra độ ổn định của mô hình…</div>
 
@@ -389,12 +437,12 @@
       <div class="grid-2 mt-16">
         <div class="card">
           <div class="card-header">
-            <h2>Mô hình phát lại</h2>
+            <h2>Champion và ứng viên ST-GAT</h2>
           </div>
           <p id="competition-status" class="hint" aria-live="polite"></p>
           <p id="competition-rule" class="micro-hint"></p>
           <div class="table-wrap max-h-340">
-            <table id="model-table">
+            <table id="mlflow-table">
               <thead>
                 <tr>
                   <th>Vai trò</th>
@@ -419,6 +467,57 @@
         </div>
       </div>
 
+      <div class="grid-2 mt-16">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>Nhật ký dự báo tiến về trước (Prospective Forward)</h2>
+              <p class="hint">Mỗi phiên niêm phong SHA256 trước 09:00 sáng và đối chiếu sau giờ đóng cửa.</p>
+            </div>
+            <a class="btn btn-secondary" href="/api/v1/monitoring/forward-log?format=csv" download>Xuất CSV</a>
+          </div>
+          <div class="table-wrap max-h-340">
+            <table id="forward-log-table">
+              <thead>
+                <tr>
+                  <th>Phiên mục tiêu</th>
+                  <th>Giờ niêm phong</th>
+                  <th>Mã băm</th>
+                  <th>Tin mới</th>
+                  <th>Champion QLIKE</th>
+                  <th>Challenger QLIKE</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>Lịch sử tác vụ định kỳ</h2>
+              <p class="hint">Theo dõi các lần chạy pre-market, post-market, catchup và tự động thử lại.</p>
+            </div>
+          </div>
+          <div class="table-wrap max-h-340">
+            <table id="job-runs-table">
+              <thead>
+                <tr>
+                  <th>ID</th>
+                  <th>Tác vụ</th>
+                  <th>Trạng thái</th>
+                  <th>Lần thử</th>
+                  <th>Bắt đầu (UTC)</th>
+                  <th>Ghi chú</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
       <div class="card mt-16">
         <div class="card-header"><h2>Bảng điểm mô hình trên cùng tập kiểm thử</h2></div>
         <p id="benchmark-period" class="hint"></p>
@@ -429,10 +528,36 @@
         </div>
       </div>
 
+      <div class="card mt-16">
+        <div class="card-header">
+          <div>
+            <h2>Nhật ký kiểm tra dữ liệu</h2>
+            <p class="hint">Theo dõi đồng bộ, đối chiếu giá và các điều chỉnh dữ liệu.</p>
+          </div>
+          <select class="input-sm" id="audit-filter" aria-label="Mức độ sự kiện">
+            <option value="">Tất cả mức độ</option><option value="WARNING">Cảnh báo</option><option value="ERROR">Lỗi</option><option value="INFO">Thông tin</option>
+          </select>
+        </div>
+        <div class="table-wrap max-h-340">
+          <table id="audit-table">
+            <thead>
+              <tr>
+                <th>Thời gian (UTC)</th>
+                <th>Hạng mục</th>
+                <th>Mức độ</th>
+                <th>Mã</th>
+                <th>Phiên</th>
+                <th>Thông điệp kiểm toán</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
     </section>
   </main>
 
-  <div id="notices" role="status" aria-live="polite" aria-atomic="false"></div>
-  <script src="/static/app.js?v=replay-1"></script>
+  <div id="sync-notices" role="status" aria-live="polite" aria-atomic="false"></div>
+  <script src="/static/app.js?v=16"></script>
 </body>
 </html>

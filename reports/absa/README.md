@@ -56,7 +56,7 @@ Các tensor dùng một checkpoint chung. Phần lịch sử trước 25/04/2024
 
 ## Chạy lại trên Python 3.11
 
-Từ thư mục gốc, cài thêm thư viện trong môi trường của dự án. Lần đầu chạy encoder cần mạng để tải đúng phiên bản trọng số. Thư mục backbone và cache được loại khỏi Git. Bản phát lại đã có điểm tin và không cần thực hiện các bước này.
+Từ thư mục gốc, cài thêm thư viện trong môi trường của dự án. Lần đầu chạy encoder cần mạng để tải đúng phiên bản trọng số. Thư mục backbone và cache được loại khỏi Git. Chạy riêng hai dòng đầu nếu chỉ cần mở Radar với checkpoint đã lưu.
 
 ```bash
 python -m pip install -r requirements/absa.txt
@@ -67,4 +67,4 @@ python -m src.sentiment_absa.export
 python -m src.evaluation.sentiment_contract --require-full-coverage
 ```
 
-Lệnh xử lý tin mặc định dùng snapshot. Thêm `--fetch` chỉ khi cần tải lại CafeF và đối chiếu thay đổi nguồn. Khi muốn tạo cache đặc trưng riêng, chạy `python -m src.sentiment_absa.encoder`.
+Lệnh xử lý tin mặc định dùng snapshot. Thêm `--fetch` chỉ khi cần tải lại CafeF và đối chiếu thay đổi nguồn. Khi muốn tạo cache đặc trưng riêng, chạy `python -m src.sentiment_absa.encoder`. Xuất tensor tạo thêm bảng điểm cục bộ để tăng tốc lần khởi tạo Radar. Dùng `RADAR_SENTIMENT=phobert` để yêu cầu suy luận PhoBERT khi chạy Radar. Kho Live được tạo từ trước có thể thiếu lịch sử của năm mã, nên dùng `RADAR_LIVE_DIR` mới khi kiểm tra snapshot này.

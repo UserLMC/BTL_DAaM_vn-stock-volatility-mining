@@ -24,7 +24,7 @@ VieVolatility kết hợp khai phá dữ liệu tài chính, xử lý ngôn ng�
 | Xem giao diện với mô hình đã lưu | [Mở bản phát lại](#mở-bản-phát-lại) và thử [bốn tab Dashboard](#bốn-tab-dashboard) |
 | Tìm hiểu phương pháp | [Sơ đồ tổng thể](#luồng-xử-lý) · [Dữ liệu](#dữ-liệu) · [PhoBERT-ABSA](#phobert-absa) · [ST-GAT](#st-gat) · [Kiểm định](#kết-quả-dự-báo) |
 | Kiểm tra bảng gốc hoặc làm lại thí nghiệm | [Danh mục báo cáo](../reports/README.md) · [Tái lập trên Kaggle](#tái-lập-trên-kaggle) · [Cấu trúc kho mã](#cấu-trúc-kho-mã) |
-| Đánh giá phạm vi ứng dụng | [Giới hạn nghiên cứu](#giới-hạn-nghiên-cứu) |
+| Đánh giá phạm vi ứng dụng | [Giới hạn nghiên cứu](#giới-hạn-nghiên-cứu) · [Radar và API](#radar-và-api) |
 
 ### Kiểm tra nhanh
 
@@ -45,14 +45,15 @@ Trong kết quả in ra, hãy tìm hai dòng dưới đây. P6 là nhánh dùng 
 OK · 60 forecast rows · 172 portfolio rows · 132 primary tests
 ```
 
-### Phân biệt nghiên cứu cuối và bản phát lại
+### Ba phiên bản cần phân biệt
 
 | Thành phần | Dữ liệu và mô hình | Dùng để làm gì? |
 |---|---|---|
 | [Nghiên cứu cuối](../reports/final/README.md) | Hai rổ, hai kỳ 2025 và 2026. Tổ hợp 5 lần huấn luyện ST-GAT, chọn nhánh theo tin mới | Trích kết luận, kiểm định đóng góp của PhoBERT và phân tích lợi nhuận sau phí |
 | [Bản phát lại Preperiod-2025.1](../data/preperiod/release/README.md) | Phiên 31/12/2025, checkpoint đa phương thức và điểm PhoBERT v2 đã đóng gói | Demo trên bản clone với dữ liệu cố định, không cần kho vận hành |
+| [Radar](../src/radar/README.md) | Dữ liệu vận hành và mô hình được chọn trong kho riêng | Theo dõi, đồng bộ, suy luận và so sánh mô hình phục vụ |
 
-**Khi trích kết quả nghiên cứu, dùng các bảng trong [reports/final](../reports/final/).** Chỉ số của bản phát lại thuộc một thiết kế khác.
+**Khi trích kết quả nghiên cứu, dùng các bảng trong [reports/final](../reports/final/).** Việc công bố một thí nghiệm mới không tự thay mô hình đang phục vụ trên Radar. Chỉ số của bản phát lại thuộc một thiết kế khác.
 
 ## Luồng xử lý
 
@@ -372,7 +373,7 @@ Không phép nào trong 56 so sánh lợi nhuận chính đạt ngưỡng 5% sau
 
 [Danh mục chính](../reports/final/comparison.csv) · [Phân rã đóng góp](../reports/final/attribution.csv) · [Độ nhạy với phí và quy tắc](../reports/final/sensitivity.csv) · [Lô và thanh toán](../reports/final/execution.csv)
 
-## Dashboard phát lại
+## Dashboard và Radar
 
 ### Mở bản phát lại
 
@@ -400,7 +401,7 @@ py -3.11 -m venv .venv
 
 </details>
 
-Mở [http://127.0.0.1:8000](http://127.0.0.1:8000/). Chọn **FPT** trong Tổng quan. Bản phát lại dùng giá đóng cửa đến 30/12/2025 để dự báo 31/12/2025, với biến động FPT khoảng **1,163%**. Tab Giám sát hiển thị QLIKE Test **0,562169** của bản phát lại. Chương trình chỉ đọc dữ liệu đã lưu và giữ kết quả trong bộ nhớ.
+Mở [http://127.0.0.1:8000](http://127.0.0.1:8000/). Chọn **FPT** trong Tổng quan. Bản phát lại dùng giá đóng cửa đến 30/12/2025 để dự báo 31/12/2025, với biến động FPT khoảng **1,163%**. Tab Giám sát hiển thị QLIKE Test **0,562169** của bản phát lại. Chế độ này dùng kho tạm, chặn đồng bộ và chỉ suy luận từ mô hình đã lưu.
 
 Dừng bằng `Ctrl+C`. Lần sau, kích hoạt lại môi trường và chạy `python -m src.radar.research` hoặc dùng lại dòng cuối của khối PowerShell trên Windows. Nếu cổng bận, thêm `--port 8001` vào lệnh rồi mở [cổng 8001](http://127.0.0.1:8001/).
 
@@ -416,6 +417,44 @@ Dừng bằng `Ctrl+C`. Lần sau, kích hoạt lại môi trường và chạy 
 **Xem báo cáo F hoặc G trong giao diện.** Nếu đã có ZIP kết quả Kaggle, giải nén `dashboard.json`. Vào **Danh mục → Đối chứng và quản trị rủi ro → Mở kết quả**, chọn tệp JSON rồi chọn kỳ, rổ, kịch bản và mẫu so sánh. Trình duyệt đọc tệp tại máy. Thao tác này không thay checkpoint.
 
 Chế độ sáng/tối áp dụng cho cả bốn tab. Trình duyệt ghi nhớ giao diện và danh sách đánh dấu theo địa chỉ truy cập. Ba tab ngoài Tổng quan cần truy cập Plotly CDN để vẽ biểu đồ.
+
+### Radar và API
+
+Radar phục vụ dữ liệu mới cần một **bộ checkpoint vận hành** đúng phiên bản. Bản clone không chứa kho `data/live/`. Khi thiếu mô hình, Radar báo tệp cần bổ sung. Khởi động và đồng bộ không tự huấn luyện trên CPU. Nếu chỉ muốn trình bày dự án, dùng [bản phát lại](#mở-bản-phát-lại).
+
+<details>
+<summary><strong>Cấu hình Radar, Docker, API và cách xử lý lỗi</strong></summary>
+
+Với cấu hình Python mặc định, khôi phục `data/live/registry/champion/checkpoint.pt` và `metadata.json` từ cùng một bản xuất tin cậy. Nếu đặt `RADAR_REGISTRY_DIR`, dùng thư mục đó. Cần đúng rổ, thứ tự mã, đặc trưng và bộ chấm cảm xúc. Tệp ST-GAT nghiên cứu đứng riêng chưa đủ để phục vụ Radar. Xem [thư viện NLP](../requirements/absa.txt) và [cách chọn bộ chấm cảm xúc](../src/radar/README.md#chấm-cảm-xúc) nếu cần chấm tin mới bằng PhoBERT.
+
+Trong môi trường Python 3.11 đã kích hoạt, cài thư viện vận hành và mở máy chủ.
+
+```bash
+python -m pip install -r requirements/prod.txt
+python -m uvicorn src.radar.api:app --host 127.0.0.1 --port 8000
+```
+
+| Đường dẫn GET | Nội dung |
+|---|---|
+| [`/docs`](http://127.0.0.1:8000/docs) | Tài liệu API tương tác của FastAPI |
+| `/api/v1/health` và `/api/v1/ready` | Trạng thái dịch vụ và khả năng phục vụ khi đã có dữ liệu, checkpoint |
+| `/api/v1/radar/latest` và `/api/v1/radar/ticker/HPG` | Toàn rổ và lịch sử một mã |
+| `/api/v1/spillover/network` | Mạng lan truyền |
+| `/api/v1/portfolio/backtest` và `/api/v1/portfolio/paper-trading` | Mô phỏng lịch sử và danh mục giả lập |
+| `/api/v1/monitoring/overview` | Chỉ số theo dõi mô hình |
+
+[Dịch vụ Docker Compose](../docker-compose.yml) gồm API ở cổng 8000, MLflow ở cổng 5000 và bộ lập lịch có thể tải dữ liệu mới. Cấu hình đi kèm sử dụng PhoBERT. Chuẩn bị `data/live/registry/`, `data/absa/backbone/` và `data/absa/cache/` theo [hướng dẫn Docker](dashboard.md#chạy-bằng-docker-compose) trước khi chạy `docker compose up --build -d --wait`. Dừng bằng `docker compose down`.
+
+| Hiện tượng | Cách kiểm tra |
+|---|---|
+| `No module named uvicorn` | Dùng đúng Python của môi trường ảo. Chạy `python -m pip install "uvicorn[standard]>=0.29"` với cùng trình thông dịch dùng để mở Dashboard. |
+| Bản phát lại báo sai mã băm | Đối chiếu [manifest](../data/preperiod/release/manifest.json) và khôi phục bộ tệp cùng phiên bản. Không sửa mã băm để bỏ qua kiểm tra. |
+| Radar báo thiếu checkpoint | Kiểm tra đúng thư mục registry, checkpoint và metadata. Nếu chưa có gói vận hành, mở bản phát lại. |
+| Biểu đồ trống hoặc kết quả khác báo cáo | Kiểm tra kết nối Plotly CDN, phiên dự báo, chế độ đang mở, kỳ, rổ và kịch bản phí. |
+
+[Hướng dẫn vận hành](../src/radar/README.md) · [Đồng bộ dữ liệu](dashboard.md#đồng-bộ-dữ-liệu) · [Mã API](../src/radar/api.py)
+
+</details>
 
 ## Tái lập trên Kaggle
 
@@ -456,14 +495,14 @@ Hai Notebook đầu là hai điểm vào quy trình tạo nhãn. Đợt công b�
 | [`src/models/`](../src/models/) và [`src/evaluation/`](../src/evaluation/) | Mô hình nền, ST-GAT đa phương thức, đánh giá, kiểm định và mô phỏng |
 | [`kaggle/`](../kaggle/README.md) | Mã và Notebook của các thí nghiệm cuối, từ gán nhãn đến kiểm chứng danh mục |
 | [`reports/`](../reports/README.md) | Báo cáo, hình và bảng kết quả theo từng nghiên cứu. [Tổng kết cuối](../reports/final/README.md) tập hợp bằng chứng trả lời hai câu hỏi chính |
-| [`src/radar/`](../src/radar/) và [`dashboard/web/`](../dashboard/web/) | API chỉ đọc, mô hình phát lại và giao diện bốn tab |
+| [`src/radar/`](../src/radar/) và [`dashboard/web/`](../dashboard/web/) | Dịch vụ FastAPI, kho dữ liệu, mô hình phục vụ và giao diện bốn tab |
 | [`pipeline.toml`](../pipeline.toml) và [`src/pipeline.py`](../src/pipeline.py) | Cấu hình và quy trình nghiên cứu nền. Các tham số của lần chạy cuối được quy định trong từng bộ mã Kaggle |
 | [`scripts/`](../scripts/) và [`tests/`](../tests/) | Đối chiếu kết quả công khai và kiểm thử hồi quy |
 | [`docs/submission/`](submission/) | [Bài báo](submission/vievolatility.pdf) · [Báo cáo kỹ thuật](submission/technical-report.pdf) · [Slide](submission/slides.pptx) |
-| [`requirements/`](../requirements/) | Môi trường cho bản phát lại, kiểm thử, xử lý tin và đóng gói nghiên cứu |
+| [`requirements/`](../requirements/) | Môi trường cho bản phát lại, API, kiểm thử và thí nghiệm |
 | [`docs/`](./) | [Dữ liệu](data.md) · [Dashboard](dashboard.md) · [Tái thực nghiệm](reproduction.md) |
 
-[GitHub Actions](../.github/workflows/pr-checks.yml) kiểm tra khi mở, cập nhật hoặc mở lại pull request và khi push vào `main`. Quy trình kiểm tra cú pháp, kết quả nghiên cứu công khai, dữ liệu hai rổ, độ phủ tin và kiểm thử hồi quy.
+[GitHub Actions](../.github/workflows/pr-checks.yml) kiểm tra khi mở, cập nhật hoặc mở lại pull request và khi push vào `main` hoặc `developing`. Quy trình kiểm tra cú pháp, kết quả nghiên cứu công khai, dữ liệu hai rổ, độ phủ tin và kiểm thử hồi quy. Bộ lập lịch vận hành live chạy cục bộ hoặc trong Docker.
 
 ## Giới hạn nghiên cứu
 

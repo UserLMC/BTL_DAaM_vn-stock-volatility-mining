@@ -45,7 +45,7 @@ def normalize_vi_text(text: str) -> str:
 
 
 class KeywordAspectSentimentV1:
-    """Bộ trích xuất cảm xúc 4 khía cạnh bản v1."""
+    """Bộ trích xuất cảm xúc 4 khía cạnh bản v1 (chạy cho mọi rổ cổ phiếu & tin live)."""
 
     plugin_name = "keyword_lexicon_absa_v1"
     is_phobert = False
@@ -190,22 +190,45 @@ class KeywordAspectSentimentV1:
         }
 
 
-def get_plugin_status(champion: dict) -> dict:
-    """Mô tả các thành phần đã được kiểm tra khi nạp bản phát lại."""
-    return {
+def get_sentiment_plugin():
+    from src.sentiment_absa import get_production_absa_plugin
+    return get_production_absa_plugin()
+
+
+def get_plugin_status(champion: dict | None = None) -> dict:
+    """Báo cáo trạng thái sẵn sàng của các thành phần Radar cho API/Dashboard."""
+    published = (champion or {}).get("source") == "research"
+    sentiment_plugin = None if published else get_sentiment_plugin()
+    has_sentiment_tensor = published or (PROJECT_ROOT / "data/tensors/sentiment_tensors_v2.pt").exists() or (
+        PROJECT_ROOT / "data/tensors/sentiment_tensors.pt"
+    ).exists()
+    is_multimodal = (champion or {}).get("hyperparams", {}).get("news_provider") == "phobert_absa_v2"
+    components = {
         "sentiment": {
-            "active_provider": champion["hyperparams"]["news_provider"],
-            "status": "snapshot",
-            "research_tensor_available": True,
+            "active_provider": "phobert_absa_v2" if published else sentiment_plugin.plugin_name,
+            "phobert_ready": not published and sentiment_plugin.is_phobert,
+            "research_tensor_available": has_sentiment_tensor,
+            "interface": "src.sentiment_absa.get_production_absa_plugin() | data/tensors/sentiment_tensors_v2.pt",
+            "status": "snapshot" if published else ("upgraded" if sentiment_plugin.is_phobert else "active_v1_fallback"),
         },
         "spillover_graph": {
             "active_provider": "diebold_yilmaz_var1_fevd_icb_v2",
-            "status": "snapshot",
+            "status": "production_active",
         },
         "forecaster": {
-            "active_provider": "full_multimodal_st_gat",
-            "multimodal_ready": True,
-            "interface": "Preperiod · multimodal_st_gat.pt",
-            "status": "snapshot",
+            "active_provider": "full_multimodal_st_gat" if is_multimodal else "spillover_st_gat_price_graph",
+            "multimodal_ready": bool(is_multimodal),
+            "interface": "MLflow Registry model='vn_volatility_stgat' | --custom-preds CSV",
+            "status": "upgraded" if is_multimodal else "active_price_graph_champion",
         },
+    }
+    if published:
+        components["forecaster"]["interface"] = "Preperiod · multimodal_st_gat.pt"
+        components["sentiment"]["interface"] = "Preperiod · sentiment_tensors_v2.pt"
+    # Compatibility for clients using the original /api/v1 plugin names.
+    return {
+        **components,
+        "tv1_sentiment": components["sentiment"],
+        "tv2_spillover_graph": components["spillover_graph"],
+        "tv3_forecaster": components["forecaster"],
     }

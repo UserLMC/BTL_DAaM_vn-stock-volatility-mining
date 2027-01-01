@@ -1,10 +1,12 @@
-"""Kiểm tra, đóng gói và phát lại phiên 31/12/2025."""
+"""Serve the frozen Preperiod study without touching the live store or fitting models."""
 from __future__ import annotations
 
 import argparse
 from hashlib import sha256
 import json
 from pathlib import Path
+from shutil import copyfile
+from tempfile import TemporaryDirectory
 from zipfile import ZipFile, ZIP_DEFLATED
 
 import numpy as np
@@ -14,9 +16,11 @@ import torch
 from src.evaluation.protocol import score_predictions, split_by_date
 from src.evaluation.sentiment_contract import validate_sentiment
 from src.models.multimodal_st_gat import MODEL_NAME, PROVIDER, news_features
-from src.models.st_gat import predict_with_saved_st_gat
 
-from .config import PROJECT_ROOT
+from .config import PROJECT_ROOT, RadarConfig
+from .market_graph import compute_spillover_analytics
+from .mlflow_registry import predict_with_saved_st_gat
+from .service import RadarService
 
 ROOT = PROJECT_ROOT / "data/preperiod"
 REPORTS = PROJECT_ROOT / "reports/preperiod"
@@ -139,11 +143,73 @@ def read_release():
     return market, graph, sentiment, predictions, baselines, meta
 
 
+class ResearchRadar(RadarService):
+    research_mode = True
+
+    def __init__(self, folder: Path):
+        super().__init__(RadarConfig(live_dir=folder, cohort="preperiod"))
+
+    def ensure_ready(self):
+        market, graph, sentiment, preds, baselines, meta = read_release()
+        dates = market["dates"]
+        self.store.ensure_schema()
+        for name, dest in (("market_ohlcv_vol.parquet", self.store.ohlcv_path),
+                           ("vnindex_ohlcv_vol.parquet", self.store.vnindex_path),
+                           ("selected_30_tickers.csv", self.store.tickers_path)):
+            copyfile(ROOT / "processed" / name, dest)
+        self.registry.champion_dir.mkdir(exist_ok=True)
+        copyfile(CHECKPOINT, self.registry.champion_dir / "checkpoint.pt")
+        (self.registry.champion_dir / "metadata.json").write_text(json.dumps(meta), encoding="utf-8")
+        articles = pd.read_parquet(ROOT / "processed/news_aligned.parquet")
+        scores = pd.read_parquet(RELEASE / "news_scores.parquet")
+        check(len(scores) == len(articles), "Lệch số lượng bài báo.")
+        articles = articles.reset_index(drop=True)
+        articles[scores.columns] = scores.reset_index(drop=True)
+        articles["trading_date"] = articles.trading_date.dt.strftime("%Y-%m-%d")
+        articles[articles.trading_date <= dates[-2]].to_parquet(self.store.news_path, index=False)
+
+        # Forecast and spillover views end one session earlier than the scored backtest.
+        adjacency = graph["A_t"].numpy()
+        sector = graph["sector_spillover"].numpy()
+        panel = dict(market, sector_names=graph["sector_names"], last_closed_date=dates[-2],
+                     next_trading_date=dates[-1], **{k: graph[k] for k in GRAPH_KEYS})
+        forecast = dict(panel, dates=dates[:-1], y=market["y"][:-1],
+                        sector_spillover=sector[:-1], sector_spillover_next=sector[-1],
+                        A_contagion=adjacency[:-1], A_contagion_next=adjacency[-1])
+        daily = {k: sentiment[k].numpy() for k in ("sentiment", "news_count", "news_shock", "dispersion")}
+        self.evaluation = dict(panel=panel, hist_preds=preds, baselines=baselines, champion_meta=meta,
+                               challenger_meta=None, sent_panel=daily, next_pred=preds[-1])
+        self.forecast = dict(self.evaluation, panel=forecast, hist_preds=preds[:-1],
+                             baselines={k: a[:-1] for k, a in baselines.items()},
+                             spill_latest=compute_spillover_analytics(forecast))
+        self._materialize_paper(panel, preds)
+        return {"status": "ready", "research": meta["window"]}
+
+    def run_backtest_comparison(self, **kwargs):
+        result = super().run_backtest_comparison(**kwargs)
+        table = pd.read_csv(PROJECT_ROOT / "reports/portfolio_backtest_metrics.csv")
+        result["published"] = json.loads(table.to_json(orient="records", double_precision=15))
+        return result
+
+    def get_ticker_detail(self, ticker, lookback=90):
+        result = super().get_ticker_detail(ticker, lookback)
+        data = self.evaluation["panel"]
+        idx = data["tickers"].index(result["ticker"])
+        result["test_realized_pct"] = float(data["y"][-1, idx]) * 100
+        return result
+
+    def _get_or_compute_state(self):
+        return self.evaluation
+
+    def _forecast_state(self):
+        return self.forecast
+
+
 def export_zip(destination: Path):
     """Portable source + exact input files only. Never include local databases or credentials."""
     read_release()
-    files = [*INPUTS, MANIFEST, RELEASE / "README.md", PROJECT_ROOT / "data/reference/candidate_universe.csv",
-             PROJECT_ROOT / "requirements.txt",
+    files = [*INPUTS, MANIFEST, PROJECT_ROOT / "data/reference/candidate_universe.csv",
+             PROJECT_ROOT / "requirements.txt", PROJECT_ROOT / "requirements/test.txt",
              PROJECT_ROOT / "requirements/demo.txt", PROJECT_ROOT / "src/data_collection/aspect_keywords.json",
              *PROJECT_ROOT.glob("src/**/*.py"), *(PROJECT_ROOT / "dashboard/web" / name for name in (
                  "app.js", "index.html", "styles.css", "vievolatility.svg")),
@@ -151,7 +217,8 @@ def export_zip(destination: Path):
     with ZipFile(destination, "x", compression=ZIP_DEFLATED) as archive:
         archive.write(RELEASE / "README.md", "VieVolatility/README.md")
         for path in files:
-            archive.write(path, "VieVolatility/" + path.relative_to(PROJECT_ROOT).as_posix())
+            if path.is_file():
+                archive.write(path, "VieVolatility/" + path.relative_to(PROJECT_ROOT).as_posix())
 
 
 def main():
@@ -167,8 +234,14 @@ def main():
         print(json.dumps(read_release()[-1], ensure_ascii=False, indent=2))
     else:
         import uvicorn
-        from .api import app
-        uvicorn.run(app, host="127.0.0.1", port=args.port)
+        from .api import app, get_service
+        with TemporaryDirectory(prefix="vievolatility-") as folder:
+            service = ResearchRadar(Path(folder))
+            app.dependency_overrides[get_service] = lambda: service
+            try:
+                uvicorn.run(app, host="127.0.0.1", port=args.port)
+            finally:
+                app.dependency_overrides.pop(get_service, None)
 
 
 if __name__ == "__main__":

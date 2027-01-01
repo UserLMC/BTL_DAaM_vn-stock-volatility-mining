@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="vi"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Quản lý bản live · VieVolatility</title>
+<link rel="icon" href="/static/vievolatility.svg"><link rel="stylesheet" href="/static/live.css">
+<script defer src="/static/admin.js?v=3"></script></head>
+<body class="admin">
+<header><nav><a class="brand" href="/"><img src="/static/vievolatility.svg" alt="">Vie<span>Volatility</span></a>
+<a href="/">Bản tin</a><a href="/details">Phân tích sâu</a><a href="/admin" aria-current="page" class="right">Quản lý</a></nav></header>
+<main>
+<p id="admin-notice" role="status" class="notice" hidden></p>
+<form class="panel" id="login">
+<small>VIEVOLATILITY / QUẢN LÝ</small><h1>Đăng nhập quản lý</h1>
+<p>Quản lý mã, kiểm tra dữ liệu và duyệt phiên bản rổ cho hệ thống live.</p>
+<label>Mật khẩu quản lý<input type="password" id="key" required autocomplete="off" placeholder="Nhập mật khẩu"></label>
+<button class="primary">Đăng nhập</button>
+</form>
+<div id="workspace" hidden>
+<div class="intro"><div><small>VẬN HÀNH / LIVE</small><h1>Quản lý hệ thống</h1><p id="version"></p></div>
+<div class="tools"><a href="/static/guide.html#quan-ly" target="_blank" rel="noopener">Hướng dẫn quản lý ↗</a><button id="refresh">↻ Làm mới</button><button id="logout">Đăng xuất</button></div></div>
+<section id="stats" class="stats"></section>
+<div class="tabs"><button data-tab="pool" aria-selected="true">Rổ đang dùng</button><button data-tab="market">Khám phá mã</button><button data-tab="operations">Đồng bộ và cài đặt</button><button data-tab="log">Nhật ký</button></div>
+<section id="pool" class="panel stack">
+<div class="title"><h2>Quản lý mã</h2><input id="find" type="search" placeholder="Tìm mã…" aria-label="Tìm mã"><select id="sector" aria-label="Ngành"></select>
+<select id="filter" aria-label="Vai trò"><option value="">Tất cả vai trò</option><option value="CORE">Core</option><option value="SATELLITE">Satellite</option><option value="RESERVE">Dự phòng</option><option value="EXCLUDED">Đã loại / tạm dừng</option></select></div>
+<p id="effective"></p>
+<div id="manage-list" class="overflow"><table><thead><tr><th>Mã</th><th>Ngành</th><th>Vai trò</th><th>Độ phủ</th><th>Hoạt động</th><th>Trạng thái</th><th>Thao tác</th></tr></thead><tbody id="members"></tbody></table></div>
+</section>
+<section id="market" class="stack" hidden>
+<section class="panel stack">
+<div class="tools"><h2>Danh mục thị trường</h2><button class="right primary" id="scan">Quét thị trường</button></div>
+<p id="source"></p><p id="scan-result" hidden></p><p id="alerts"></p>
+<p><strong>Thêm mã chỉ đưa mã đạt điều kiện vào danh sách thử.</strong> Rổ đang dự báo giữ nguyên đến khi bạn kích hoạt phiên bản mới. Muốn thay đích danh một mã, vào <strong>Rổ đang dùng → Chỉnh sửa</strong>.</p>
+<div class="tools"><input id="query" placeholder="Mã hoặc tên công ty" type="search" aria-label="Tìm trên thị trường"><select id="category" aria-label="Lọc danh mục"><option value="NEW">Ứng viên theo ngành</option><option value="PROPOSED">Đề xuất bổ sung</option><option value="REVIEW">Cần xét ngành</option><option value="">Toàn thị trường</option></select><select id="group" aria-label="Lọc ngành"></select><span id="count" class="sub"></span></div>
+<div class="overflow" id="catalog"><table><thead><tr><th>Mã</th><th>Tổ chức</th><th>Sàn</th><th>ICB</th><th>Ngành dự kiến</th><th>Đánh giá</th><th></th></tr></thead><tbody id="candidates"></tbody></table></div>
+<div class="tools"><button id="prev">Trước</button><span id="page"></span><button id="next">Sau</button></div>
+</section>
+<section class="panel stack"><h2>Phiên bản thử nghiệm</h2>
+<p id="impact"></p>
+<p>Khi kích hoạt, hệ thống xét lại toàn bộ rổ, tối đa 5 mã mỗi ngành. Mã mới có thể ở dự phòng hoặc vào rổ dự báo. Mã rời rổ dự báo vẫn thuộc tập ứng viên.</p>
+<div id="chosen"></div><div class="tools"><button id="recommended">Dùng đề xuất</button><button id="build" class="primary">Tạo bản thử</button></div>
+<p id="stage"></p><p id="preview" hidden></p><button id="activate" hidden>Kích hoạt phiên bản đã kiểm tra</button></section>
+</section>
+<section id="operations" class="stack" hidden>
+<section class="panel stack"><h2>Đồng bộ dữ liệu</h2><div class="tools"><button data-job="catchup">Bù giá và tin</button><button data-job="post_market">Cập nhật giá cuối phiên</button><button data-job="eod_reverify">Kiểm tra lại và sao lưu</button></div>
+<p id="sync-result" hidden></p>
+<p>Bộ lập lịch chốt dự báo trước phiên. Các nút trên không chốt lại kết quả.</p></section>
+<section class="panel stack"><h2>Quét thị trường hằng ngày</h2>
+<form id="settings"><label>Số ứng viên đủ điều kiện mong muốn mỗi ngành (7–10)<input id="target" type="number" required min="7" max="10"></label><button class="primary">Lưu cài đặt</button>
+<label class="check"><input type="checkbox" id="automatic"> Tự tạo bản thử khi cần bổ sung mã hoặc cập nhật sàn, tối đa một lần mỗi tháng dữ liệu.</label></form>
+<p>Quét lúc 18:35 giờ Việt Nam khi bộ lập lịch hoạt động. Mỗi ngành vẫn công bố tối đa 5 dự báo. Kích hoạt bản thử cần người quản lý duyệt.</p></section></section>
+<section id="log" class="stack" hidden><section class="panel stack"><h2>Lịch sử thay đổi mã</h2><div class="overflow"><table><thead><tr><th>Thời điểm</th><th>Hiệu lực</th><th>Mã</th><th>Thay đổi</th><th>Mã thay</th><th>Lý do</th></tr></thead><tbody id="edits"></tbody></table></div></section>
+<section class="panel stack"><h2>Tác vụ gần nhất</h2><div class="overflow"><table><thead><tr><th>Thời điểm</th><th>Tác vụ</th><th>Kết quả</th><th>Ghi chú</th></tr></thead><tbody id="jobs"></tbody></table></div></section></section>
+</div>
+<dialog id="editor"><form id="change"><h2 id="edit-title"></h2><p id="edit-description"></p>
+<label>Thao tác<select id="action"></select></label><label id="replace-label">Mã thay thế cùng ngành<select id="replacement"></select></label>
+<label>Lý do<input id="reason" required maxlength="300" placeholder="Ghi lý do để lưu vào nhật ký"></label>
+<p id="edit-error" role="alert"></p>
+<div class="tools"><button type="button" id="cancel">Hủy</button><button class="danger right" id="apply">Xác nhận thay đổi</button></div></form></dialog>
+</main></body></html>

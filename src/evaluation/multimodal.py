@@ -5,7 +5,7 @@ import torch
 from src.evaluation.protocol import split_by_date
 from src.evaluation.sentiment_contract import validate_sentiment
 from src.models.multimodal_st_gat import MODEL_NAME, PROVIDER, news_features
-from src.models.st_gat import train_st_gat_bundle
+from src.radar.mlflow_registry import train_st_gat_bundle
 from src.settings import COHORT, PROCESSED_DIR, PROJECT, REPORTS, TENSORS_DIR
 
 
