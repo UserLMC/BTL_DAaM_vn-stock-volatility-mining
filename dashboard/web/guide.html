@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Hướng dẫn bản live · VieVolatility</title>
   <link rel="icon" href="/static/vievolatility.svg">
-  <link rel="stylesheet" href="/static/live.css?v=4">
+  <link rel="stylesheet" href="/static/live.css?v=7">
   <script src="/static/theme.js"></script>
   <style>
     main{max-width:920px;line-height:1.65}
@@ -41,7 +41,7 @@
     <dl>
       <dt>Ước tính sơ bộ</dt><dd>Dự báo có thể thay đổi khi xuất hiện tin hoặc giá mới.</dd>
       <dt>Đã chốt trước phiên</dt><dd>Đây là con số đã ghi nhận trước giờ mở cửa để so sánh với thực tế cuối phiên.</dd>
-      <dt>Giá chưa cập nhật</dt><dd>Kiểm tra ngày giá trước khi đọc tiếp. Bấm <strong>Làm mới</strong> để xem kết quả mới nhất hiện có.</dd>
+      <dt>Giá chưa cập nhật</dt><dd>Kiểm tra ngày giá trước khi đọc tiếp. Bấm <strong>Đồng bộ</strong> trên thanh đầu trang để tải kết quả mới nhất cho cả hai tab.</dd>
       <dt>Chưa chốt trước phiên</dt><dd>Phiên đã bắt đầu mà chưa có dự báo chính thức. Con số hiện tại chỉ mang tính tham khảo.</dd>
     </dl>
   </section>
@@ -49,8 +49,16 @@
     <small>02 / SO SÁNH</small><h2>Hiểu các con số</h2>
     <p class="example"><strong>Ví dụ.</strong> Dự báo 2% và trung bình 20 phiên là 1,5% nghĩa là biến động dự kiến cao hơn mức gần đây 0,5 điểm phần trăm. Giá có thể đi theo cả hai hướng.</p>
     <p><strong>Biến động trung bình</strong> là trung bình cộng dự báo của các mã trên bản tin. Mỗi thanh ngành thể hiện mức trung bình của những mã thuộc ngành đó.</p>
-    <p><strong>Cao hơn trung bình</strong> đếm các mã có dự báo vượt trung bình 20 phiên của chính mã đó. <strong>Mức biến động</strong> so với lịch sử dài hơn của từng mã. Mức cao thuộc 10% lớn nhất, khá cao thuộc 15% tiếp theo, thấp thuộc 30% nhỏ nhất và phần còn lại là bình thường.</p>
+    <p><strong>Cao hơn trung bình</strong> đếm các mã có dự báo vượt trung bình 20 phiên của chính mã đó.</p>
     <p>Thẻ <strong>Có tin mới</strong> đếm số mã có tin. Khi một phần tin chưa được cập nhật, con số này có thể thấp hơn thực tế.</p>
+    <h3>Cách phân loại mức biến động</h3>
+    <p>Hệ thống so sánh dự báo với toàn bộ lịch sử biến động có sẵn của từng mã. Vì vậy, hai mã cùng có dự báo 2% vẫn có thể được xếp ở hai mức khác nhau.</p>
+    <dl>
+      <dt>Cao</dt><dd>Thuộc nhóm 10% cao nhất.</dd>
+      <dt>Khá cao</dt><dd>Thuộc nhóm 15% tiếp theo khi xếp từ cao xuống thấp.</dd>
+      <dt>Bình thường</dt><dd>Thuộc nhóm 45% ở giữa mức thấp và mức khá cao.</dd>
+      <dt>Thấp</dt><dd>Thuộc nhóm 30% thấp nhất.</dd>
+    </dl>
   </section>
   <section class="panel">
     <small>03 / TRA CỨU</small><h2>Xem từng ngành và từng mã</h2>
@@ -63,7 +71,7 @@
   </section>
   <section class="panel">
     <small>04 / ĐIỀU HƯỚNG</small><h2>Chuyển tab và đổi giao diện</h2>
-    <p>Chọn <strong>Phân tích sâu</strong> để xem thêm biểu đồ và mối liên hệ giữa các ngành. Quay lại <strong>Bản tin</strong> để tiếp tục với bộ lọc đang dùng. Nút mặt trăng hoặc mặt trời ở đầu trang đổi giao diện cho cả hai tab.</p>
+    <p>Chọn <strong>Phân tích sâu</strong> để xem thêm biểu đồ và mối liên hệ giữa các ngành. Quay lại <strong>Bản tin</strong> để tiếp tục với bộ lọc đang dùng. Nút <strong>Đồng bộ</strong> trên thanh đầu trang cập nhật đồng nhất dữ liệu cho cả hai tab theo cùng một phiên bản; nút mặt trăng hoặc mặt trời đổi giao diện cho cả hai tab.</p>
   </section>
   <footer><a href="/">← Trở về bản tin</a></footer>
 </main>

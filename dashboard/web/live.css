@@ -23,7 +23,7 @@ small{font-size:11px;letter-spacing:1.5px;font-weight:750}
 h2{font-size:19px;letter-spacing:-.3px}
 h2 span,p,.sub{color:var(--muted);font-size:14px;font-weight:400}
 button,select,input,textarea{max-width:100%;font:inherit;color:inherit;background:white;border:1px solid #cfdbdf;border-radius:9px;padding:9px 13px;font-size:14px}
-button,select,summary{cursor:pointer}
+button,select{cursor:pointer}
 button{font-weight:600}
 button:hover,button:focus-visible{border-color:var(--teal);color:var(--teal)}
 button:disabled{opacity:.55;cursor:wait}
@@ -39,7 +39,6 @@ button.plain{background:none;border:0;padding:0;font-size:inherit}
 .stats strong{display:block;font-size:29px;font-weight:650;letter-spacing:-.6px;margin:4px 0}
 .stats article p:last-child{font-size:13px}
 .columns{display:grid;grid-template-columns:minmax(0,1fr) minmax(275px,29%);gap:18px;align-items:start}
-aside{display:grid;gap:18px}
 .title{margin-bottom:18px;gap:10px}
 .title h2{margin-right:auto}
 #search{width:145px}
@@ -59,9 +58,6 @@ svg.spark{width:110px;height:32px;display:block}
 #groups b{float:right}
 #groups i{display:block;height:6px;background:#edf2f3;border-radius:5px;margin-top:7px;overflow:hidden}
 #groups i span{display:block;background:#239889;height:100%;border-radius:5px}
-.guide p,details{margin:12px 0}
-summary{font-weight:600;font-size:14px}
-.guide a{display:inline-block;margin-top:8px}
 dialog{width:min(600px,96%);color:var(--ink);padding:24px;max-height:91dvh}
 dialog::backdrop{background:#0a243675}
 dialog p{margin:8px 0}
@@ -85,21 +81,35 @@ form p{overflow-wrap:anywhere}
 #settings{grid-template-columns:1fr auto;align-items:end}
 #settings .check{display:block;grid-column:1/-1}
 #settings input[type=checkbox]{accent-color:var(--teal)}
-@media(max-width:900px){.columns{grid-template-columns:1fr}.stats{grid-template-columns:repeat(2,1fr)}nav{gap:14px}.brand{margin-right:0}aside{grid-template-columns:repeat(2,1fr)}}
-@media(max-width:620px){main{padding-top:22px}.stats article,.panel,dialog{padding:14px}.stats{gap:9px}.stats strong{font-size:23px}.stats p{font-size:12px}.stats article p:last-child{font-size:11px}.title h2{flex-basis:100%}dialog .title h2{flex-basis:auto}.title input,.title select,#search{width:100%;flex:1 1 100px;min-width:0}.wide{display:none}td,th{padding:10px 6px}nav{padding:8px 0;gap:6px 16px}.brand{flex-basis:100%;padding:4px 0}nav a{font-size:13px}aside{grid-template-columns:1fr}.admin table{min-width:680px}#settings{grid-template-columns:1fr}.tabs button{font-size:12px;padding:7px}.intro{gap:10px}.notice{font-size:13px}}
+@media(max-width:900px){.columns{grid-template-columns:1fr}.stats{grid-template-columns:repeat(2,1fr)}nav{gap:14px}.brand{margin-right:0}}
+@media(max-width:620px){main{padding-top:22px}.stats article,.panel,dialog{padding:14px}.stats{gap:9px}.stats strong{font-size:23px}.stats p{font-size:12px}.stats article p:last-child{font-size:11px}.title h2{flex-basis:100%}dialog .title h2{flex-basis:auto}.title input,.title select,#search{width:100%;flex:1 1 100px;min-width:0}.wide{display:none}td,th{padding:10px 6px}nav{padding:8px 0;gap:6px 16px}.brand{flex-basis:100%;padding:4px 0}nav a{font-size:13px}.admin table{min-width:680px}#settings{grid-template-columns:1fr}.tabs button{font-size:12px;padding:7px}.intro{gap:10px}.notice{font-size:13px}}
 
 :root{--actual:#008277;--estimate:#3862c1}
 .reader{display:flex;flex-direction:column;height:100dvh;overflow:hidden}
 .reader-head{position:relative;z-index:3;box-shadow:0 1px 3px #001f3412}
 .reader-head nav{gap:22px;flex-wrap:nowrap}
-.reader-head .tools{gap:20px}
+.reader-head .tools{gap:14px}
 .reader-tabs{display:flex;gap:22px;align-self:stretch}
-.reader-tabs button,#reader-theme{background:transparent;color:#c1d4dc;border:0;white-space:nowrap}
+.reader-tabs button,#reader-theme,#sync-all{background:transparent;color:#c1d4dc;border:0;white-space:nowrap}
 .reader-tabs button{display:flex;align-items:center;border-radius:0;padding:0 4px;font-size:15px}
 .reader-tabs button:hover,.reader-tabs [aria-selected=true]{color:white}
 .reader-tabs [aria-selected=true]{box-shadow:inset 0 -3px #62e0c9}
+#sync-all{position:relative;height:38px;display:inline-flex;align-items:center;gap:7px;padding:0 13px;border:1px solid #ffffff3b;border-radius:9px;color:#efffff;font-size:13.5px}
+#sync-all:hover{background:#ffffff1a;border-color:#62e0c9;color:white}
+#sync-all.has-update{background:#62e0c926;border-color:#62e0c9;color:white}
+#sync-all.has-update::after{content:"";position:absolute;right:-2px;top:-2px;width:8px;height:8px;border-radius:50%;background:#62e0c9;box-shadow:0 0 0 3px #62e0c933}
+#sync-all.syncing svg{animation:reader-spin .9s linear infinite}
+@keyframes reader-spin{to{transform:rotate(360deg)}}
 #reader-theme{width:38px;height:38px;display:grid;place-items:center;border:1px solid #ffffff3b;padding:0;color:#efffff}
 #reader-theme:hover{background:#ffffff1a}
+.sync-bar{background:#e0f4ee;color:#065f56;border-bottom:1px solid #acded5;font-size:13.5px;position:relative;z-index:2}
+.sync-bar.warn{background:#fff5df;color:#805113;border-color:#f5dfb5}
+.sync-bar.error{background:#ffedeb;color:#9f2c2a;border-color:#f3c4be}
+.sync-bar-inner{width:min(1220px,94%);margin:auto;padding:8px 0;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.sync-bar-actions{display:flex;align-items:center;gap:8px}
+#sync-bar-action{padding:5px 11px;font-size:12.5px;border-radius:7px;background:var(--teal);border-color:var(--teal);color:white}
+#sync-bar-action:hover{opacity:.9;color:white}
+#sync-bar-close{color:inherit;padding:2px 6px;font-size:14px}
 .reader-head a{white-space:nowrap}
 .reader main{margin:0;width:100%;flex:1;min-height:0;overflow-y:auto;padding-inline:max(3%,calc(50% - 610px));scrollbar-gutter:stable}
 .reader .intro .tools{gap:18px}
@@ -112,7 +122,7 @@ form p{overflow-wrap:anywhere}
 :root[data-theme=dark] body{background:#090f17}
 :root[data-theme=dark] :is(.panel,.stats article,dialog,#groups button){background:#111b27}
 :root[data-theme=dark] .stats article:first-child{background:linear-gradient(120deg,#0e343c,#123043);border-color:#275459}
-:root[data-theme=dark] :is(button:not(.reader-head button,.plain,#groups button),select,input){background:#172636;border-color:#35495b}
+:root[data-theme=dark] :is(button:not(.reader-head button,.sync-bar button,.plain,#groups button),select,input){background:#172636;border-color:#35495b}
 :root[data-theme=dark] :is(th,dialog svg,#groups i){background:#1a2a3a}
 :root[data-theme=dark] :is(td,th,dialog a){border-color:var(--line)}
 :root[data-theme=dark] tbody tr:hover{background:#172c3b}
@@ -121,22 +131,38 @@ form p{overflow-wrap:anywhere}
 :root[data-theme=dark] .ELEVATED{background:#42341e;color:#ffcf7c}
 :root[data-theme=dark] .LOW{background:#1e3455;color:#a9caff}
 :root[data-theme=dark] .notice{background:#382c19;color:#ffdc9f;border-color:#634821}
+:root[data-theme=dark] .sync-bar{background:#102a2b;color:#8ee8d5;border-color:#235852}
+:root[data-theme=dark] .sync-bar.warn{background:#382c19;color:#ffdc9f;border-color:#634821}
+:root[data-theme=dark] .sync-bar.error{background:#3b1e28;color:#ffb4b0;border-color:#6b2f3f}
+:root[data-theme=dark] #sync-bar-action{background:#47dfbc;border-color:#47dfbc;color:#09251f}
 :root[data-theme=dark] #groups i span{background:var(--actual)}
 .reader :focus-visible{outline:2px solid var(--teal);outline-offset:3px}
 @media(max-width:720px){
  .reader-head nav{flex-wrap:wrap;gap:0;padding:10px 0 0}
  .reader-head .brand{flex-basis:auto;font-size:19px}
- .reader-head .tools{gap:12px}
+ .reader-head .tools{gap:10px}
  .reader-tabs{order:3;flex-basis:100%;height:44px;gap:18px}
  .reader-tabs button{font-size:14px}
  .reader main{scrollbar-gutter:auto}
 }
+@media(max-width:480px){
+ .reader-head .brand{font-size:17px}
+ .reader-head .brand img{width:28px;margin-right:7px}
+ .reader-head .tools{gap:8px}
+ #sync-all{padding:0 9px;font-size:13px;height:34px}
+ #reader-theme{width:34px;height:34px}
+}
 @media(max-width:440px){
+ .sync-bar-inner{flex-wrap:nowrap;gap:6px}
+ .sync-bar-actions{flex-shrink:0}
  .reader .stats strong{font-size:21px}
  .reader .stats article{padding:12px}
  .reader .stats article p{font-size:12px}
  .reader #rows td,.reader th{padding-inline:4px;font-size:12px}
  .reader .badge{font-size:11px}
+}
+@media(max-width:359px){
+ #sync-all-label{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 }
 #manual{max-width:930px;margin-inline:auto}
 #manual .panel{display:grid;gap:10px;scroll-margin-top:10px}

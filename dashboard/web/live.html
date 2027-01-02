@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>VieVolatility · Bản tin biến động</title>
-<link rel="icon" href="/static/vievolatility.svg"><link rel="stylesheet" href="/static/live.css?v=4">
+<link rel="icon" href="/static/vievolatility.svg"><link rel="stylesheet" href="/static/live.css?v=7">
 <script src="/static/theme.js"></script>
-<script src="/static/live.js?v=4" defer></script>
+<script src="/static/live.js?v=9" defer></script>
 </head>
 <body class="reader">
 <header class="reader-head"><nav aria-label="Điều hướng">
@@ -14,25 +14,24 @@
 <button id="brief-tab" role="tab" aria-controls="brief" aria-selected="true">Bản tin</button>
 <button id="analysis-tab" role="tab" aria-controls="analysis" aria-selected="false" tabindex="-1">Phân tích sâu</button>
 </div>
-<div class="tools right"><button id="reader-theme" type="button" aria-label="Đổi giao diện"></button>
+<div class="tools right">
+<button id="sync-all" type="button" title="Đồng bộ dữ liệu mới nhất cho cả hai tab"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 10A9 9 0 0 0 5 6L3 9m0-6v6h6M3 14a9 9 0 0 0 16 4l2-3m0 6v-6h-6"/></svg><span id="sync-all-label">Đồng bộ</span></button>
+<button id="reader-theme" type="button" aria-label="Đổi giao diện"></button>
 <a href="/admin">Quản lý ↗</a></div></nav></header>
+<div id="sync-bar" class="sync-bar" role="status" aria-live="polite" hidden><div class="sync-bar-inner"><span id="sync-bar-text"></span><div class="sync-bar-actions"><button id="sync-bar-action" type="button" hidden>Đồng bộ ngay</button><button id="sync-bar-close" type="button" class="plain" aria-label="Đóng thông báo" hidden>✕</button></div></div></div>
 <main id="brief" role="tabpanel" aria-labelledby="brief-tab">
 <div class="intro"><div><small>BẢN TIN TRƯỚC PHIÊN</small><h1>Biến động dự báo <span id="date"></span></h1>
 <p id="when">Đang kiểm tra phiên gần nhất…</p></div>
-<div class="tools"><a href="/static/guide.html">Hướng dẫn</a><button id="reload">↻ &nbsp; Làm mới</button></div></div>
+<div class="tools"><a href="/static/guide.html?v=2">Hướng dẫn</a></div></div>
 <p class="notice" id="notice" role="status" hidden></p>
 <section id="summary" class="stats" aria-label="Tóm tắt phiên"></section>
 <div class="columns">
 <section class="panel">
 <div class="title"><h2>Cổ phiếu <span id="total"></span></h2><input type="search" id="search" placeholder="Tìm mã…" aria-label="Tìm mã cổ phiếu" maxlength="12">
 <select id="industry" aria-label="Lọc ngành"><option value="">Tất cả ngành</option></select></div>
-<div class="overflow"><table><thead><tr><th>Mã / Ngành</th><th><button id="sort" class="plain">Dự báo ↓</button></th><th class="wide">TB 20 phiên</th><th class="wide">20 phiên qua</th><th>Mức biến động</th><th></th></tr></thead><tbody id="rows"></tbody></table></div>
+<div class="overflow"><table><thead><tr><th>Mã / Ngành</th><th aria-sort="descending"><button id="sort" class="plain" title="Đảo thứ tự theo mức biến động dự báo">Dự báo</button></th><th class="wide">TB 20 phiên</th><th class="wide">20 phiên qua</th><th>Mức biến động</th><th></th></tr></thead><tbody id="rows"></tbody></table></div>
 <p id="empty" hidden>Không tìm thấy mã phù hợp.</p></section>
-<aside>
-<section class="panel"><h2>Theo ngành</h2><p>Trung bình dự báo trong ngành</p><div id="groups"></div></section>
-<section class="panel guide"><h2>Đọc bản tin</h2><p>Phần trăm thể hiện mức biến động ước tính trong phiên. Chỉ số này không dự đoán hướng tăng hay giảm giá.</p>
-<details><summary>Cách phân loại</summary><p>So với lịch sử từng mã, mức cao thuộc 10% lớn nhất, mức khá cao thuộc 15% tiếp theo và mức thấp thuộc 30% nhỏ nhất. Các trường hợp còn lại ở mức bình thường.</p></details>
-<p><a href="/static/guide.html">Hướng dẫn đọc bản tin →</a></p></section>
+<aside class="panel"><h2>Theo ngành</h2><p>Trung bình dự báo trong ngành</p><div id="groups"></div>
 </aside></div>
 </main>
 <section id="analysis" role="tabpanel" aria-labelledby="analysis-tab" hidden>

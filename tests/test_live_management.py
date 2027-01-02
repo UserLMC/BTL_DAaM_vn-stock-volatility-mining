@@ -172,3 +172,95 @@ class LiveManagementTest(unittest.TestCase):
             self.assertEqual(json.loads((self.s.live_dir/"control.json").read_text()),settings)
             service.research_mode=True
             self.assertEqual(c.get("/admin").status_code,404)
+
+    def test_reader_snapshot_consistency_and_shared_sync_shell(self):
+        version = ["snap-1"]
+        service = SimpleNamespace(
+            config=self.s.config,
+            store=self.s,
+            research_mode=False,
+            ensure_ready=lambda: {"status": "ready"},
+            reader_version=lambda: version[0],
+            get_health=lambda: {"status": "ok", "snapshot_id": version[0]},
+            get_pre_market_radar=lambda: {"target_date": "2027-01-04", "universe": self.u, "forecasts": []},
+            get_ticker_detail=lambda ticker, lookback=90: {"ticker": ticker, "lookback": lookback},
+            get_spillover_network=lambda target_date=None: {"target_date": target_date or "2027-01-04"},
+            run_backtest_comparison=lambda **kw: {"metrics": [], "parameters": kw},
+            get_paper_trading_summary=lambda: {"summary": {}, "positions": [], "orders": [], "nav_history": []},
+            get_monitoring_overview=lambda rolling_window=20: {"rolling_window": rolling_window},
+        )
+        with patch.dict(app.dependency_overrides, {get_service: lambda: service}), TestClient(app) as c:
+            root = c.get("/")
+            self.assertEqual(root.status_code, 200)
+            self.assertEqual(root.headers.get("cache-control"), "no-store")
+            self.assertIn('id="sync-all"', root.text)
+            self.assertIn('id="sync-bar"', root.text)
+            self.assertNotIn('id="reload"', root.text)
+            self.assertLess(root.text.index('id="sync-all"'), root.text.index('<main id="brief"'))
+            self.assertLess(root.text.index('id="sync-bar"'), root.text.index('<main id="brief"'))
+            self.assertEqual(c.get("/details").headers.get("cache-control"), "no-store")
+
+            health = c.get("/api/v1/health")
+            self.assertEqual(health.status_code, 200)
+            self.assertEqual(health.headers.get("cache-control"), "no-store")
+            latest = c.get("/api/v1/radar/latest")
+            self.assertEqual(latest.status_code, 200)
+            self.assertEqual(latest.headers.get("cache-control"), "no-store")
+            snap = latest.json()["snapshot_id"]
+            self.assertEqual(snap, "snap-1")
+            self.assertEqual(health.json()["snapshot_id"], snap)
+
+            endpoints = [
+                "/api/v1/radar/latest",
+                "/api/v1/radar/ticker/S0?lookback=60",
+                "/api/v1/spillover/network",
+                "/api/v1/portfolio/backtest",
+                "/api/v1/portfolio/paper-trading",
+                "/api/v1/monitoring/overview",
+            ]
+            for url in endpoints:
+                sep = "&" if "?" in url else "?"
+                ok = c.get(f"{url}{sep}snapshot={snap}")
+                self.assertEqual(ok.status_code, 200, url)
+                self.assertEqual(ok.headers.get("cache-control"), "no-store", url)
+
+            # Once the live snapshot changes, every reader endpoint rejects the stale snapshot with 409.
+            version[0] = "snap-2"
+            for url in endpoints:
+                sep = "&" if "?" in url else "?"
+                conflict = c.get(f"{url}{sep}snapshot={snap}")
+                self.assertEqual(conflict.status_code, 409, url)
+
+            # A transient mid-request version change during /radar/latest retries cleanly when no snapshot is pinned.
+            calls = [0]
+            def flaky_radar():
+                calls[0] += 1
+                if calls[0] == 1:
+                    version[0] = "snap-3"
+                return {"target_date": "2027-01-04", "universe": self.u, "forecasts": []}
+            service.get_pre_market_radar = flaky_radar
+            retried = c.get("/api/v1/radar/latest")
+            self.assertEqual(retried.status_code, 200)
+            self.assertEqual(retried.json()["snapshot_id"], "snap-3")
+            self.assertEqual(calls[0], 2)
+
+            # Mid-request change on a pinned endpoint must return 409 rather than mixing snapshots.
+            def mutating_spillover(target_date=None):
+                version[0] = "snap-4"
+                return {"target_date": "2027-01-04"}
+            service.get_spillover_network = mutating_spillover
+            self.assertEqual(c.get("/api/v1/spillover/network?snapshot=snap-3").status_code, 409)
+
+    def test_reader_version_detects_edits_news_and_replay_changes(self):
+        from src.radar.service import RadarService
+        svc = RadarService(self.s.config)
+        v0 = svc.reader_version()
+        edit(self.s, "2027-01-04", self.u["revision"], 0, "S6", "PAUSE", "S0", "test")
+        v1 = svc.reader_version()
+        self.assertNotEqual(v0, v1)
+        self.s.log_audit(category="DAILY_NEWS_SYNC", severity="INFO", message="ok", details={"scrape_errors": 0})
+        v2 = svc.reader_version()
+        self.assertNotEqual(v1, v2)
+        (self.s.live_dir / "membership_replay.json").write_text('{"summary":{}}', encoding="utf-8")
+        v3 = svc.reader_version()
+        self.assertNotEqual(v2, v3)

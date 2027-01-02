@@ -126,6 +126,15 @@ class RadarService:
         return (ohlcv_m, news_m, *(p.stat().st_mtime_ns if p.exists() else 0 for p in files),
                 self.store.edit_revision() if self.store.rolling else 0, self.store.latest_issue())
 
+    def reader_version(self) -> str:
+        """Include the two time boundaries that can change status without a data write."""
+        now = datetime.now(ICT)
+        replay = self.store.live_dir / "membership_replay.json"
+        replay_m = replay.stat().st_mtime_ns if replay.exists() else 0
+        stamp = (self.store.live_dir.name, self._current_signature(), self.store.news_sync_status(),
+                 replay_m, now.date().isoformat(), now.hour >= 9, (now.hour, now.minute) >= (15, 30))
+        return sha256(json.dumps(stamp, sort_keys=True).encode()).hexdigest()[:24]
+
     def require_checkpoint(self) -> None:
         missing = self.registry.missing_champion_files()
         if missing:
@@ -630,6 +639,7 @@ class RadarService:
             "model_tickers": len(panel["tickers"]),
             "universe_mode": "rolling" if panel.get("universe") else "fixed",
             "universe_revision": (panel.get("universe") or {}).get("revision"),
+            "snapshot_id": self.reader_version() if not self.research_mode and self.store.rolling else None,
             "pool_version": universe.get("pool_version"),
             "sector_health": sectors,
             "total_sessions": len(panel["dates"]),

@@ -14,7 +14,7 @@ import secrets
 import threading
 from typing import Literal
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
@@ -213,13 +213,46 @@ def api_ready(service: RadarService = Depends(get_service)):
 
 
 @app.get("/api/v1/health", tags=["System"])
-def api_health(service: RadarService = Depends(get_service)):
+def api_health(response: Response, service: RadarService = Depends(get_service)):
+    response.headers["Cache-Control"] = "no-store"
     return service.get_health()
 
 
+def _reader_result(service, snapshot, load):
+    """A file update, new seal or universe change must not cross a reader request."""
+    if not snapshot:
+        return load()
+    def check():
+        if service.research_mode or not service.store.rolling or service.reader_version() != snapshot:
+            raise HTTPException(409, "Dữ liệu phiên đã thay đổi. Hãy đồng bộ lại hai tab.")
+    check()
+    result = load()
+    check()
+    return result
+
+
 @app.get("/api/v1/radar/latest", tags=["Risk Radar"])
-def api_pre_market_radar(service: RadarService = Depends(get_service)):
-    return service.get_pre_market_radar()
+def api_pre_market_radar(
+    response: Response,
+    service: RadarService = Depends(get_service),
+    snapshot: str | None = None,
+):
+    response.headers["Cache-Control"] = "no-store"
+    if service.research_mode or not service.store.rolling:
+        if snapshot:
+            raise HTTPException(409, "Dữ liệu phiên đã thay đổi. Hãy đồng bộ lại hai tab.")
+        return service.get_pre_market_radar()
+    if snapshot:
+        result = _reader_result(service, snapshot, service.get_pre_market_radar)
+        return {**result, "snapshot_id": snapshot}
+    for attempt in range(2):
+        version = service.reader_version()
+        try:
+            result = _reader_result(service, version, service.get_pre_market_radar)
+            return {**result, "snapshot_id": version}
+        except HTTPException:
+            if attempt == 1:
+                raise
 
 
 @app.get("/api/v1/radar/universe", tags=["Risk Radar"])
@@ -233,25 +266,32 @@ def api_universe(limit: int = Query(default=1, ge=1, le=250), service: RadarServ
 @app.get("/api/v1/radar/ticker/{ticker}", tags=["Risk Radar"])
 def api_ticker_detail(
     ticker: str,
+    response: Response,
     lookback: int = Query(default=90, ge=20, le=300),
     service: RadarService = Depends(get_service),
+    snapshot: str | None = None,
 ):
+    response.headers["Cache-Control"] = "no-store"
     try:
-        return service.get_ticker_detail(ticker=ticker, lookback=lookback)
+        return _reader_result(service, snapshot, lambda: service.get_ticker_detail(ticker=ticker, lookback=lookback))
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @app.get("/api/v1/spillover/network", tags=["Contagion Graph"])
 def api_spillover_network(
+    response: Response,
     date: str | None = Query(default=None, description="Ngày ISO YYYY-MM-DD (mặc định: phiên dự báo mới nhất)."),
     service: RadarService = Depends(get_service),
+    snapshot: str | None = None,
 ):
-    return service.get_spillover_network(target_date=date)
+    response.headers["Cache-Control"] = "no-store"
+    return _reader_result(service, snapshot, lambda: service.get_spillover_network(target_date=date))
 
 
 @app.get("/api/v1/portfolio/backtest", tags=["Quant & Paper-Trading"])
 def api_portfolio_backtest(
+    response: Response,
     enforce_t25: bool = Query(default=True, description="Áp dụng khóa thanh toán T+2.5 của TTCK Việt Nam."),
     no_trade_buffer: float = Query(
         default=DEFAULT_MARKET_RULES.default_no_trade_buffer,
@@ -302,8 +342,10 @@ def api_portfolio_backtest(
         description="Mục tiêu biến động năm hóa (ví dụ 0.15 = 15%, phần vượt giữ tiền mặt).",
     ),
     service: RadarService = Depends(get_service),
+    snapshot: str | None = None,
 ):
-    return service.run_backtest_comparison(
+    response.headers["Cache-Control"] = "no-store"
+    return _reader_result(service, snapshot, lambda: service.run_backtest_comparison(
         enforce_t25=enforce_t25,
         no_trade_buffer=no_trade_buffer,
         smoothing_alpha=smoothing_alpha,
@@ -313,20 +355,28 @@ def api_portfolio_backtest(
         sell_cost_bps=sell_cost_bps,
         slippage_bps=slippage_bps,
         target_ann_vol=target_ann_vol,
-    )
+    ))
 
 
 @app.get("/api/v1/portfolio/paper-trading", tags=["Quant & Paper-Trading"])
-def api_paper_trading(service: RadarService = Depends(get_service)):
-    return service.get_paper_trading_summary()
+def api_paper_trading(
+    response: Response,
+    service: RadarService = Depends(get_service),
+    snapshot: str | None = None,
+):
+    response.headers["Cache-Control"] = "no-store"
+    return _reader_result(service, snapshot, service.get_paper_trading_summary)
 
 
 @app.get("/api/v1/monitoring/overview", tags=["MLOps & Monitoring"])
 def api_monitoring_overview(
+    response: Response,
     rolling_window: int = Query(default=20, ge=5, le=60),
     service: RadarService = Depends(get_service),
+    snapshot: str | None = None,
 ):
-    return service.get_monitoring_overview(rolling_window=rolling_window)
+    response.headers["Cache-Control"] = "no-store"
+    return _reader_result(service, snapshot, lambda: service.get_monitoring_overview(rolling_window=rolling_window))
 
 
 @app.get("/api/v1/monitoring/forward-log", tags=["MLOps & Monitoring"])
@@ -429,7 +479,7 @@ if DASHBOARD_DIR.exists():
 def serve_dashboard_root(service=Depends(get_service)):
     index_file = DASHBOARD_DIR / ("live.html" if service.store.rolling and not service.research_mode else "index.html")
     if index_file.exists():
-        return FileResponse(index_file)
+        return FileResponse(index_file, headers={"Cache-Control": "no-store"})
     return JSONResponse({"message": "VieVolatility API đang hoạt động. Xem /docs."})
 
 
